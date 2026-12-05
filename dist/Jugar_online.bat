@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%%~dp0"
+cd /d "%~dp0"
 title TvC - Online
 echo.
 echo   TATSUNOKO VS CAPCOM - ONLINE
@@ -9,8 +9,8 @@ echo   1. Crear partida (seras el jugador 1)
 echo   2. Unirse a una partida (seras el jugador 2)
 echo.
 set /p op="  Elige 1 o 2: "
-if "%%op%%"=="1" goto host
-if "%%op%%"=="2" goto join
+if "%op%"=="1" goto host
+if "%op%"=="2" goto join
 goto :eof
 :host
 echo.
@@ -20,4 +20,4 @@ goto :eof
 :join
 echo.
 set /p code="  Escribe el codigo de sala: "
-tvc.exe "juego\DATA\sys" --join %%code%%
+tvc.exe "juego\DATA\sys" --join %code%
