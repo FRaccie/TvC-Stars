@@ -325,7 +325,7 @@ static const wchar_t* value_of(int id) {
     return L"";
 }
 static const wchar_t* label_of(int id) {
-    static const wchar_t* L_[] = {L"Resolución interna", L"Pantalla completa", L"Formato de imagen", L"Sincronización vertical", L"Antialiasing", L"Filtrado anisotrópico",
+    static const wchar_t* L_[] = {L"Resolución interna", L"Pantalla completa (sin bordes)", L"Formato de imagen", L"Sincronización vertical", L"Antialiasing", L"Filtrado anisotrópico",
         L"Filtro de pantalla", L"Intensidad de nitidez", L"Grosor del contorno", L"Texturas HD", L"Idioma", L"Jugador 2", L"Mando DirectInput J1", L"Mando DirectInput J2",
         L"Aplicar cambios", L"Salir del juego"};
     return L_[id];

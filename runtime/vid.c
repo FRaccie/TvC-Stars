@@ -62,4 +62,5 @@ GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vl
    shown=vframe;r_t++;WakeAllConditionVariable(&cv);}
   LeaveCriticalSection(&cs);if(vlog&&(vframe<5||vframe%300==0))fprintf(stderr,"[vid] frame %d y=%08X %s\n",vframe,addr,f?"swapped":"not ready");}
  if(done&&shown<vframe&&r_t>=r_h)return 0;  /* MP4 shorter than the THP: show the original from here */
+ {static int ab=-1;if(ab<0)ab=getenv("TVC_VIDAB")!=0;if(ab&&((vframe/15)&1)==0)return 0;}  /* test: original on even half-seconds */
  return shown>=0?tx[k]:0;}
