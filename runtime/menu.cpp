@@ -246,16 +246,16 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
 } // namespace
 // ------------------------------------------------------------------ logic
 extern "C" {
-extern int cfg_scale, cfg_fullscreen, cfg_widescreen, cfg_lang, cfg_vsync, cfg_aniso, cfg_msaa, cfg_outline, cfg_p2, cfg_filter, cfg_sharp, cfg_hires;
+extern int cfg_scale, cfg_fullscreen, cfg_widescreen, cfg_lang, cfg_vsync, cfg_aniso, cfg_msaa, cfg_outline, cfg_p2, cfg_filter, cfg_sharp, cfg_hires, cfg_padicons;
 void cfg_set(const char* k, int v);
 int si_cfg(const char*, const char*);
 void r_set_fullscreen(int on);
 void r_set_vsync(int on);
 int r_is_fullscreen(void);
 }
-enum { oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oApply, oQuit, oCount };
-static const int kOrder[] = {oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oApply, oQuit};
-static const int kTabStart[] = {0, 4, 10, 14};
+enum { oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit, oCount };
+static const int kOrder[] = {oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit};
+static const int kTabStart[] = {0, 4, 10, 15};
 static const wchar_t* const kTabs[] = {L"Pantalla", L"Gráficos", L"Juego", L"Sistema"};
 static const int kTabs_n = 4, kCount = int(sizeof kOrder / sizeof kOrder[0]);
 static volatile int mOpen;
@@ -269,11 +269,11 @@ static int* var(int id) {
     switch (id) {
     case oScale: return &cfg_scale; case oAspect: return &cfg_widescreen; case oVsync: return &cfg_vsync; case oMsaa: return &cfg_msaa;
     case oAniso: return &cfg_aniso; case oFilter: return &cfg_filter; case oSharp: return &cfg_sharp; case oOutline: return &cfg_outline;
-    case oHires: return &cfg_hires; case oLang: return &cfg_lang; case oP2: return &cfg_p2; case oJoy1: return &joy[0]; case oJoy2: return &joy[1];
+    case oHires: return &cfg_hires; case oLang: return &cfg_lang; case oP2: return &cfg_p2; case oJoy1: return &joy[0]; case oJoy2: return &joy[1]; case oIcons: return &cfg_padicons;
     }
     return nullptr;
 }
-static bool needs_restart(int id) { return id == oScale || id == oAspect || id == oMsaa || id == oHires || id == oLang; }
+static bool needs_restart(int id) { return id == oScale || id == oAspect || id == oMsaa || id == oHires || id == oLang || id == oIcons; }
 static void snap() { if (started) return; started = true; for (int i = 0; i < oCount; ++i) if (int* v = var(i)) start[i] = *v; }
 static bool pending_any() { for (int i = 0; i < oCount; ++i) if (needs_restart(i) && *var(i) != start[i]) return true; return false; }
 static int step(const int* list, int n, int cur, int d) { int i = 0; while (i < n && list[i] != cur) ++i; if (i == n) i = 0; else i = (i + d + n) % n; return list[i]; }
@@ -302,6 +302,7 @@ static void change(int id, int d) {
     case oJoy1: case oJoy2: {
         int p = id == oJoy2; joy[p] = step(joys, 5, joy[p], d); char k[16], v[8]; snprintf(k, 16, "p%d.joy", p + 1); snprintf(v, 8, "%d", joy[p]);
         si_cfg(k, v); cfg_set(k, joy[p]); break; }
+    case oIcons: { static const int ic[] = {-1, 1, 0, 2}; int i = 0; while (i < 4 && ic[i] != cfg_padicons) ++i; i = (i + (d < 0 ? 3 : 1)) % 4; cfg_padicons = ic[i]; cfg_set("pads", cfg_padicons); break; }
     case oApply: if (d == 0) restart_now(); break;
     case oQuit: if (d == 0) ExitProcess(0); break;
     }
@@ -319,6 +320,7 @@ static const wchar_t* value_of(int id) {
     case oOutline: if (!cfg_outline) return L"Original"; swprintf(b, 48, L"%d %%", cfg_outline); return b;
     case oLang: return cfg_lang == 5 ? L"Español" : cfg_lang == 4 ? L"Français" : cfg_lang == 3 ? L"Deutsch" : cfg_lang == 6 ? L"Italiano" : L"English";
     case oJoy1: case oJoy2: { int j = joy[id == oJoy2]; if (j < 0) return L"No"; swprintf(b, 48, L"Mando %d", j + 1); return b; }
+    case oIcons: return cfg_padicons == 1 ? L"PlayStation" : cfg_padicons == 0 ? L"Xbox" : cfg_padicons == 2 ? L"Switch" : L"Automático";
     case oApply: return L"Reiniciar";
     case oQuit: return L"Salir";
     }
@@ -327,7 +329,7 @@ static const wchar_t* value_of(int id) {
 static const wchar_t* label_of(int id) {
     static const wchar_t* L_[] = {L"Resolución interna", L"Pantalla completa (sin bordes)", L"Formato de imagen", L"Sincronización vertical", L"Antialiasing", L"Filtrado anisotrópico",
         L"Filtro de pantalla", L"Intensidad de nitidez", L"Grosor del contorno", L"Texturas HD", L"Idioma", L"Jugador 2", L"Mando DirectInput J1", L"Mando DirectInput J2",
-        L"Aplicar cambios", L"Salir del juego"};
+        L"Iconos de botones", L"Aplicar cambios", L"Salir del juego"};
     return L_[id];
 }
 static const wchar_t* help_of(int id) {
@@ -346,6 +348,7 @@ static const wchar_t* help_of(int id) {
         L"Activa el segundo jugador: segundo mando Xbox o teclado numérico.",
         L"Usa un mando PlayStation o genérico (DirectInput) para el jugador 1. Desactívalo con mandos Xbox para no duplicar.",
         L"Usa un mando PlayStation o genérico (DirectInput) para el jugador 2.",
+        L"Iconos de botones que muestra el juego. Automático los elige según el mando; con adaptadores (8BitDo) elige tu mando a mano. Requiere reiniciar.",
         L"Guarda la configuración y reinicia el juego para aplicar las opciones marcadas con REINICIO.",
         L"Cierra el juego. La configuración ya está guardada."};
     return H[id];
