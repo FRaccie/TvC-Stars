@@ -13,7 +13,7 @@ typedef char GLchar;typedef ptrdiff_t GLsizeiptr,GLintptr;
 #define GLF(r,n,a) typedef r(APIENTRY*PFN_##n)a;static PFN_##n n;
 GLF(GLuint,glCreateShader,(GLenum))GLF(void,glShaderSource,(GLuint,GLsizei,const GLchar*const*,const GLint*))GLF(void,glCompileShader,(GLuint))
 GLF(void,glGetShaderiv,(GLuint,GLenum,GLint*))GLF(void,glGetShaderInfoLog,(GLuint,GLsizei,GLsizei*,GLchar*))GLF(GLuint,glCreateProgram,(void))
-GLF(void,glAttachShader,(GLuint,GLuint))GLF(void,glLinkProgram,(GLuint))GLF(void,glUseProgram,(GLuint))GLF(GLint,glGetUniformLocation,(GLuint,const GLchar*))
+GLF(void,glAttachShader,(GLuint,GLuint))GLF(void,glLinkProgram,(GLuint))GLF(void,glDeleteProgram,(GLuint))GLF(void,glDetachShader,(GLuint,GLuint))GLF(void,glDeleteShader,(GLuint))GLF(void,glUseProgram,(GLuint))GLF(GLint,glGetUniformLocation,(GLuint,const GLchar*))
 GLF(void,glUniform2fv,(GLint,GLsizei,const GLfloat*))GLF(void,glUniform3fv,(GLint,GLsizei,const GLfloat*))GLF(void,glUniform2f,(GLint,GLfloat,GLfloat))GLF(void,glUniform1f,(GLint,GLfloat))GLF(void,glUniform4fv,(GLint,GLsizei,const GLfloat*))GLF(void,glUniform1i,(GLint,GLint))GLF(void,glUniform1iv,(GLint,GLsizei,const GLint*))GLF(void,glUniform4iv,(GLint,GLsizei,const GLint*))
 GLF(void,glGenBuffers,(GLsizei,GLuint*))GLF(void,glBindBuffer,(GLenum,GLuint))GLF(void,glBufferData,(GLenum,GLsizeiptr,const void*,GLenum))
 GLF(void,glGenVertexArrays,(GLsizei,GLuint*))GLF(void,glBindVertexArray,(GLuint))GLF(void,glVertexAttribPointer,(GLuint,GLint,GLenum,GLboolean,GLsizei,const void*))
@@ -148,7 +148,8 @@ void r_init(void){scale=cfg_scale;pace_init();if(vs_k&&!getenv("TVC_NOVBL"))Crea
  hdc=GetDC(hwnd);PIXELFORMATDESCRIPTOR pfd={sizeof pfd,1,PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER,PFD_TYPE_RGBA,32};pfd.cDepthBits=24;
  SetPixelFormat(hdc,ChoosePixelFormat(hdc,&pfd),&pfd);HGLRC tmp=wglCreateContext(hdc);wglMakeCurrent(hdc,tmp);L(wglCreateContextAttribsARB);
  int at[]={0x2091,4,0x2092,3,0x9126,1,0};HGLRC rcx=wglCreateContextAttribsARB(hdc,0,at);wglMakeCurrent(hdc,rcx);wglDeleteContext(tmp);
- L(glCreateShader);L(glShaderSource);L(glCompileShader);L(glGetShaderiv);L(glGetShaderInfoLog);L(glCreateProgram);L(glAttachShader);L(glLinkProgram);L(glUseProgram);
+ {extern HGLRC sp_rc2;extern HDC sp_dc;sp_rc2=wglCreateContextAttribsARB(hdc,rcx,at);sp_dc=hdc;}
+ L(glCreateShader);L(glShaderSource);L(glCompileShader);L(glGetShaderiv);L(glGetShaderInfoLog);L(glCreateProgram);L(glAttachShader);L(glLinkProgram);L(glDeleteProgram);L(glDetachShader);L(glDeleteShader);L(glUseProgram);
  L(glGetUniformLocation);L(glUniform4fv);L(glUniform2fv);L(glUniform1i);L(glUniform1iv);L(glUniform4iv);L(glGenBuffers);L(glBindBuffer);L(glBufferData);L(glGenVertexArrays);L(glBindVertexArray);
  L(glVertexAttribPointer);L(glVertexAttribIPointer);L(glEnableVertexAttribArray);L(glGenSamplers);L(glBindSampler);L(glSamplerParameteri);L(glSamplerParameterf);L(glGenFramebuffers);L(glBindFramebuffer);L(glFramebufferTexture2D);L(glBlitFramebuffer);
  L(glActiveTexture);L(glBlendFuncSeparate);L(glBlendEquation);L(glBlendColor);L(glUniform3fv);L(glUniform2f);L(glUniform1f);L(glGenRenderbuffers);L(glBindRenderbuffer);L(glRenderbufferStorageMultisample);L(glFramebufferRenderbuffer);L(glCheckFramebufferStatus);L(glBindBufferBase);L(glMapBufferRange);L(glGenQueries);L(glBeginQuery);L(glEndQuery);L(glGetQueryObjectuiv);L(glUnmapBuffer);L(glGetUniformBlockIndex);L(glUniformBlockBinding);L(wglSwapIntervalEXT);
@@ -252,23 +253,69 @@ void r_draw(int prim,int f,uint32_t cnt,const uint8_t*p){extern uint32_t g_ndraw
 /* Specialized TEV shaders: the uber shader with the per-draw TEV configuration (stages, orders, swap tables, indirect setup,
    alpha test) baked in as constants, so the compiler unrolls and removes every unused path. Compiled in the background
    (KHR_parallel_shader_compile); the uber shader draws until a variant is ready, so there are no hitches. */
-uint64_t g_spc_tb;typedef struct{uint64_t h;GLuint p;int st;}SPV;static SPV spv[8192];static int sp_init,sp_par,sp_off,sp_n;static GLuint sp_vs;
-typedef void(APIENTRY*PFMSCT)(GLuint);typedef void(APIENTRY*PFGPIV)(GLuint,GLenum,GLint*);static PFGPIV sp_gpi;
+uint64_t g_spc_tb;typedef struct{uint64_t h;GLuint p;volatile LONG st;}SPV;static SPV spv[8192];static int sp_init,sp_off,sp_n;static GLuint sp_vs;
+/* st: 0 free/new, 1 queued, 2 ready, 3 failed, 5 cached binary rejected -> rebuild from source.
+   A worker thread with a shared GL context compiles (or loads from shadercache\tev.bin) so the GX thread never blocks. */
+HGLRC sp_rc2;HDC sp_dc;typedef struct{SPV*e;char*src;uint8_t*bin;uint32_t fmt,len;}SPJ;static SPJ spq[16384];static volatile LONG spq_h,spq_t;
+static CRITICAL_SECTION spq_cs;static CONDITION_VARIABLE spq_cv;static char sp_path[MAX_PATH];static uint64_t sp_key;
+typedef void(APIENTRY*PFGPIV)(GLuint,GLenum,GLint*);static PFGPIV sp_gpi;
+typedef void(APIENTRY*PFPB)(GLuint,GLenum,const void*,GLsizei);typedef void(APIENTRY*PFGPB)(GLuint,GLsizei,GLsizei*,GLenum*,void*);typedef void(APIENTRY*PFPPI)(GLuint,GLenum,GLint);
+static PFPB sp_pb;static PFGPB sp_gpb;static PFPPI sp_ppi;
+static void sp_push(SPJ j){EnterCriticalSection(&spq_cs);if(spq_h-spq_t<16384){spq[spq_h&16383]=j;spq_h++;WakeConditionVariable(&spq_cv);}else{free(j.src);j.e->st=3;}LeaveCriticalSection(&spq_cs);}
+/* warm-up: one tiny draw with the real vertex layout and target formats, so the driver finishes the program here and not
+   on the GX thread at first use */
+static void sp_warm(void){static GLuint wv,wb,wf;if(!wf){GLuint rb[2];glGenRenderbuffers(2,rb);int ms=cfg_msaa>1?cfg_msaa:0;
+  glBindRenderbuffer(0x8D41,rb[0]);glRenderbufferStorageMultisample(0x8D41,ms,GL_RGBA8,16,16);glBindRenderbuffer(0x8D41,rb[1]);glRenderbufferStorageMultisample(0x8D41,ms,0x81A6,16,16);
+  glGenFramebuffers(1,&wf);glBindFramebuffer(0x8D40,wf);glFramebufferRenderbuffer(0x8D40,0x8CE0,0x8D41,rb[0]);glFramebufferRenderbuffer(0x8D40,0x8D00,0x8D41,rb[1]);
+  glGenVertexArrays(1,&wv);glBindVertexArray(wv);glGenBuffers(1,&wb);glBindBuffer(0x8892,wb);static Vtx z[3];glBufferData(0x8892,sizeof z,z,0x88E4);
+  for(int i=0;i<11;i++)glEnableVertexAttribArray(i);
+  glVertexAttribPointer(0,3,GL_FLOAT,0,sizeof(Vtx),(void*)0);glVertexAttribPointer(1,3,GL_FLOAT,0,sizeof(Vtx),(void*)12);
+  glVertexAttribPointer(2,4,GL_UNSIGNED_BYTE,1,sizeof(Vtx),(void*)24);glVertexAttribPointer(3,4,GL_UNSIGNED_BYTE,1,sizeof(Vtx),(void*)28);
+  for(int i=0;i<4;i++)glVertexAttribPointer(4+i,4,GL_FLOAT,0,sizeof(Vtx),(void*)(intptr_t)(32+16*i));
+  for(int i=0;i<3;i++)glVertexAttribIPointer(8+i,4,GL_UNSIGNED_BYTE,sizeof(Vtx),(void*)(intptr_t)(96+4*i));
+  glEnable(GL_DEPTH_TEST);glEnable(GL_BLEND);glViewport(0,0,16,16);}
+ glDrawArrays(GL_TRIANGLES,0,3);}
+static void sp_ready(SPV*e,GLuint pr){glUseProgram(pr);int sl[8]={0,1,2,3,4,5,6,7};glUniform1iv(glGetUniformLocation(pr,"tx"),8,sl);if(!getenv("TVC_NOWARM"))sp_warm();glUseProgram(0);glFinish();e->p=pr;InterlockedExchange(&e->st,2);}
+static DWORD WINAPI sp_worker(void*a){(void)a;wglMakeCurrent(sp_dc,sp_rc2);FILE*out=0;int nr=0;
+ for(;;){EnterCriticalSection(&spq_cs);while(spq_t==spq_h)SleepConditionVariableCS(&spq_cv,&spq_cs,INFINITE);SPJ j=spq[spq_t&16383];spq_t++;LeaveCriticalSection(&spq_cs);
+  GLuint pr=glCreateProgram();GLint ok=0;
+  if(j.bin){sp_pb(pr,j.fmt,j.bin,j.len);sp_gpi(pr,0x8B82,&ok);if(ok)sp_ready(j.e,pr);else{glDeleteProgram(pr);InterlockedExchange(&j.e->st,5);}continue;}
+  uint64_t t0=rt_tb();GLuint f=glCreateShader(0x8B30);const char*s=j.src;glShaderSource(f,1,&s,0);glCompileShader(f);sp_ppi(pr,0x8257,1);glAttachShader(pr,sp_vs);glAttachShader(pr,f);glLinkProgram(pr);
+  sp_gpi(pr,0x8B82,&ok);glDetachShader(pr,f);glDeleteShader(f);free(j.src);g_spc_tb+=rt_tb()-t0;
+  if(!ok){static int w;if(w++<2){char lg[2048];GLsizei ln=0;typedef void(APIENTRY*PL)(GLuint,GLsizei,GLsizei*,char*);PL gl=(PL)wglGetProcAddress("glGetProgramInfoLog");if(gl)gl(pr,sizeof lg,&ln,lg);lg[ln<2047?ln:2047]=0;fprintf(stderr,"[spec] link failed: %s\n",lg);}glDeleteProgram(pr);InterlockedExchange(&j.e->st,3);continue;}
+  sp_ready(j.e,pr);if(++nr%25==0)fprintf(stderr,"[spec] %d compiled\n",nr);
+  GLint bl=0;sp_gpi(pr,0x8741,&bl);if(bl>0){uint8_t*b=malloc(bl);GLsizei ln=0;GLenum fm=0;sp_gpb(pr,bl,&ln,&fm,b);
+   if(!out){out=fopen(sp_path,"ab");if(out&&ftell(out)==0)fwrite(&sp_key,8,1,out);}
+   if(out){uint32_t hd[2]={fm,(uint32_t)ln};fwrite(&j.e->h,8,1,out);fwrite(hd,4,2,out);fwrite(b,1,ln,out);fflush(out);}free(b);}}}
+static SPV*sp_slot(uint64_t h){uint32_t q=(uint32_t)(h>>51);for(int t=0;t<8192;t++){SPV*c=&spv[(q+t)&8191];if(c->h==h||!c->h)return c;}return 0;}
+static void sp_start(void){
+ if(getenv("TVC_NOSPEC")||!sp_rc2){sp_off=1;return;}
+ sp_gpi=(PFGPIV)wglGetProcAddress("glGetProgramiv");sp_pb=(PFPB)wglGetProcAddress("glProgramBinary");sp_gpb=(PFGPB)wglGetProcAddress("glGetProgramBinary");sp_ppi=(PFPPI)wglGetProcAddress("glProgramParameteri");
+ if(!sp_gpi||!sp_pb||!sp_gpb||!sp_ppi){sp_off=1;return;}
+ sp_vs=sh(0x8B31,VS);
+ /* cache key: driver + shader sources; a mismatch discards the file */
+ {uint64_t h=1469598103934665603ull;const char*ss[5]={(const char*)glGetString(0x1F00),(const char*)glGetString(0x1F01),(const char*)glGetString(0x1F02),VS,FS};
+  for(int i=0;i<5;i++)for(const char*p=ss[i];p&&*p;p++){h^=(uint8_t)*p;h*=1099511628211ull;}sp_key=h;}
+ GetModuleFileNameA(0,sp_path,MAX_PATH);{char*s=strrchr(sp_path,'\\');if(s)s[1]=0;}strcat(sp_path,"shadercache");CreateDirectoryA(sp_path,0);strcat(sp_path,"\\tev.bin");
+ InitializeCriticalSection(&spq_cs);InitializeConditionVariable(&spq_cv);
+ int nl=0;FILE*f=fopen(sp_path,"rb");if(f){fseek(f,0,SEEK_END);long sz=ftell(f);fseek(f,0,SEEK_SET);uint8_t*d=malloc(sz>0?sz:1);long rd=(long)fread(d,1,sz,f);fclose(f);
+  if(rd>=8&&*(uint64_t*)d==sp_key){long o=8;while(o+16<=rd){uint64_t h=*(uint64_t*)(d+o);uint32_t fm=*(uint32_t*)(d+o+8),ln=*(uint32_t*)(d+o+12);if(o+16+(long)ln>rd)break;
+    SPV*e=sp_slot(h);if(e&&!e->h){e->h=h;e->st=1;sp_n++;SPJ j={e,0,d+o+16,fm,ln};sp_push(j);nl++;}o+=16+ln;}}   /* d is kept: the worker reads from it */
+  else{free(d);DeleteFileA(sp_path);}}
+ CloseHandle(CreateThread(0,0,sp_worker,0,0,0));fprintf(stderr,"[spec] tev shaders on, %d cached\n",nl);}
 static void sp_cat(char**o,const char*fmt,...){va_list a;va_start(a,fmt);*o+=vsprintf(*o,fmt,a);va_end(a);}
 static GLuint spec_pick(int early){
- if(!sp_init){sp_init=1;sp_off=getenv("TVC_SPEC")==0;PFMSCT m=(PFMSCT)wglGetProcAddress("glMaxShaderCompilerThreadsKHR");if(!m)m=(PFMSCT)wglGetProcAddress("glMaxShaderCompilerThreadsARB");
-  if(m){m(0xFFFFFFFFu);sp_par=1;}sp_gpi=(PFGPIV)wglGetProcAddress("glGetProgramiv");sp_vs=sh(0x8B31,VS);fprintf(stderr,"[spec] tev shaders %s\n",sp_off?"off":sp_par?"async":"sync");}
- if(sp_off||!sp_gpi)return 0;
+ if(!sp_init){sp_init=1;sp_start();}
+ if(sp_off)return 0;
  int ns=((g_bp[0]>>10)&15)+1,k[96],n=0;k[n++]=ns|early<<8;k[n++]=(int)(g_bp[0xF3]&0xFFFFFF);
  for(int st=0;st<ns;st++){uint32_t ord=g_bp[0x28+st/2]>>((st&1)*12);uint32_t ks=g_bp[0xF6+st/2];k[n++]=(int)(g_bp[0xC0+st*2]&0xFFFFFF);k[n++]=(int)(g_bp[0xC1+st*2]&0xFFFFFF);k[n++]=(int)(ord&0x3FF);
   k[n++]=(st&1)?(int)(((ks>>14)&31)|((ks>>19)&31)<<5):(int)(((ks>>4)&31)|((ks>>9)&31)<<5);k[n++]=(int)(g_bp[0x10+st]&0x1FFFFF);}
  for(int i=0;i<4;i++){uint32_t a2=g_bp[0xF6+2*i],b2=g_bp[0xF7+2*i];k[n++]=(int)((a2&15)|(b2&15)<<4);}
  k[n++]=(int)(g_bp[0x27]&0xFFFFFF);k[n++]=(int)(g_bp[0x25]&0xFFFF);k[n++]=(int)(g_bp[0x26]&0xFFFF);
  uint64_t h=1469598103934665603ull;for(int i=0;i<n;i++){h^=(uint32_t)k[i];h*=1099511628211ull;}if(!h)h=1;
- uint32_t q=(uint32_t)(h>>51);SPV*e=0;for(int t=0;t<8192;t++){SPV*c=&spv[(q+t)&8191];if(c->h==h){e=c;break;}if(!c->h){e=c;break;}}if(!e)return 0;
- if(e->h==h){if(e->st==2)return e->p;if(e->st!=1)return 0;GLint d=1;if(sp_par)sp_gpi(e->p,0x91B1,&d);if(!d)return 0;GLint ok=0;sp_gpi(e->p,0x8B82,&ok);
-  if(!ok){e->st=3;static int w;if(w++<2){char lg[2048];GLsizei ln=0;typedef void(APIENTRY*PL)(GLuint,GLsizei,GLsizei*,char*);PL gl=(PL)wglGetProcAddress("glGetProgramInfoLog");if(gl)gl(e->p,sizeof lg,&ln,lg);lg[ln<2047?ln:2047]=0;fprintf(stderr,"[spec] link failed: %s\n",lg);}return 0;}e->st=2;{static int nr;if(++nr%25==0)fprintf(stderr,"[spec] %d ready\n",nr);}GLuint pr=prog;UPR(e->p);int sl[8]={0,1,2,3,4,5,6,7};glUniform1iv(glGetUniformLocation(e->p,"tx"),8,sl);UPR(pr);return e->p;}
- {static uint32_t lfr,nfr;extern uint32_t g_frames;if(lfr!=g_frames){lfr=g_frames;nfr=0;}if(nfr>=(sp_par?16u:1u)||sp_n>=8000)return 0;nfr++;}
+ SPV*e=sp_slot(h);if(!e)return 0;
+ if(e->h==h){LONG st=e->st;if(st==2)return e->p;if(st!=5)return 0;}
+ {static uint32_t lfr,nfr;extern uint32_t g_frames;if(lfr!=g_frames){lfr=g_frames;nfr=0;}if(nfr>=64u||sp_n>=8000)return 0;nfr++;}
  /* build the source */
  static char src[24576];char*o=src;const char*F=FS+13;sp_cat(&o,"#version 430\n%s",early?"layout(early_fragment_tests) in;\n":"");
  const char*d1="uniform ivec4 tev[16];uniform ivec4 creg[4],kreg[4],swp[4];uniform ivec4 misc;",*d2="uniform int ind[16];uniform int iref;uniform int iss[8];";
@@ -282,8 +329,7 @@ static GLuint spec_pick(int early){
  {int ss[8]={(int)(g_bp[0x25]&15),(int)((g_bp[0x25]>>4)&15),(int)((g_bp[0x25]>>8)&15),(int)((g_bp[0x25]>>12)&15),(int)(g_bp[0x26]&15),(int)((g_bp[0x26]>>4)&15),(int)((g_bp[0x26]>>8)&15),(int)((g_bp[0x26]>>12)&15)};
   sp_cat(&o,"const int iref=%d;const int iss[8]=int[8](%d,%d,%d,%d,%d,%d,%d,%d);",(int)g_bp[0x27],ss[0],ss[1],ss[2],ss[3],ss[4],ss[5],ss[6],ss[7]);}
  strcpy(o,p2+strlen(d2));
- uint64_t tc0=rt_tb();GLuint f=glCreateShader(0x8B30);const char*sp_=src;glShaderSource(f,1,&sp_,0);glCompileShader(f);GLuint pr=glCreateProgram();glAttachShader(pr,sp_vs);glAttachShader(pr,f);glLinkProgram(pr);
- {extern uint64_t g_spc_tb;g_spc_tb+=rt_tb()-tc0;}e->h=h;e->p=pr;e->st=1;sp_n++;if(!sp_par){GLint ok=0;sp_gpi(pr,0x8B82,&ok);e->st=ok?1:3;}return 0;}
+ {SPJ j={e,_strdup(src),0,0,0};if(e->h!=h)sp_n++;e->h=h;e->st=1;sp_push(j);}return 0;}
 static int st_on;static int g_hlprev;static int cr_dbg[16],kr_dbg[16];volatile int g_f11;static int tn2(void){static int tn=-2;if(tn==-2){const char*e=getenv("TVC_TEVNS");tn=e?atoi(e):11;}return tn;}
 uint32_t g_nfl,g_nubo,g_nvtx;void r_flush(void){if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;{static int sk=-1;if(sk<0){const char*e=getenv("TVC_SKIPV");sk=e?atoi(e):0;}if(sk&&cnt==(uint32_t)sk)return;}uint64_t T1=rt_tb();{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}
  st_on=on&&g_frames==(uint32_t)on;if(st_on){int ns2=((g_bp[0]>>10)&15)+1,nind=(g_bp[0]>>16)&7;uint32_t ind=0;for(int i=0;i<ns2;i++)ind|=g_bp[0x10+i]?1u<<i:0;
