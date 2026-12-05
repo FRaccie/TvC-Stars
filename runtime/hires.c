@@ -40,7 +40,7 @@ static const char*hget(const char*name){if(!hcap)return 0;uint64_t k=nh(name);ui
 static void scan(const char*dir){char q[MAX_PATH*2];snprintf(q,sizeof q,"%s\\*",dir);WIN32_FIND_DATAA f;HANDLE h=FindFirstFileA(q,&f);if(h==INVALID_HANDLE_VALUE)return;
  do{if(f.cFileName[0]=='.')continue;char p[MAX_PATH*2];snprintf(p,sizeof p,"%s\\%s",dir,f.cFileName);if(f.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY){scan(p);continue;}
   size_t l=strlen(f.cFileName);if(l>4&&!_stricmp(f.cFileName+l-4,".png")&&!_strnicmp(f.cFileName,"tex1_",5)){f.cFileName[l-4]=0;hput(f.cFileName,p);}}while(FindNextFileA(h,&f));FindClose(h);}
-void hires_init(void){GetModuleFileNameA(0,root,MAX_PATH);char*s=strrchr(root,'\\');if(s)*s=0;if(!cfg_hires)return;char d[MAX_PATH*2];snprintf(d,sizeof d,"%s\\textures",root);scan(d);
+void glyph_preload(void);void hires_init(void){GetModuleFileNameA(0,root,MAX_PATH);char*s=strrchr(root,'\\');if(s)*s=0;glyph_preload();if(!cfg_hires)return;char d[MAX_PATH*2];snprintf(d,sizeof d,"%s\\textures",root);scan(d);
  if(hn){fprintf(stderr,"[hires] %u textures indexed\n",hn);gdi_init();}}
 /* ---- name ---- */
 static void mkname(char*o,size_t on,const uint8_t*s,int w,int h,int fmt,int nl,int tlo){uint32_t n=tex_size(w,h,fmt);uint64_t th=xxh64(s,n,0);
@@ -61,10 +61,16 @@ static uint32_t*load_rgba(const char*p,UINT*w,UINT*h){gdi_init();if(gdi_ok<=0)re
  GdipGetImageWidth(bm,w);GdipGetImageHeight(bm,h);GR r={0,0,(INT)*w,(INT)*h};BD bd;if(GdipBitmapLockBits(bm,&r,1,0x26200A,&bd)){GdipDisposeImage(bm);return 0;}
  uint32_t*o=malloc((size_t)*w**h*4);for(UINT y=0;y<*h;y++)for(UINT x=0;x<*w;x++){uint32_t c=((uint32_t*)((uint8_t*)bd.Scan0+y*bd.Stride))[x];o[y**w+x]=(c&0xFF00FF00u)|((c>>16)&255)|((c&255)<<16);}
  GdipBitmapUnlockBits(bm,&bd);GdipDisposeImage(bm);return o;}
-static void glyph_load(void){if(g_ld)return;g_ld=1;if(getenv("TVC_NOGLYPH"))return;int si_pad_kind(void);static const char*kn[]={"xbox","ps","switch"};char p[MAX_PATH*2];UINT w,h;
- g_ref=(uint32_t*)1;
- snprintf(p,sizeof p,"%s\\pads\\%s\\glyphs.png",root,kn[si_pad_kind()]);g_hd=load_rgba(p,&w,&h);if(g_hd&&(w%7||h%2||w/7!=h/2)){free(g_hd);g_hd=0;}if(g_hd)g_cs=(int)w/7;
- if(!g_ref||!g_hd){fprintf(stderr,"[pad] glyphs missing (%s) ref=%p hd=%p gdi=%d\n",p,(void*)g_ref,(void*)g_hd,gdi_ok);free(g_hd);g_ref=g_hd=0;}else fprintf(stderr,"[pad] glyphs %s (%dpx)\n",kn[si_pad_kind()],g_cs);}
+/* the three glyph sheets are decoded at boot on a background thread (PNG decode mid-game cost ~12 ms) */
+static uint32_t*g_pk[3];static UINT g_pw[3],g_ph[3];static HANDLE g_pth;
+static DWORD WINAPI glyph_pre(void*a){(void)a;static const char*kn[]={"xbox","ps","switch"};char p[MAX_PATH*2];
+ for(int k=0;k<3;k++){snprintf(p,sizeof p,"%s\\pads\\%s\\glyphs.png",root,kn[k]);g_pk[k]=load_rgba(p,&g_pw[k],&g_ph[k]);}return 0;}
+void glyph_preload(void){if(!getenv("TVC_NOGLYPH")){gdi_init();g_pth=CreateThread(0,0,glyph_pre,0,0,0);}}
+static void glyph_load(void){if(g_ld)return;g_ld=1;if(getenv("TVC_NOGLYPH"))return;int si_pad_kind(void);static const char*kn[]={"xbox","ps","switch"};
+ if(g_pth){WaitForSingleObject(g_pth,INFINITE);CloseHandle(g_pth);g_pth=0;}
+ g_ref=(uint32_t*)1;int k=si_pad_kind();UINT w=g_pw[k],h=g_ph[k];g_hd=g_pk[k];g_pk[k]=0;for(int i=0;i<3;i++){free(g_pk[i]);g_pk[i]=0;}
+ if(g_hd&&(w%7||h%2||w/7!=h/2)){free(g_hd);g_hd=0;}if(g_hd)g_cs=(int)w/7;
+ if(!g_hd){fprintf(stderr,"[pad] glyphs missing (%s) gdi=%d\n",kn[k],gdi_ok);g_ref=0;}else fprintf(stderr,"[pad] glyphs %s (%dpx)\n",kn[k],g_cs);}
 
 static void cmask(const uint32_t*px,int w,int cx,int cy,uint64_t*m){memset(m,0,72);for(int y=0;y<24;y++)for(int x=0;x<24;x++){int b=y*24+x;if(px[(cy+y)*w+cx+x]>>31)m[b>>6]|=1ull<<(b&63);}}
 /* reference glyphs as shape hash (24x24 alpha mask, FNV-1a) + mean colour: no game art is shipped */

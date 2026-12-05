@@ -65,7 +65,7 @@ static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
 #include <synchapi.h>
 static volatile int gsleep;static uint8_t*gring;static volatile uint64_t gw,gr;static uint64_t gw_local;static int gsync;
 void r_init(void);
-static DWORD WINAPI gx_thread(LPVOID p){(void)p;r_init();static uint8_t tmp[16384];int idle=0;
+static DWORD WINAPI gx_thread(LPVOID p){{void rt_game_prio(int);rt_game_prio(0);}(void)p;r_init();static uint8_t tmp[16384];int idle=0;
  for(;;){uint64_t w=__atomic_load_n(&gw,__ATOMIC_ACQUIRE),r=gr;
   if(w==r){if(++idle<2000){YieldProcessor();continue;}gsleep=1;if(__atomic_load_n(&gw,__ATOMIC_ACQUIRE)==r){uint64_t cw=r;WaitOnAddress((volatile void*)&gw,&cw,sizeof cw,4);}gsleep=0;continue;}idle=0;
   uint32_t n=(uint32_t)(w-r);if(n>sizeof tmp)n=sizeof tmp;if(n>sizeof fifo-fl-64)n=(uint32_t)(sizeof fifo-fl-64);

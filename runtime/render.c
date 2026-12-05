@@ -276,6 +276,7 @@ static void sp_warm(void){static GLuint wv,wb,wf;if(!wf){GLuint rb[2];glGenRende
   glEnable(GL_DEPTH_TEST);glEnable(GL_BLEND);glViewport(0,0,16,16);}
  glDrawArrays(GL_TRIANGLES,0,3);}
 static void sp_ready(SPV*e,GLuint pr){glUseProgram(pr);int sl[8]={0,1,2,3,4,5,6,7};glUniform1iv(glGetUniformLocation(pr,"tx"),8,sl);if(!getenv("TVC_NOWARM"))sp_warm();glUseProgram(0);glFinish();e->p=pr;InterlockedExchange(&e->st,2);}
+static uint32_t sp_ck(const uint8_t*p,uint32_t n){uint32_t h=2166136261u;for(uint32_t i=0;i<n;i++){h^=p[i];h*=16777619u;}return h;}
 static DWORD WINAPI sp_worker(void*a){(void)a;wglMakeCurrent(sp_dc,sp_rc2);FILE*out=0;int nr=0;
  for(;;){EnterCriticalSection(&spq_cs);while(spq_t==spq_h)SleepConditionVariableCS(&spq_cv,&spq_cs,INFINITE);SPJ j=spq[spq_t&16383];spq_t++;LeaveCriticalSection(&spq_cs);
   GLuint pr=glCreateProgram();GLint ok=0;
@@ -285,8 +286,8 @@ static DWORD WINAPI sp_worker(void*a){(void)a;wglMakeCurrent(sp_dc,sp_rc2);FILE*
   if(!ok){static int w;if(w++<2){char lg[2048];GLsizei ln=0;typedef void(APIENTRY*PL)(GLuint,GLsizei,GLsizei*,char*);PL gl=(PL)wglGetProcAddress("glGetProgramInfoLog");if(gl)gl(pr,sizeof lg,&ln,lg);lg[ln<2047?ln:2047]=0;fprintf(stderr,"[spec] link failed: %s\n",lg);}glDeleteProgram(pr);InterlockedExchange(&j.e->st,3);continue;}
   sp_ready(j.e,pr);if(++nr%25==0)fprintf(stderr,"[spec] %d compiled\n",nr);
   GLint bl=0;sp_gpi(pr,0x8741,&bl);if(bl>0){uint8_t*b=malloc(bl);GLsizei ln=0;GLenum fm=0;sp_gpb(pr,bl,&ln,&fm,b);
-   if(!out){out=fopen(sp_path,"ab");if(out&&ftell(out)==0)fwrite(&sp_key,8,1,out);}
-   if(out){uint32_t hd[2]={fm,(uint32_t)ln};fwrite(&j.e->h,8,1,out);fwrite(hd,4,2,out);fwrite(b,1,ln,out);fflush(out);}free(b);}}}
+   if(!out){out=fopen(sp_path,"ab");if(out)fseek(out,0,SEEK_END);if(out&&ftell(out)==0)fwrite(&sp_key,8,1,out);}
+   if(out){uint8_t*r=malloc(24+ln);uint32_t hd[4]={0x52435654u,fm,(uint32_t)ln,sp_ck(b,ln)};memcpy(r,hd,16);memcpy(r+16,&j.e->h,8);memcpy(r+24,b,ln);fwrite(r,1,24+ln,out);fflush(out);free(r);}free(b);}}}
 static SPV*sp_slot(uint64_t h){uint32_t q=(uint32_t)(h>>51);for(int t=0;t<8192;t++){SPV*c=&spv[(q+t)&8191];if(c->h==h||!c->h)return c;}return 0;}
 static GLuint spec_get(const uint32_t*B,int early,int lst);static void sp_list_load(void);
 static void sp_start(void){
@@ -300,8 +301,9 @@ static void sp_start(void){
  GetModuleFileNameA(0,sp_path,MAX_PATH);{char*s=strrchr(sp_path,'\\');if(s)s[1]=0;}strcat(sp_path,"shadercache");CreateDirectoryA(sp_path,0);strcat(sp_path,"\\tev.bin");
  InitializeCriticalSection(&spq_cs);InitializeConditionVariable(&spq_cv);
  int nl=0;FILE*f=fopen(sp_path,"rb");if(f){fseek(f,0,SEEK_END);long sz=ftell(f);fseek(f,0,SEEK_SET);uint8_t*d=malloc(sz>0?sz:1);long rd=(long)fread(d,1,sz,f);fclose(f);
-  if(rd>=8&&*(uint64_t*)d==sp_key){long o=8;while(o+16<=rd){uint64_t h=*(uint64_t*)(d+o);uint32_t fm=*(uint32_t*)(d+o+8),ln=*(uint32_t*)(d+o+12);if(o+16+(long)ln>rd)break;
-    SPV*e=sp_slot(h);if(e&&!e->h){e->h=h;e->st=1;sp_n++;SPJ j={e,0,d+o+16,fm,ln};sp_push(j);nl++;}o+=16+ln;}}   /* d is kept: the worker reads from it */
+  if(rd>=8&&*(uint64_t*)d==sp_key){long o=8;while(o+24<=rd){uint32_t*hd=(uint32_t*)(d+o);uint32_t fm=hd[1],ln=hd[2];if(hd[0]!=0x52435654u||o+24+(long)ln>rd||sp_ck(d+o+24,ln)!=hd[3])break;uint64_t h=*(uint64_t*)(d+o+16);
+    SPV*e=sp_slot(h);if(e&&!e->h){e->h=h;e->st=1;sp_n++;SPJ j={e,0,d+o+24,fm,ln};sp_push(j);nl++;}o+=24+ln;}
+   if(o<rd){FILE*w=fopen(sp_path,"wb");if(w){fwrite(d,1,o,w);fclose(w);}fprintf(stderr,"[spec] cache: dropped %ld damaged bytes\n",rd-o);}}   /* d is kept: the worker reads from it */
   else{free(d);DeleteFileA(sp_path);}}
  CloseHandle(CreateThread(0,0,sp_worker,0,0,0));sp_list_load();fprintf(stderr,"[spec] tev shaders on, %d cached\n",nl);}
 static void sp_cat(char**o,const char*fmt,...){va_list a;va_start(a,fmt);*o+=vsprintf(*o,fmt,a);va_end(a);}

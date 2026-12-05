@@ -42,6 +42,18 @@ void tex_decode(uint32_t*out,const uint8_t*s,int w,int h,int fmt,int tlut_off,in
   s+=(fmt==0||fmt==8)?32:(fmt==1||fmt==2||fmt==9)?32:32;}}
 uint32_t tex_size(int w,int h,int fmt){static const int bw[16]={8,8,8,4,4,4,4,0,8,8,4,0,0,0,8,0},bh[16]={8,4,4,4,4,4,4,0,8,4,4,0,0,0,8,0};
  int BW=bw[fmt&15],BH=bh[fmt&15];if(!BW)return 0;uint32_t blocks=((w+BW-1)/BW)*((h+BH-1)/BH);return blocks*(fmt==6?64:32);}
+/* big textures: decode in horizontal bands (multiples of the block height) on the Windows thread pool; identical output */
+typedef struct{uint32_t*out;const uint8_t*s;int w,h,fmt,tlo,tlf;volatile LONG*left;HANDLE ev;}TDJ;
+static VOID CALLBACK td_cb(PTP_CALLBACK_INSTANCE i,void*a){(void)i;TDJ*j=a;tex_decode(j->out,j->s,j->w,j->h,j->fmt,j->tlo,j->tlf);InterlockedDecrement(j->left);}
+static void tex_decode_mt(uint32_t*out,const uint8_t*s,int w,int h,int fmt,int tlo,int tlf){
+ static const int bh[16]={8,4,4,4,4,4,4,0,8,4,4,0,0,0,8,0};static int off=-1;if(off<0)off=getenv("TVC_NOMTDEC")!=0;
+ int BH=bh[fmt&15];if(off||!BH||w*h<65536||h<BH*8){tex_decode(out,s,w,h,fmt,tlo,tlf);return;}
+ int rows=(h+BH-1)/BH,nb=4;int per=(rows+nb-1)/nb;TDJ j[4];volatile LONG left=0;HANDLE ev=0;
+ int n=0;for(int b=0;b<nb;b++){int r0=b*per,r1=r0+per;if(r1>rows)r1=rows;if(r0>=r1)break;int y0=r0*BH,y1=r1*BH;if(y1>h)y1=h;
+  j[n]=(TDJ){out+(size_t)y0*w,s+tex_size(w,y0,fmt),w,y1-y0,fmt,tlo,tlf,&left,ev};n++;}
+ left=n-1;for(int k=1;k<n;k++)if(!TrySubmitThreadpoolCallback(td_cb,&j[k],0)){tex_decode(j[k].out,j[k].s,w,j[k].h,fmt,tlo,tlf);InterlockedDecrement(&left);}
+ tex_decode(j[0].out,j[0].s,w,j[0].h,fmt,tlo,tlf);while(left>0)SwitchToThread();
+ {static int ck=-1;if(ck<0)ck=getenv("TVC_MTCHECK")!=0;if(ck){uint32_t*t=malloc((size_t)w*h*4);tex_decode(t,s,w,h,fmt,tlo,tlf);static int nc,nb2;nc++;if(memcmp(t,out,(size_t)w*h*4)){nb2++;fprintf(stderr,"[mtdec] MISMATCH %dx%d f%d\n",w,h,fmt);}if(nc%20==0)fprintf(stderr,"[mtdec] %d checked %d bad\n",nc,nb2);free(t);}}}
 /* cache */
 typedef struct{uint32_t addr,key,hash,tl;GLuint id;uint32_t used,chk;}TC;static int dm[2048];extern uint32_t g_frames;static TC tc[4096];static uint32_t tick;
 static uint32_t hash(const uint8_t*p,uint32_t n){uint32_t h=2166136261u;for(uint32_t i=0;i<n;i+=4){uint32_t v;memcpy(&v,p+i,4);h=(h^v)*16777619u;}return h;}
@@ -53,9 +65,9 @@ static GLuint tex_get_(uint32_t addr,int w,int h,int fmt,int tlo,int tlf,int nl,
  uint32_t slot=((addr>>5)^key^(tl*2654435761u))&2047;{TC*q=&tc[dm[slot]];if(q->id&&q->addr==addr&&q->key==key&&q->tl==tl&&q->chk==g_frames){q->used=tick;*fresh=0;return q->id;}}
  uint32_t hv=hash(s,n);
  int lru=0;for(int i=0;i<4096;i++){if(tc[i].id&&tc[i].addr==addr&&tc[i].key==key&&tc[i].hash==hv&&tc[i].tl==tl){tc[i].used=tick;tc[i].chk=g_frames;dm[slot]=i;*fresh=0;return tc[i].id;}if(tc[i].used<tc[lru].used)lru=i;}
- {extern uint32_t g_texnew,g_texpx;g_texnew++;g_texpx+=w*h;}TC*e=&tc[lru];if(!e->id)glGenTextures(1,&e->id);if(getenv("TVC_HRLOG"))fprintf(stderr,"[tex] %08X %dx%d f%d tlo=%X tlf=%d\n",addr,w,h,fmt,tlo,tlf);uint32_t*px=malloc((size_t)w*h*4);tex_decode(px,s,w,h,fmt,tlo,tlf);{static int dt=-1;static int nd;if(dt<0)dt=getenv("TVC_DUMPTEX")!=0;if(dt&&h==1&&nd<40){char fn[64];sprintf(fn,"tex_%02d_%08X_%dx%d_f%d_t%d.raw",nd++,addr,w,h,fmt,tlf);FILE*f=fopen(fn,"wb");if(f){fwrite(px,4,(size_t)w*h,f);fclose(f);}}}
+ {extern uint32_t g_texnew,g_texpx;g_texnew++;g_texpx+=w*h;}TC*e=&tc[lru];if(!e->id)glGenTextures(1,&e->id);if(getenv("TVC_HRLOG"))fprintf(stderr,"[tex] %08X %dx%d f%d tlo=%X tlf=%d\n",addr,w,h,fmt,tlo,tlf);uint32_t*px=malloc((size_t)w*h*4);tex_decode_mt(px,s,w,h,fmt,tlo,tlf);{static int dt=-1;static int nd;if(dt<0)dt=getenv("TVC_DUMPTEX")!=0;if(dt&&h==1&&nd<40){char fn[64];sprintf(fn,"tex_%02d_%08X_%dx%d_f%d_t%d.raw",nd++,addr,w,h,fmt,tlf);FILE*f=fopen(fn,"wb");if(f){fwrite(px,4,(size_t)w*h,f);fclose(f);}}}
  glBindTexture(GL_TEXTURE_2D,e->id);{int hires_apply(const uint8_t*,int,int,int,int,int,int,const uint32_t*);if(!hires_apply(s,w,h,fmt,nl,tlo,tlf,px)){glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
- {uint32_t off=tex_size(w,h,fmt);for(int l=1;l<nl;l++){int lw=w>>l,lh=h>>l;lw=lw?lw:1;lh=lh?lh:1;tex_decode(px,s+off,lw,lh,fmt,tlo,tlf);glTexImage2D(GL_TEXTURE_2D,l,GL_RGBA8,lw,lh,0,GL_RGBA,GL_UNSIGNED_BYTE,px);off+=tex_size(lw,lh,fmt);}
+ {uint32_t off=tex_size(w,h,fmt);for(int l=1;l<nl;l++){int lw=w>>l,lh=h>>l;lw=lw?lw:1;lh=lh?lh:1;tex_decode_mt(px,s+off,lw,lh,fmt,tlo,tlf);glTexImage2D(GL_TEXTURE_2D,l,GL_RGBA8,lw,lh,0,GL_RGBA,GL_UNSIGNED_BYTE,px);off+=tex_size(lw,lh,fmt);}
   glTexParameteri(GL_TEXTURE_2D,0x813D/*MAX_LEVEL*/,nl-1);}}}free(px);
  e->addr=addr;e->key=key;e->hash=hv;e->tl=tl;e->used=tick;e->chk=g_frames;dm[slot]=(int)(e-tc);*fresh=1;return e->id;}
 void tex_load_tlut(uint32_t src,uint32_t v){uint32_t off=(v&0x3FF)<<9,cnt=((v>>10)&0x7FF)*32;if(off+cnt<=sizeof g_tmem)memcpy(g_tmem+off,MP(src|0x80000000u),cnt);}

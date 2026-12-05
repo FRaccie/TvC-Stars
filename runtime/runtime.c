@@ -5,12 +5,13 @@
 uint8_t*g_mem;volatile uint32_t g_lastfn;
 static uint32_t w_addr;static int w_hits;
 static void w_arm(void){DWORD o;VirtualProtect(MP(w_addr),1,PAGE_READWRITE|PAGE_GUARD,&o);}
+static DWORD g_cpu_tid; /* only the guest CPU thread: GL drivers raise and handle their own AVs on other threads */
 static LONG WINAPI veh(EXCEPTION_POINTERS*e){
  if(w_addr&&e->ExceptionRecord->ExceptionCode==0x80000001u){uint64_t a=e->ExceptionRecord->ExceptionInformation[1];uint32_t g=(uint32_t)(a-(uint64_t)g_mem);
   if(e->ExceptionRecord->ExceptionInformation[0]==1&&g>=w_addr&&g<w_addr+24&&w_hits<40){extern Ctx*g_curc;w_hits++;fprintf(stderr,"[watch] write %08X in f_%08X lr=%08X\n",g,g_lastfn,g_curc?g_curc->lr:0);if(g==w_addr&&g_curc){{extern int g_curfi;fprintf(stderr,"  fiber=%d sp=%08X regs:",g_curfi,g_curc->r[1]);}for(int i=0;i<13;i++)fprintf(stderr," %08X",g_curc->r[i]);fprintf(stderr," | r29-31 %08X %08X %08X\n",g_curc->r[29],g_curc->r[30],g_curc->r[31]);uint32_t sp=g_curc->r[1];fprintf(stderr,"  stk:");for(int i=0;i<10;i++){sp=ld32(sp);if(sp<0x80000000u||sp>=0x94000000u)break;fprintf(stderr," %08X",ld32(sp+4));}fprintf(stderr,"\n");}}
   e->ContextRecord->EFlags|=0x100;return EXCEPTION_CONTINUE_EXECUTION;}
  if(w_addr&&e->ExceptionRecord->ExceptionCode==EXCEPTION_SINGLE_STEP){w_arm();return EXCEPTION_CONTINUE_EXECUTION;}
-if(e->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION){uint64_t a=e->ExceptionRecord->ExceptionInformation[1];
+if(e->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION&&GetCurrentThreadId()==g_cpu_tid){uint64_t a=e->ExceptionRecord->ExceptionInformation[1];
  fprintf(stderr,"ACCESS VIOLATION guest=%08X (%s) in f_%08X\n",(uint32_t)(a-(uint64_t)g_mem),e->ExceptionRecord->ExceptionInformation[0]?"write":"read",g_lastfn);{void os_dump(void);os_dump();extern Ctx*g_curc;if(g_curc){Ctx*q=g_curc;fprintf(stderr,"r3=%08X r4=%08X r5=%08X r30=%08X r31=%08X lr=%08X\n",q->r[3],q->r[4],q->r[5],q->r[30],q->r[31],q->lr);}}fflush(stderr);ExitProcess(2);}return EXCEPTION_CONTINUE_SEARCH;}
 extern const FnEntry g_fn_table[];extern const unsigned g_fn_count;
 static uint32_t g_spr[1024];
@@ -74,7 +75,12 @@ static void setup_lowmem(const char*sys){
   {0x80003140,0x00371F07},{0x80003144,0x00062507},{0x80003158,0x0000FF16},{0x8000315C,0x80000000},{0x80003188,0x00371F07}};
  for(unsigned i=0;i<sizeof kv/sizeof kv[0];i++)st32(kv[i][0],kv[i][1]);
  st32(0x80000038,fst);st32(0x8000003C,fsz);memcpy(MP(0x80003180u),MP(0x80000000u),4);}
-HANDLE g_cpu_th;int main(int argc,char**argv){DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
+/* scheduling: the guest CPU and GX threads join MMCSS "Games" and the process runs above normal, so background apps
+   (browser, animated wallpaper) do not push frames past the VI. TVC_NOPRIO disables. */
+void rt_game_prio(int proc){if(getenv("TVC_NOPRIO"))return;if(proc)SetPriorityClass(GetCurrentProcess(),ABOVE_NORMAL_PRIORITY_CLASS);
+ typedef HANDLE(WINAPI*AV)(const char*,DWORD*);static AV av;static int ld;if(!ld){ld=1;HMODULE m=LoadLibraryA("avrt.dll");if(m)av=(AV)GetProcAddress(m,"AvSetMmThreadCharacteristicsA");}
+ DWORD ix=0;if(av)av("Games",&ix);}
+HANDLE g_cpu_th;int main(int argc,char**argv){g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
  void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
  static Ctx c;memset(&c,0,sizeof c);os_set_main_ctx(&c);g_mainc=&c;printf("entry %08X, %u functions\n",e,g_fn_count);rt_call(&c,e);printf("returned from entry\n");return 0;}
 
