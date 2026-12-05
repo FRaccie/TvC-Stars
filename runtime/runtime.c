@@ -80,7 +80,7 @@ void rt_game_prio(int proc){if(getenv("TVC_NOPRIO"))return;if(proc)SetPriorityCl
  typedef HANDLE(WINAPI*AV)(const char*,DWORD*);static AV av;static int ld;if(!ld){ld=1;HMODULE m=LoadLibraryA("avrt.dll");if(m)av=(AV)GetProcAddress(m,"AvSetMmThreadCharacteristicsA");}
  DWORD ix=0;if(av)av("Games",&ix);}
 HANDLE g_cpu_th;int main(int argc,char**argv){g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
- void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
+ void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}{int net_init(int,char**,const char*);net_init(argc,argv,root);}ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
  static Ctx c;memset(&c,0,sizeof c);os_set_main_ctx(&c);g_mainc=&c;printf("entry %08X, %u functions\n",e,g_fn_count);rt_call(&c,e);printf("returned from entry\n");return 0;}
 
 /* OS idle loop (SelectThread, no runnable thread): instead of spinning a core at 100%, spin briefly then sleep until an

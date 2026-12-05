@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 static char g_root[1024];
+extern const char*g_nand;
 /* ---------- virtual disc ---------- */
 typedef struct{uint64_t off;uint32_t size;char path[512];}VFile;
 static VFile*vf;static int nvf;
@@ -23,8 +24,8 @@ void ios_init(const char*root){snprintf(g_root,sizeof g_root,"%s",root);char p[1
  uint32_t cnt=be32(f+8),i=1;snprintf(fd,1024,"%s/files",root);fst_walk(f,(const char*)f+cnt*12,&i,cnt,fd);free(f);
  fprintf(stderr,"[ios] virtual disc: %d files\n",nvf);
  {const char*dirs[]={"/title/00010000/53544b50/data","/title/00000001/00000002/data","/tmp","/shared2/sys"};
-  for(int i=0;i<4;i++){char hp[1024];snprintf(hp,1024,"%s/../nand%s",root,dirs[i]);for(char*q=hp+3;;q++){if(*q=='/'||*q=='\\'||!*q){char c=*q;*q=0;CreateDirectoryA(hp,0);*q=c;if(!c)break;}}}}
- {void cfg_write_sysconf(const char*);char sp[1024];snprintf(sp,1024,"%s/../nand/shared2/sys/SYSCONF",root);cfg_write_sysconf(sp);}}
+  for(int i=0;i<4;i++){char hp[1024];snprintf(hp,1024,"%s/../%s%s",root,g_nand,dirs[i]);for(char*q=hp+3;;q++){if(*q=='/'||*q=='\\'||!*q){char c=*q;*q=0;CreateDirectoryA(hp,0);*q=c;if(!c)break;}}}}
+ {void cfg_write_sysconf(const char*);char sp[1024];snprintf(sp,1024,"%s/../%s/shared2/sys/SYSCONF",root,g_nand);cfg_write_sysconf(sp);}}
 static FILE*cf;static int cfi=-1;
 uint64_t g_di_tb;uint64_t rt_tb(void);static void disc_read_(uint64_t off,uint32_t len,uint32_t dst);static void disc_read(uint64_t off,uint32_t len,uint32_t dst){uint64_t t0=rt_tb();disc_read_(off,len,dst);g_di_tb+=rt_tb()-t0;}static void disc_read_(uint64_t off,uint32_t len,uint32_t dst){memset(MP(dst),0,len);
  for(int i=0;i<nvf;i++){uint64_t a=vf[i].off,b=a+vf[i].size;if(b<=off||a>=off+len)continue;
@@ -39,7 +40,7 @@ static int dev_open(const char*path,uint32_t mode){
  static const struct{const char*n;int t;}k[]={{"/dev/es",D_ES},{"/dev/fs",D_FS},{"/dev/stm/immediate",D_STM_IMM},{"/dev/stm/eventhook",D_STM_EV},{"/dev/di",D_DI}};
  for(unsigned i=0;i<sizeof k/sizeof k[0];i++)if(!strcmp(path,k[i].n))return open_fd(k[i].t,path);
  if(!strncmp(path,"/dev/",5)){fprintf(stderr,"[ios] open unknown device %s -> -6\n",path);return -6;}
- char hp[1024];snprintf(hp,1024,"%s/../nand%s",g_root,path);FILE*f=fopen(hp,(mode&2)?"r+b":"rb");
+ char hp[1024];snprintf(hp,1024,"%s/../%s%s",g_root,g_nand,path);FILE*f=fopen(hp,(mode&2)?"r+b":"rb");
  if(!f){fprintf(stderr,"[ios] nand open %s (mode %u) -> ENOENT\n",path,mode);return -106;}
  int fd=open_fd(D_FILE,path);if(fd>=0)fds[fd].f=f;return fd;}
 static int di_ioctl(uint32_t req,uint32_t cmd,uint32_t in,uint32_t inl,uint32_t out,uint32_t outl){(void)inl;(void)outl;if(getenv("TVC_DILOG"))fprintf(stderr,"[di] %02X in=%08X out=%08X len=%X off=%X\n",cmd,in,out,in?ld32(V(in)+4):0,in?ld32(V(in)+8):0);
@@ -61,7 +62,7 @@ static int es_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){(void)
  }
  fprintf(stderr,"[es] ioctlv %02X in=%u io=%u\n",cmd,nin,nio);return 0;}
 #include <windows.h>
-static void hpath(char*o,const char*p){snprintf(o,1024,"%s/../nand%s",g_root,p);}
+static void hpath(char*o,const char*p){snprintf(o,1024,"%s/../%s%s",g_root,g_nand,p);}
 static int fs_ioctl(uint32_t cmd,uint32_t in,uint32_t out){char hp[1024];
  switch(cmd){
  case 0x02:if(out){static const uint32_t st[7]={0x4000,0x5DEC,0x1DD4,0x10,0x2F0,0x146B,0x394};for(int i=0;i<7;i++)st32(V(out)+4*i,st[i]);}return 0;                                    /* GetStats */

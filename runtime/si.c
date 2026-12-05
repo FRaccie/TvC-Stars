@@ -90,7 +90,7 @@ static SRWLOCK sil=SRWLOCK_INIT;
    (0x803EC240) must not be touched: it is checksummed. */
 volatile int g_save_seen;static void pad_cfg_fix(void){static const uint32_t ad[]={0x80369120,0x80369170};static int off=-1;if(off<0)off=getenv("TVC_NOPADFIX")!=0;if(off)return;
  for(int i=0;i<2;i++){uint32_t a=ad[i];if(ld32(a)==0x20&&((ld32(a+8)==0x01800040&&ld32(a+16)==0x00800010&&ld32(a+24)==0x00800080)||(ld32(a+8)==0x01800080&&ld32(a+16)==0x00800010&&ld32(a+24)==0x00800040))){st32(a+8,0x01800010);st32(a+16,0x00800040);st32(a+24,0x00800080);}}}
-uint64_t g_si_max,g_si_tot;uint64_t rt_tb(void);void si_vi_tick(void){uint64_t t0=rt_tb();AcquireSRWLockExclusive(&sil);pad_cfg_fix();int any=0;for(int ch=0;ch<4;ch++)if((poll_>>(7-ch))&1){if(connected(ch)){pad_state(ch,&inh[ch],&inl[ch]);sr|=0x20u<<(8*(3-ch));any=1;}
+uint64_t g_si_max,g_si_tot;uint64_t rt_tb(void);void si_vi_tick(void){uint64_t t0=rt_tb();AcquireSRWLockExclusive(&sil);pad_cfg_fix();int any=0;for(int ch=0;ch<4;ch++)if((poll_>>(7-ch))&1){if(connected(ch)){{extern int g_net;if(!(g_net&&ch<2))pad_state(ch,&inh[ch],&inl[ch]);}sr|=0x20u<<(8*(3-ch));any=1;}
   else sr|=0x08u<<(8*(3-ch));}
  if(any){csr|=1u<<28;si_irq();}ReleaseSRWLockExclusive(&sil);{uint64_t d=rt_tb()-t0;g_si_tot+=d;if(d>g_si_max)g_si_max=d;}}
 /* which glyph set to show: 1 PlayStation, 2 Nintendo, 0 Xbox/other. tvc.ini pads=auto|xbox|ps|switch */
@@ -107,7 +107,8 @@ static uint32_t si_r_(uint32_t r){r&=0xFF;
   if(o==4&&ch==0){extern volatile uint32_t g_gframe;g_gframe++;
    /* netplay groundwork: TVC_DET feeds scripted input per game pad read (not per VI); TVC_HASH=n prints a MEM1 hash every n reads */
    static int det=-1,hn=-1;if(det<0){det=getenv("TVC_DET")!=0;const char*e=getenv("TVC_HASH");hn=e?atoi(e):0;}
-   if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}
+   {extern int g_net;if(g_net){uint32_t h,l;pad_state(0,&h,&l);uint64_t a,b;void net_frame(uint32_t,uint64_t,uint64_t*,uint64_t*);net_frame(g_gframe,(uint64_t)h<<32|l,&a,&b);inh[0]=(uint32_t)(a>>32);inl[0]=(uint32_t)a;inh[1]=(uint32_t)(b>>32);inl[1]=(uint32_t)b;}
+   else if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}}
    {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}if(da>0&&(int)g_gframe==da){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
    if(hn&&g_gframe%hn==0){const uint64_t*p=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=p[i];h*=1099511628211ull;}fprintf(stderr,"[hash] f=%u %016llx\n",g_gframe,(unsigned long long)h);}}
   if(o==4){sr&=~(0x20u<<(8*(3-ch)));if(!(sr&0x20202020u))csr&=~(1u<<28);return inh[ch];}return inl[ch];}
