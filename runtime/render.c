@@ -253,7 +253,7 @@ void r_draw(int prim,int f,uint32_t cnt,const uint8_t*p){extern uint32_t g_ndraw
 /* Specialized TEV shaders: the uber shader with the per-draw TEV configuration (stages, orders, swap tables, indirect setup,
    alpha test) baked in as constants, so the compiler unrolls and removes every unused path. Compiled in the background
    (KHR_parallel_shader_compile); the uber shader draws until a variant is ready, so there are no hitches. */
-uint64_t g_spc_tb;typedef struct{uint64_t h;GLuint p;volatile LONG st;}SPV;static SPV spv[8192];static int sp_init,sp_off,sp_n;static GLuint sp_vs;
+uint64_t g_spc_tb;typedef struct{uint64_t h;GLuint p;volatile LONG st;int inl;}SPV;static SPV spv[8192];static int sp_init,sp_off,sp_n;static GLuint sp_vs;
 /* st: 0 free/new, 1 queued, 2 ready, 3 failed, 5 cached binary rejected -> rebuild from source.
    A worker thread with a shared GL context compiles (or loads from shadercache\tev.bin) so the GX thread never blocks. */
 HGLRC sp_rc2;HDC sp_dc;typedef struct{SPV*e;char*src;uint8_t*bin;uint32_t fmt,len;}SPJ;static SPJ spq[16384];static volatile LONG spq_h,spq_t;
@@ -288,6 +288,7 @@ static DWORD WINAPI sp_worker(void*a){(void)a;wglMakeCurrent(sp_dc,sp_rc2);FILE*
    if(!out){out=fopen(sp_path,"ab");if(out&&ftell(out)==0)fwrite(&sp_key,8,1,out);}
    if(out){uint32_t hd[2]={fm,(uint32_t)ln};fwrite(&j.e->h,8,1,out);fwrite(hd,4,2,out);fwrite(b,1,ln,out);fflush(out);}free(b);}}}
 static SPV*sp_slot(uint64_t h){uint32_t q=(uint32_t)(h>>51);for(int t=0;t<8192;t++){SPV*c=&spv[(q+t)&8191];if(c->h==h||!c->h)return c;}return 0;}
+static GLuint spec_get(const uint32_t*B,int early,int lst);static void sp_list_load(void);
 static void sp_start(void){
  if(getenv("TVC_NOSPEC")||!sp_rc2){sp_off=1;return;}
  sp_gpi=(PFGPIV)wglGetProcAddress("glGetProgramiv");sp_pb=(PFPB)wglGetProcAddress("glProgramBinary");sp_gpb=(PFGPB)wglGetProcAddress("glGetProgramBinary");sp_ppi=(PFPPI)wglGetProcAddress("glProgramParameteri");
@@ -302,34 +303,44 @@ static void sp_start(void){
   if(rd>=8&&*(uint64_t*)d==sp_key){long o=8;while(o+16<=rd){uint64_t h=*(uint64_t*)(d+o);uint32_t fm=*(uint32_t*)(d+o+8),ln=*(uint32_t*)(d+o+12);if(o+16+(long)ln>rd)break;
     SPV*e=sp_slot(h);if(e&&!e->h){e->h=h;e->st=1;sp_n++;SPJ j={e,0,d+o+16,fm,ln};sp_push(j);nl++;}o+=16+ln;}}   /* d is kept: the worker reads from it */
   else{free(d);DeleteFileA(sp_path);}}
- CloseHandle(CreateThread(0,0,sp_worker,0,0,0));fprintf(stderr,"[spec] tev shaders on, %d cached\n",nl);}
+ CloseHandle(CreateThread(0,0,sp_worker,0,0,0));sp_list_load();fprintf(stderr,"[spec] tev shaders on, %d cached\n",nl);}
 static void sp_cat(char**o,const char*fmt,...){va_list a;va_start(a,fmt);*o+=vsprintf(*o,fmt,a);va_end(a);}
-static GLuint spec_pick(int early){
- if(!sp_init){sp_init=1;sp_start();}
- if(sp_off)return 0;
- int ns=((g_bp[0]>>10)&15)+1,k[96],n=0;k[n++]=ns|early<<8;k[n++]=(int)(g_bp[0xF3]&0xFFFFFF);
- for(int st=0;st<ns;st++){uint32_t ord=g_bp[0x28+st/2]>>((st&1)*12);uint32_t ks=g_bp[0xF6+st/2];k[n++]=(int)(g_bp[0xC0+st*2]&0xFFFFFF);k[n++]=(int)(g_bp[0xC1+st*2]&0xFFFFFF);k[n++]=(int)(ord&0x3FF);
-  k[n++]=(st&1)?(int)(((ks>>14)&31)|((ks>>19)&31)<<5):(int)(((ks>>4)&31)|((ks>>9)&31)<<5);k[n++]=(int)(g_bp[0x10+st]&0x1FFFFF);}
- for(int i=0;i<4;i++){uint32_t a2=g_bp[0xF6+2*i],b2=g_bp[0xF7+2*i];k[n++]=(int)((a2&15)|(b2&15)<<4);}
- k[n++]=(int)(g_bp[0x27]&0xFFFFFF);k[n++]=(int)(g_bp[0x25]&0xFFFF);k[n++]=(int)(g_bp[0x26]&0xFFFF);
+static FILE*sp_lst;static const uint8_t sp_ri[69]={0,0x10,0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,0x19,0x1A,0x1B,0x1C,0x1D,0x1E,0x1F,0x25,0x26,0x27,0x28,0x29,0x2A,0x2B,0x2C,0x2D,0x2E,0x2F,0xC0,0xC1,0xC2,0xC3,0xC4,0xC5,0xC6,0xC7,0xC8,0xC9,0xCA,0xCB,0xCC,0xCD,0xCE,0xCF,0xD0,0xD1,0xD2,0xD3,0xD4,0xD5,0xD6,0xD7,0xD8,0xD9,0xDA,0xDB,0xDC,0xDD,0xDE,0xDF,0xF3,0xF6,0xF7,0xF8,0xF9,0xFA,0xFB,0xFC,0xFD};
+/* B = BP register snapshot; lst=1 when replaying shaders.lst (no per-frame limit, no re-append) */
+static GLuint spec_get(const uint32_t*B,int early,int lst){
+
+
+ int ns=((B[0]>>10)&15)+1,k[96],n=0;k[n++]=ns|early<<8;k[n++]=(int)(B[0xF3]&0xFFFFFF);
+ for(int st=0;st<ns;st++){uint32_t ord=B[0x28+st/2]>>((st&1)*12);uint32_t ks=B[0xF6+st/2];k[n++]=(int)(B[0xC0+st*2]&0xFFFFFF);k[n++]=(int)(B[0xC1+st*2]&0xFFFFFF);k[n++]=(int)(ord&0x3FF);
+  k[n++]=(st&1)?(int)(((ks>>14)&31)|((ks>>19)&31)<<5):(int)(((ks>>4)&31)|((ks>>9)&31)<<5);k[n++]=(int)(B[0x10+st]&0x1FFFFF);}
+ for(int i=0;i<4;i++){uint32_t a2=B[0xF6+2*i],b2=B[0xF7+2*i];k[n++]=(int)((a2&15)|(b2&15)<<4);}
+ k[n++]=(int)(B[0x27]&0xFFFFFF);k[n++]=(int)(B[0x25]&0xFFFF);k[n++]=(int)(B[0x26]&0xFFFF);
  uint64_t h=1469598103934665603ull;for(int i=0;i<n;i++){h^=(uint32_t)k[i];h*=1099511628211ull;}if(!h)h=1;
  SPV*e=sp_slot(h);if(!e)return 0;
+ if(!e->inl){e->inl=1;if(!lst&&sp_lst){uint32_t r[70];r[0]=(uint32_t)early;for(int i=0;i<69;i++)r[i+1]=B[sp_ri[i]];fwrite(r,4,70,sp_lst);fflush(sp_lst);}}
  if(e->h==h){LONG st=e->st;if(st==2)return e->p;if(st!=5)return 0;}
- {static uint32_t lfr,nfr;extern uint32_t g_frames;if(lfr!=g_frames){lfr=g_frames;nfr=0;}if(nfr>=64u||sp_n>=8000)return 0;nfr++;}
+ {static uint32_t lfr,nfr;extern uint32_t g_frames;if(lfr!=g_frames){lfr=g_frames;nfr=0;}if(!lst&&nfr>=64u)return 0;if(sp_n>=8000)return 0;nfr++;}
  /* build the source */
  static char src[24576];char*o=src;const char*F=FS+13;sp_cat(&o,"#version 430\n%s",early?"layout(early_fragment_tests) in;\n":"");
  const char*d1="uniform ivec4 tev[16];uniform ivec4 creg[4],kreg[4],swp[4];uniform ivec4 misc;",*d2="uniform int ind[16];uniform int iref;uniform int iss[8];";
  const char*p1=strstr(F,d1),*p2=strstr(F,d2);if(!p1||!p2||p2<p1){sp_off=1;return 0;}
  memcpy(o,F,p1-F);o+=p1-F;
  sp_cat(&o,"const ivec4 tev[16]=ivec4[16](");for(int st=0;st<16;st++){if(st<ns){int b=2+st*5;sp_cat(&o,"ivec4(%d,%d,%d,%d)",k[b],k[b+1],k[b+2],k[b+3]);}else sp_cat(&o,"ivec4(0)");sp_cat(&o,st<15?",":");");}
- sp_cat(&o,"uniform ivec4 creg[4],kreg[4];const ivec4 swp[4]=ivec4[4](");int sb=2+ns*5;for(int i=0;i<4;i++){uint32_t a2=g_bp[0xF6+2*i],b2=g_bp[0xF7+2*i];sp_cat(&o,"ivec4(%d,%d,%d,%d)%s",(int)(a2&3),(int)((a2>>2)&3),(int)(b2&3),(int)((b2>>2)&3),i<3?",":");");}(void)sb;
+ sp_cat(&o,"uniform ivec4 creg[4],kreg[4];const ivec4 swp[4]=ivec4[4](");int sb=2+ns*5;for(int i=0;i<4;i++){uint32_t a2=B[0xF6+2*i],b2=B[0xF7+2*i];sp_cat(&o,"ivec4(%d,%d,%d,%d)%s",(int)(a2&3),(int)((a2>>2)&3),(int)(b2&3),(int)((b2>>2)&3),i<3?",":");");}(void)sb;
  sp_cat(&o,"const ivec4 misc=ivec4(%d,%d,0,0);",ns,k[1]);
  const char*m1=p1+strlen(d1);memcpy(o,m1,p2-m1);o+=p2-m1;
- sp_cat(&o,"const int ind[16]=int[16](");for(int i=0;i<16;i++)sp_cat(&o,"%d%s",i<ns?(int)(g_bp[0x10+i]&0x1FFFFF):0,i<15?",":");");
- {int ss[8]={(int)(g_bp[0x25]&15),(int)((g_bp[0x25]>>4)&15),(int)((g_bp[0x25]>>8)&15),(int)((g_bp[0x25]>>12)&15),(int)(g_bp[0x26]&15),(int)((g_bp[0x26]>>4)&15),(int)((g_bp[0x26]>>8)&15),(int)((g_bp[0x26]>>12)&15)};
-  sp_cat(&o,"const int iref=%d;const int iss[8]=int[8](%d,%d,%d,%d,%d,%d,%d,%d);",(int)g_bp[0x27],ss[0],ss[1],ss[2],ss[3],ss[4],ss[5],ss[6],ss[7]);}
+ sp_cat(&o,"const int ind[16]=int[16](");for(int i=0;i<16;i++)sp_cat(&o,"%d%s",i<ns?(int)(B[0x10+i]&0x1FFFFF):0,i<15?",":");");
+ {int ss[8]={(int)(B[0x25]&15),(int)((B[0x25]>>4)&15),(int)((B[0x25]>>8)&15),(int)((B[0x25]>>12)&15),(int)(B[0x26]&15),(int)((B[0x26]>>4)&15),(int)((B[0x26]>>8)&15),(int)((B[0x26]>>12)&15)};
+  sp_cat(&o,"const int iref=%d;const int iss[8]=int[8](%d,%d,%d,%d,%d,%d,%d,%d);",(int)B[0x27],ss[0],ss[1],ss[2],ss[3],ss[4],ss[5],ss[6],ss[7]);}
  strcpy(o,p2+strlen(d2));
  {SPJ j={e,_strdup(src),0,0,0};if(e->h!=h)sp_n++;e->h=h;e->st=1;sp_push(j);}return 0;}
+/* shaders.lst (portable, next to exe): one record per TEV config seen = early flag + 69 BP regs. Replayed at boot so every
+   known config is compiled in the background before it is needed, even on a fresh install with no binary cache. */
+static void sp_list_load(void){char p[MAX_PATH];GetModuleFileNameA(0,p,MAX_PATH);{char*s=strrchr(p,'\\');if(s)s[1]=0;}strcat(p,"shaders.lst");
+ int n=0;FILE*f=fopen(p,"rb");if(f){uint32_t r[70];static uint32_t B[256];while(fread(r,4,70,f)==70){memset(B,0,sizeof B);for(int i=0;i<69;i++)B[sp_ri[i]]=r[i+1];spec_get(B,(int)r[0],1);n++;}fclose(f);}
+ sp_lst=fopen(p,"ab");fprintf(stderr,"[spec] shaders.lst %d configs\n",n);}
+static GLuint spec_pick(int early){if(!sp_init){sp_init=1;sp_start();}if(sp_off)return 0;return spec_get(g_bp,early,0);}
+
 static int st_on;static int g_hlprev;static int cr_dbg[16],kr_dbg[16];volatile int g_f11;static int tn2(void){static int tn=-2;if(tn==-2){const char*e=getenv("TVC_TEVNS");tn=e?atoi(e):11;}return tn;}
 uint32_t g_nfl,g_nubo,g_nvtx;void r_flush(void){if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;{static int sk=-1;if(sk<0){const char*e=getenv("TVC_SKIPV");sk=e?atoi(e):0;}if(sk&&cnt==(uint32_t)sk)return;}uint64_t T1=rt_tb();{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}
  st_on=on&&g_frames==(uint32_t)on;if(st_on){int ns2=((g_bp[0]>>10)&15)+1,nind=(g_bp[0]>>16)&7;uint32_t ind=0;for(int i=0;i<ns2;i++)ind|=g_bp[0x10+i]?1u<<i:0;
