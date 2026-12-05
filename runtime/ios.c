@@ -29,7 +29,7 @@ static FILE*cf;static int cfi=-1;
 uint64_t g_di_tb;uint64_t rt_tb(void);static void disc_read_(uint64_t off,uint32_t len,uint32_t dst);static void disc_read(uint64_t off,uint32_t len,uint32_t dst){uint64_t t0=rt_tb();disc_read_(off,len,dst);g_di_tb+=rt_tb()-t0;}static void disc_read_(uint64_t off,uint32_t len,uint32_t dst){memset(MP(dst),0,len);
  for(int i=0;i<nvf;i++){uint64_t a=vf[i].off,b=a+vf[i].size;if(b<=off||a>=off+len)continue;
   uint64_t s=off>a?off:a,e=(off+len)<b?(off+len):b;if(cfi!=i){if(cf)fclose(cf);cf=fopen(vf[i].path,"rb");cfi=i;if(getenv("TVC_FILES"))fprintf(stderr,"[file] %s\n",vf[i].path+strlen(vf[i].path)-40>vf[i].path?vf[i].path+strlen(vf[i].path)-40:vf[i].path);}
-  if(!cf){fprintf(stderr,"[di] missing %s\n",vf[i].path);continue;}_fseeki64(cf,(int64_t)(s-a),SEEK_SET);fread(MP(dst+(uint32_t)(s-off)),1,(size_t)(e-s),cf);}}
+  {void vid_read(const char*,uint64_t);vid_read(vf[i].path,s-a);}if(!cf){fprintf(stderr,"[di] missing %s\n",vf[i].path);continue;}_fseeki64(cf,(int64_t)(s-a),SEEK_SET);fread(MP(dst+(uint32_t)(s-off)),1,(size_t)(e-s),cf);}}
 /* ---------- devices ---------- */
 enum{D_NONE,D_ES,D_FS,D_STM_IMM,D_STM_EV,D_DI,D_FILE,D_OTHER};
 typedef struct{int type;char name[64];FILE*f;}Fd;static Fd fds[32];
