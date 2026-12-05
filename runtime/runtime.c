@@ -24,8 +24,7 @@ void rt_fallthrough(Ctx*c,uint32_t a){rt_call(c,a);}
 void rt_unimpl(Ctx*c,uint32_t a,uint32_t w){(void)c;fprintf(stderr,"unimpl insn %08X @",w);fatal("",a);}
 void rt_sc(Ctx*c){(void)c;}
 void rt_rfi(Ctx*c){uint32_t t=g_spr[26]|0x80000000u;c->msr=g_spr[27];if(t==(c->lr|0x80000000u))return;rt_call(c,t);}
-uint32_t rt_mftb(Ctx*c,int spr){(void)c;LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);
- uint64_t tb=(uint64_t)((double)q.QuadPart*(60750000.0/f.QuadPart));return spr==269?(uint32_t)(tb>>32):(uint32_t)tb;}
+uint32_t rt_mftb(Ctx*c,int spr){(void)c;uint64_t rt_gtb(void);uint64_t tb=rt_gtb();return spr==269?(uint32_t)(tb>>32):(uint32_t)tb;}
 uint32_t rt_mfspr(Ctx*c,int s){(void)c;if(s==920)return g_spr[920]&~0x0F000000u;return g_spr[s&1023];}
 void rt_mtspr(Ctx*c,int s,uint32_t v){(void)c;if(s==923&&(v&2)){uint32_t u=g_spr[922],mem=(u&0xFFFFFFE0u),lc=(v&0xFFFFFFE0u),n=((u&31)<<2)|((v>>2)&3);if(!n)n=128;uint8_t*m=MP((mem&0x1FFFFFFFu)|0x80000000u),*l=MP(0xE0000000u|(lc&0x3FFF));if(v&0x10)memcpy(l,m,n*32);else memcpy(m,l,n*32);v&=~2u;}g_spr[s&1023]=v;}
 /* paired-single quantization (GQR) */
@@ -88,6 +87,6 @@ HANDLE g_cpu_th;int main(int argc,char**argv){g_cpu_tid=GetCurrentThreadId();rt_
    interrupt source sets g_irq (timer thread ticks every 1 ms, other sources wake us with WakeByAddressSingle). */
 #include <synchapi.h>
 uint64_t rt_tb(void);
-void rt_idle(void){static int off=-1;if(off<0)off=getenv("TVC_NOIDLE")!=0;if(off)return;uint64_t t=rt_tb();
+void rt_idle(void){{extern volatile int g_det;void rt_det_idle(void);if(g_det){rt_det_idle();return;}}static int off=-1;if(off<0)off=getenv("TVC_NOIDLE")!=0;if(off)return;uint64_t t=rt_tb();
  while(!g_irq){if(rt_tb()-t<3000){YieldProcessor();continue;}int z=0;WaitOnAddress((volatile void*)&g_irq,&z,sizeof z,1);}}
 void rt_wake(void){WakeByAddressSingle((void*)&g_irq);}

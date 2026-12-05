@@ -6,7 +6,7 @@ void rt_wake(void);
 #include <stdio.h>
 #include <stdlib.h>
 extern volatile int g_irq;
-static uint32_t out[4],inh[4],inl[4],poll_,csr,sr,buf[32];
+volatile uint32_t g_gframe;static uint32_t out[4],inh[4],inl[4],poll_,csr,sr,buf[32];
 typedef struct{WORD b;BYTE lt,rt;SHORT lx,ly,rx,ry;}XG;typedef struct{DWORD pkt;XG g;}XS;
 static DWORD(WINAPI*xget)(DWORD,XS*);
 extern int cfg_p2;static int connected(int ch){return ch==0||(ch==1&&cfg_p2);}
@@ -62,6 +62,7 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);i
    int jx=(int)j.dwXpos-32768,jy=32767-(int)j.dwYpos;if(abs(jx)>6000)g.lx=(SHORT)(jx>32767?32767:jx);if(abs(jy)>6000)g.ly=(SHORT)(jy>32767?32767:jy<-32768?-32768:jy);}}
   if(k&1)g.lx=-32000;if(k&2)g.lx=32000;if(k&8)g.ly=32000;if(k&4)g.ly=-32000;
   if((k&0x40)&&g.lt<200)g.lt=255;if((k&0x20)&&g.rt<200)g.rt=255;}
+ {static int np=-1;if(np<0)np=getenv("TVC_NOPADS")!=0;if(np){memset(&g,0,sizeof g);k=0;}}  /* tests: ignore real pads and keyboard */
  {
  {static int fc;const char*ap=getenv("TVC_AUTOPRESS");if(ap&&ch==0){fc++;if((fc/20)%4==0)k|=(ap[0]!='2'&&(fc/80)%8==7)?0x1000:0x0100;}}
  {static const char*ips[2];static int lefts[2],curs[2],inits[2],phs[2];if(ch>1)goto noscr;if(!inits[ch]){inits[ch]=1;ips[ch]=getenv(ch?"TVC_INPUT2":"TVC_INPUT");}const char*ip=ips[ch];int left=lefts[ch],cur=curs[ch];  /* "polls:keys,..." keys: LRDUABXYSZ */
@@ -103,6 +104,12 @@ void si_init(void){HMODULE m=LoadLibraryA("xinput1_4.dll");if(!m)m=LoadLibraryA(
 static uint32_t si_r_(uint32_t r);uint32_t si_r(uint32_t r){AcquireSRWLockExclusive(&sil);uint32_t v=si_r_(r);ReleaseSRWLockExclusive(&sil);return v;}
 static uint32_t si_r_(uint32_t r){r&=0xFF;
  if(r<0x30){int ch=r/12,o=r%12;if(o==0)return out[ch];
+  if(o==4&&ch==0){extern volatile uint32_t g_gframe;g_gframe++;
+   /* netplay groundwork: TVC_DET feeds scripted input per game pad read (not per VI); TVC_HASH=n prints a MEM1 hash every n reads */
+   static int det=-1,hn=-1;if(det<0){det=getenv("TVC_DET")!=0;const char*e=getenv("TVC_HASH");hn=e?atoi(e):0;}
+   if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}
+   {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}if(da>0&&(int)g_gframe==da){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
+   if(hn&&g_gframe%hn==0){const uint64_t*p=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=p[i];h*=1099511628211ull;}fprintf(stderr,"[hash] f=%u %016llx\n",g_gframe,(unsigned long long)h);}}
   if(o==4){sr&=~(0x20u<<(8*(3-ch)));if(!(sr&0x20202020u))csr&=~(1u<<28);return inh[ch];}return inl[ch];}
  if(r==0x30)return poll_;if(r==0x34)return csr;if(r==0x38)return sr;if(r>=0x80)return buf[(r-0x80)>>2];return 0;}
 static void si_w_(uint32_t r,uint32_t v);void si_w(uint32_t r,uint32_t v){AcquireSRWLockExclusive(&sil);si_w_(r,v);ReleaseSRWLockExclusive(&sil);}

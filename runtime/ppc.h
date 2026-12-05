@@ -42,7 +42,9 @@ void rt_call(Ctx*c,uint32_t addr);void rt_callx(Ctx*c,uint32_t addr,uint32_t sit
 void rt_fallthrough(Ctx*c,uint32_t addr);
 void rt_unimpl(Ctx*c,uint32_t addr,uint32_t w);
 extern volatile int g_irq;void rt_poll(Ctx*c);void os_set_dec(uint32_t v);uint32_t os_get_dec(void);
-#define POLL if(__builtin_expect(g_irq,0))rt_poll(c)
+extern volatile int g_det;extern uint64_t g_vt,g_vt_evt;
+#define VT_K 4
+#define POLL if(__builtin_expect(g_irq|(g_det&&(g_vt+=VT_K)>=g_vt_evt),0))rt_poll(c)
 void rt_sc(Ctx*c);void rt_rfi(Ctx*c);
 uint32_t rt_mftb(Ctx*c,int spr);
 uint32_t rt_mfspr(Ctx*c,int spr);

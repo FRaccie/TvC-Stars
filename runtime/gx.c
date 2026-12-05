@@ -29,7 +29,7 @@ static void bp_write(uint32_t v){uint32_t reg=v>>24;
  uint32_t m=g_bp[0xFE]?g_bp[0xFE]:0xFFFFFF,nv=(g_bp[reg]&~m)|(v&m);if(nv!=g_bp[reg]||(reg>=0x52&&reg<=0x67)||(reg>=0xE0&&reg<=0xE7))r_flush();g_bp[reg]=nv;g_bp[0xFE]=0;if(reg>=0xE0&&reg<=0xE7){extern uint32_t g_tevr[2][8];g_tevr[(nv>>23)&1][reg-0xE0]=nv;}
  if(reg==0x45){extern int g_pe_early;if(!g_pe_early){pe_stat|=8;g_irq=1;rt_wake();}}                                  /* PE_DONE: draw done */
  else if(reg==0x47){pe_token=(uint16_t)v;}                          /* PE_TOKEN */
- else if(reg==0x48){pe_token=(uint16_t)v;pe_stat|=4;g_irq=1;rt_wake();}         /* PE_TOKEN_INT */
+ else if(reg==0x48){extern int g_pe_early;if(!g_pe_early){pe_token=(uint16_t)v;pe_stat|=4;g_irq=1;rt_wake();}}         /* PE_TOKEN_INT */
  else if(reg==0x65){void tex_load_tlut(uint32_t,uint32_t);tex_load_tlut((g_bp[0x64]&0xFFFFFF)<<5,v);}
  else if(reg==0x52){if(v&0x4000)g_frames++;r_copy(v);}}                          /* EFB->XFB copy */
 static uint32_t rd32(const uint8_t*p){return (uint32_t)p[0]<<24|p[1]<<16|p[2]<<8|p[3];}
@@ -72,7 +72,7 @@ static DWORD WINAPI gx_thread(LPVOID p){{void rt_game_prio(int);rt_game_prio(0);
   for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);}}
 void gx_start(void){gsync=getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
  HANDLE h=CreateThread(0,0,gx_thread,0,0,0);SetThreadPriority(h,THREAD_PRIORITY_ABOVE_NORMAL);}
-int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0)g_pe_early=getenv("TVC_PEEARLY")!=0;if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}}}
+int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{static uint64_t s5;s5=(s5<<8)|((v>>(8*i))&255);if(((s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
  if(gsync){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));gx_parse(b,(uint32_t)sz);return;}
  while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
  for(int i=sz-1;i>=0;i--)gring[(gw_local++)&(RSZ-1)]=(uint8_t)(v>>(8*i));
