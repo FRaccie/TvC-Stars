@@ -23,7 +23,8 @@ const char*g_nand="nand";
 static SOCKET sk=INVALID_SOCKET;static struct sockaddr_in peer;static int delay=DELAY_DEF,peer_ok;
 static uint64_t loc[1<<16],rem[1<<16];static uint8_t haverem[1<<16];static uint32_t remmax;  /* ring by frame */
 static uint64_t hl[64],hr[64];static uint32_t hlf[64],hrf[64];static volatile int desync;
-static uint64_t exe_hash(void){char p[MAX_PATH];GetModuleFileNameA(0,p,MAX_PATH);FILE*f=fopen(p,"rb");uint64_t h=1469598103934665603ull;if(!f)return 0;
+/* identity = game executable (main.dol) + protocol version; builds made with other compilers are accepted (the periodic hash catches any real difference) */
+static uint64_t exe_hash(const char*root){char p[MAX_PATH];snprintf(p,MAX_PATH,"%s/sys/main.dol",root);FILE*f=fopen(p,"rb");uint64_t h=1469598103934665603ull;if(!f)return 0;
  static uint8_t b[1<<16];size_t n;while((n=fread(b,1,sizeof b,f))>0)for(size_t i=0;i<n;i++){h^=b[i];h*=1099511628211ull;}fclose(f);return h;}
 static int sendp(const void*b,int n){return sendto(sk,(const char*)b,n,0,(struct sockaddr*)&peer,sizeof peer);}
 static int recvp(void*b,int n,int ms,struct sockaddr_in*from){fd_set s;FD_ZERO(&s);FD_SET(sk,&s);struct timeval tv={ms/1000,(ms%1000)*1000};if(select(0,&s,0,0,&tv)<=0)return 0;
@@ -79,14 +80,14 @@ static void fail(const char*m){fprintf(stdout,"\n[online] %s\n",m);fflush(stdout
 int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
  for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--host")){mode=1;if(i+1<argc&&argv[i+1][0]!='-')arg=argv[++i];}else if(!strcmp(argv[i],"--join")&&i+1<argc){mode=2;arg=argv[++i];}else if(!strcmp(argv[i],"--delay")&&i+1<argc)delay=atoi(argv[++i]);}
  if(!mode)return 0;if(delay<1)delay=1;if(delay>8)delay=8;
- WSADATA w;WSAStartup(MAKEWORD(2,2),&w);sk=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);uint64_t eh=exe_hash();setvbuf(stdout,0,_IONBF,0);
+ WSADATA w;WSAStartup(MAKEWORD(2,2),&w);sk=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);uint64_t eh=exe_hash(root)^(uint64_t)NET_VER*0x9E3779B97F4A7C15ull;setvbuf(stdout,0,_IONBF,0);
  if(mode==1){uint16_t port=(uint16_t)(arg?atoi(arg):7777);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);if(bind(sk,(struct sockaddr*)&a,sizeof a))fail("No se pudo abrir el puerto UDP (¿ya hay otra partida abierta?).");
   printf("[online] Abriendo el puerto %u en el router (UPnP)...\n",port);UPA u={port,0,0};HANDLE t=CreateThread(0,0,upnp_th,&u,0,0);WaitForSingleObject(t,8000);
   uint32_t ext=u.ext;if(!u.ok)printf("[online] UPnP no disponible: si tu rival no conecta, abre el puerto UDP %u en el router.\n",port);
   if(!ext||ext==INADDR_NONE)ext=stun_ip();uint32_t li=local_ip();char code[16],lcode[16];mkcode(ntohl(ext),port,code);mkcode(ntohl(li),port,lcode);
   printf("\n  ==========================================\n   Codigo de sala:  %s   (copiado)\n   En tu misma red local usa:  %s\n  ==========================================\n\n[online] Esperando al rival...\n",ext?code:"(sin IP publica)",lcode);clip(ext?code:lcode);
   uint8_t b[1500];struct sockaddr_in f;for(;;){int n=recvp(b,sizeof b,1000,&f);if(n>=(int)sizeof(PHello)&&b[0]==P_HELLO){PHello*h=(PHello*)b;peer=f;
-    if(h->ver!=NET_VER||h->exe!=eh){uint8_t by=P_BYE;sendp(&by,1);printf("[online] El rival tiene otra version del juego (tvc.exe distinto). Rechazado.\n");continue;}break;}}
+    if(h->ver!=NET_VER||h->exe!=eh){uint8_t by=P_BYE;sendp(&by,1);printf("[online] El rival tiene otra version del juego o del port. Rechazado.\n");continue;}break;}}
   printf("[online] Rival conectado. Enviando partida guardada...\n");
   uint8_t*fb[2]={0,0};int fs[2];for(int i=0;i<2;i++)fs[i]=rdf(root,g_nand,SF[i],&fb[i]);
   PWelcome wm={P_WELCOME,NET_VER,(uint8_t)delay,(uint8_t)cfg_lang,(uint8_t)cfg_widescreen,{(uint32_t)fs[0],(uint32_t)fs[1]}};
@@ -100,7 +101,7 @@ int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
   else if(!rdcode(arg,&ip,&port))fail("Codigo de sala no valido.");
   peer.sin_family=AF_INET;peer.sin_port=htons(port);peer.sin_addr.s_addr=htonl(ip);struct sockaddr_in a={0};a.sin_family=AF_INET;bind(sk,(struct sockaddr*)&a,sizeof a);
   printf("[online] Conectando con la sala...\n");PHello h={P_HELLO,NET_VER,eh};uint8_t b[1500];PWelcome wm;int got=0;
-  for(int k=0;k<100&&!got;k++){sendp(&h,sizeof h);int n=recvp(b,sizeof b,200,0);if(n>0&&b[0]==P_BYE)fail("El anfitrion tiene otra version del juego (tvc.exe distinto).");if(n>=(int)sizeof wm&&b[0]==P_WELCOME){memcpy(&wm,b,sizeof wm);got=1;}}
+  for(int k=0;k<100&&!got;k++){sendp(&h,sizeof h);int n=recvp(b,sizeof b,200,0);if(n>0&&b[0]==P_BYE)fail("El anfitrion tiene otra version del juego o del port.");if(n>=(int)sizeof wm&&b[0]==P_WELCOME){memcpy(&wm,b,sizeof wm);got=1;}}
   if(!got)fail("No se pudo conectar. Comprueba el codigo y que el anfitrion este esperando.");
   delay=wm.delay;cfg_lang=wm.lang;cfg_widescreen=wm.wide;uint8_t*fb[2]={malloc(wm.sz[0]+1),malloc(wm.sz[1]+1)};uint32_t have[2]={0,0};
   printf("[online] Recibiendo partida guardada del anfitrion...\n");
