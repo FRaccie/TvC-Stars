@@ -1,0 +1,8 @@
+# name action(nop|ret0|ret1|hle)
+__OSInitAudioSystem nop
+__OSStopAudioSystem nop
+OSSaveContext hle
+80243040 hle OSLoadContext
+OSCreateThread hook
+__AI_SRC_INIT nop
+801CF244 nop BTEInitWait

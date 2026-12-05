@@ -1,0 +1,12 @@
+gen/
+build/
+tools/__pycache__/
+*.dol
+*.iso
+*.wbfs
+*.rvz
+juego/
+nand/
+dump/
+capturas/
+diag.txt
