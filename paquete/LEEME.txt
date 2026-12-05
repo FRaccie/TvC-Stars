@@ -1,0 +1,32 @@
+TvC Stars - port nativo para PC de Tatsunoko vs. Capcom: Ultimate All-Stars
+==========================================================================
+
+Este paquete NO incluye el juego. Necesitas tu propia copia original
+(version europea, codigo STKP08) en formato ISO, RVZ o WBFS.
+
+1. PREPARAR (una sola vez)
+   Arrastra el archivo de tu juego sobre "Preparar.bat"
+   (o abrelo y arrastra el archivo a la ventana).
+   Extrae el juego, lo traduce y lo compila en tu PC. Tarda 10-25 minutos.
+   No instala nada en Windows: todo queda dentro de esta carpeta.
+
+2. JUGAR
+   Carpeta TvC_Stars -> Jugar.bat
+   F1 = menu de opciones, F11 = pantalla completa, F12 = captura.
+
+3. JUGAR ONLINE (contra un amigo)
+   Carpeta TvC_Stars -> Jugar_online.bat
+   - Uno elige "Crear partida" y pasa el codigo de sala al otro.
+   - El otro elige "Unirse" y escribe el codigo.
+   Ambos necesitais haber preparado el juego con este mismo paquete.
+   Si tu rival no consigue conectar, quien crea la partida debe activar
+   UPnP en su router o abrir el puerto UDP 7777 hacia su PC.
+
+4. OPCIONAL: VIDEOS EN ALTA CALIDAD
+   "Mejorar_videos.bat" reescala con IA los videos del juego (necesita
+   una tarjeta grafica moderna, 30-90 minutos). En el juego, F9 alterna
+   entre el video mejorado y el original.
+
+Herramientas incluidas (todas libres): LLVM/Clang (llvm-mingw), CMake,
+Ninja, Python, DolphinTool (Dolphin Emulator, GPLv2), FFmpeg (GPL),
+Real-ESRGAN ncnn (BSD). Sus licencias estan en la carpeta herramientas.
