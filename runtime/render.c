@@ -326,6 +326,7 @@ static GLuint spec_get(const uint32_t*B,int early,int lst){
  SPV*e=sp_slot(h);if(!e)return 0;
  if(!e->inl){e->inl=1;if(!lst&&sp_lst){uint32_t r[70];r[0]=(uint32_t)early;for(int i=0;i<69;i++)r[i+1]=B[sp_ri[i]];fwrite(r,4,70,sp_lst);fflush(sp_lst);}}
  if(e->h==h){LONG st=e->st;if(st==2)return e->p;if(st!=5)return 0;}
+ {static int live=-1;if(live<0)live=getenv("TVC_SPECLIVE")!=0;if(!lst&&!live)return 0;}  /* new configs met in game: recorded in shaders.lst, compiled at next boot (an in-game compile stalls the GL driver) */
  {static uint32_t lfr,nfr;extern uint32_t g_frames;if(lfr!=g_frames){lfr=g_frames;nfr=0;}if(!lst&&nfr>=64u)return 0;if(sp_n>=8000)return 0;nfr++;}
  /* build the source */
  static char src[24576];char*o=src;const char*F=FS+13;sp_cat(&o,"#version 430\n%s",early?"layout(early_fragment_tests) in;\n":"");
