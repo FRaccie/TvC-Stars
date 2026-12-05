@@ -53,7 +53,7 @@ GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vl
  if(w==640&&h==480){k=0;base=addr;int kn=0;for(int i=0;i<nyb;i++)if(ybase[i]==addr)kn=1;if(!kn){ybase[nyb%4]=addr;nyb++;}}
  else if(w==320&&h==240){int kn=0;for(int i=0;i<nyb&&i<4;i++){if(addr==ybase[i]+640*480){k=1;base=ybase[i];kn=1;}else if(addr==ybase[i]+640*480+320*240){k=2;base=ybase[i];kn=1;}}if(!kn)return 0;}
  else return 0;
- if(fresh==1&&base!=curbase){curbase=base;vframe++;}
+ (void)fresh;if(base!=curbase){curbase=base;vframe++;}  /* the game rotates its decode buffers every frame, also when two frames are identical */
  if(vframe<0)return 0;
  if(shown!=vframe){EnterCriticalSection(&cs);VF*f=0;while(r_t<r_h&&ring[r_t%RING].idx<vframe)r_t++;if(r_t<r_h&&ring[r_t%RING].idx==vframe)f=&ring[r_t%RING];
   if(f){if(!tx[0]){glGenTextures(3,tx);}int dims[3][2]={{W,H},{W/2,H/2},{W/2,H/2}};uint8_t*pl[3]={f->y,f->u,f->v};
@@ -62,5 +62,7 @@ GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vl
    shown=vframe;r_t++;WakeAllConditionVariable(&cv);}
   LeaveCriticalSection(&cs);if(vlog&&(vframe<5||vframe%300==0))fprintf(stderr,"[vid] frame %d y=%08X %s\n",vframe,addr,f?"swapped":"not ready");}
  if(done&&shown<vframe&&r_t>=r_h)return 0;  /* MP4 shorter than the THP: show the original from here */
+ {static int vs=-2,cnt;if(vs==-2){const char*e=getenv("TVC_VIDSHOT");vs=e?atoi(e):-1;}  /* test: frame vs drawn first as the original (U,V,Y order), then replaced; both captured */
+  if(vs>=0&&vframe==vs){void r_shot(void);int d=k==0?cnt++:cnt;if(k==0&&d<2)r_shot();if(d==0)return 0;}}
  {static int ab=-1;if(ab<0)ab=getenv("TVC_VIDAB")!=0;if(ab&&((vframe/15)&1)==0)return 0;}  /* test: original on even half-seconds */
  return shown>=0?tx[k]:0;}
