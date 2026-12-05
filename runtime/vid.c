@@ -47,6 +47,7 @@ void vid_read(const char*p,uint64_t off){size_t n=strlen(p);if(n<4||_stricmp(p+n
  if(on)th=CreateThread(0,0,dec,(void*)(intptr_t)gen,0,0);}
 /* render.c (GX thread), for each I8 texture bound: returns a replacement texture or 0 */
 static uint32_t ybase[4],curbase;static int nyb;
+volatile int g_vid_off;  /* F9 toggles the HD video live (A/B comparison) */
 GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vlog=getenv("TVC_VIDLOG")!=0;int k;uint32_t base;
  /* the game's THP buffers: Y at base, U at base+640*480, V right after U; maps are bound U,V,Y so any fresh plane of a
     different buffer starts the next frame */
@@ -64,5 +65,6 @@ GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vl
  if(done&&shown<vframe&&r_t>=r_h)return 0;  /* MP4 shorter than the THP: show the original from here */
  {static int vs=-2,cnt;if(vs==-2){const char*e=getenv("TVC_VIDSHOT");vs=e?atoi(e):-1;}  /* test: frame vs drawn first as the original (U,V,Y order), then replaced; both captured */
   if(vs>=0&&vframe==vs){void r_shot(void);int d=k==0?cnt++:cnt;if(k==0&&d<2)r_shot();if(d==0)return 0;}}
+ if(g_vid_off)return 0;
  {static int ab=-1;if(ab<0)ab=getenv("TVC_VIDAB")!=0;if(ab&&((vframe/15)&1)==0)return 0;}  /* test: original on even half-seconds */
  return shown>=0?tx[k]:0;}
