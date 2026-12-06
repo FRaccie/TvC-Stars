@@ -10,7 +10,7 @@ The game's PowerPC code is translated to C and compiled into a Windows `.exe` th
 runtime (Vulkan / DirectX 11 / OpenGL graphics, audio, controllers, saves). It is not an emulator.
 
 > **This repository contains no game files.** You need your own copy of the disc
-> (PAL `STKP08` or NTSC-U `STKE08` version). The game code is generated on your PC from your disc at build time.
+> (PAL `STKP08`, NTSC-U `STKE08` or Japanese NTSC-J `STKJ08` version). The game code is generated on your PC from your disc at build time.
 
 ## Features
 
@@ -32,7 +32,7 @@ runtime (Vulkan / DirectX 11 / OpenGL graphics, audio, controllers, saves). It i
 ## Requirements
 
 - 64-bit Windows 10/11 and a GPU with Vulkan 1.3, DirectX 11 or OpenGL 4.3.
-- Your Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** or **NTSC-U (STKE08)** disc dumped to ISO/WBFS/RVZ.
+- Your Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)**, **NTSC-U (STKE08)** or **Japanese (STKJ08)** disc dumped to ISO/WBFS/RVZ.
 - With the installer nothing else is needed. To build by hand:
   - [Python 3](https://www.python.org/)
   - [CMake](https://cmake.org/) 3.20+ and [Ninja](https://ninja-build.org/)
@@ -55,7 +55,7 @@ It creates shortcuts, and the same installer can **update** (downloads the lates
    ```
    build.bat "C:\Games\TvC\DATA"
    ```
-   The script checks that `main.dol` is a supported version (PAL or NTSC-U, detected automatically), generates the game's C code (`gen\`),
+   The script checks that `main.dol` is a supported version (PAL, NTSC-U or Japanese, detected automatically), generates the game's C code (`gen\`),
    compiles `tvc.exe` and assembles the ready-to-play folder in `build\TvC_Stars` (it also copies the game data).
 3. **Play:** `build\TvC_Stars\Play.bat`. You can move that folder anywhere.
 
@@ -69,19 +69,20 @@ The installer is built with `tools/pack_installer.sh <tools folder> <output.exe>
 
 ## Regions
 
-| | PAL `STKP08` | NTSC-U `STKE08` |
-|---|---|---|
-| Save data | `game\nand\title\00010000\53544b50` | `game\nand\title\00010000\53544b45` |
-| Virtual console | PAL (60 Hz) | NTSC (60 Hz) |
+| | PAL `STKP08` | NTSC-U `STKE08` | Japan `STKJ08` |
+|---|---|---|---|
+| Save data | `game\nand\title\00010000\53544b50` | `game\nand\title\00010000\53544b45` | `game\nand\title\00010000\53544b4a` |
+| Virtual console | PAL (60 Hz) | NTSC (60 Hz) | NTSC (60 Hz), Japanese console |
 
-- The installer and `build.bat` accept both versions; the region is detected automatically.
-- `tvc.exe` only runs the disc it was built from. To switch regions, reinstall or run `build.bat` again with the other copy:
+- The installer and `build.bat` accept all three versions; the region is detected automatically.
+- `tvc.exe` only runs the disc it was built from. To switch regions, reinstall or run `build.bat` again with the copy of the other region:
   `game\DATA` (or `juego\DATA` in older installs) is replaced and the saves of each region are kept separately.
 - For online play both players need the same region (checked when connecting).
 - The `language` option is meant for the PAL version (five languages); with NTSC-U the game uses the languages on its disc.
-- Both regions build from the same sources; the region is detected from `main.dol` (SHA-1). PAL is the reference:
-  NTSC-U addresses for the hand patches and runtime hooks are in `tools/region.py` and `runtime/region.c`,
-  and `tools/regionmap.py` derives them by pairing functions between the two executables.
+- The Japanese version only uses the Japanese data on its disc (Japanese text): `language` does not apply and the virtual console is set to Japanese.
+- All three regions build from the same sources; the region is detected from `main.dol` (SHA-1). PAL is the reference:
+  NTSC-U and Japanese addresses for the hand patches and runtime hooks are in `tools/region.py` and `runtime/region.c`,
+  and `tools/regionmap.py` derives them by pairing functions between the executables.
 
 ## Controls
 
@@ -107,7 +108,7 @@ Player 2 uses the second controller or the numeric keypad. Everything can be cha
 | `filter` / `sharpness` | 0 none, 1 sharpen, 2 CRT / strength 0–100 |
 | `outline` | Outline thickness (100 = like on the Wii) |
 | `widescreen` | 1 = 16:9, 0 = 4:3 |
-| `language` | 1 English, 3 German, 4 French, 5 Spanish, 6 Italian |
+| `language` | 1 English, 3 German, 4 French, 5 Spanish, 6 Italian (Japanese version: always Japanese) |
 | `refresh` | 1 = switch 144/165 Hz displays to 120 Hz while playing |
 | `pads` | `auto`, `ps`, `xbox`, `switch` (menu icons) |
 | `hires` / `dumptex` | Load HD textures / dump the game's textures |
@@ -122,7 +123,7 @@ If you notice slowdowns, play with `Play_Diagnostics.bat` and attach the `diag.t
 - `tools/emit.py` translates every PowerPC function of `main.dol` to C (`gen/rc_*.c`); `tools/postpatch.py` applies the hand-made patches.
 - `runtime/` implements the Wii hardware and system at a high level: GX (`gx.c`, `render.c`, `tex.c`) with shared shaders (`gx_shaders.c`) and the `rb_vk.c` (Vulkan 1.3), `rb_dx.c` (DirectX 11) and `rb_gl.c` (OpenGL 4.3) back ends,
   DSP/AX audio (`ax.c`), SI controllers (`si.c`), IOS/NAND/disc (`ios.c`), OS threads and timers (`os.c`), menu (`menu.cpp`).
-- `symbols.txt`, `funcs.txt` and `hle.txt` only contain function addresses and names (PAL; the NTSC-U ones are in `regions/STKE08/`).
+- `symbols.txt`, `funcs.txt` and `hle.txt` only contain function addresses and names (PAL; the NTSC-U and Japanese ones are in `regions/STKE08/` and `regions/STKJ08/`).
 - `tools/regionmap.py` pairs another region's functions with the PAL ones (byte signature without relocations) and translates addresses.
 
 ## Support the project
@@ -154,7 +155,7 @@ El código PowerPC del juego se traduce a C y se compila como un `.exe` de Windo
 con un runtime propio (gráficos Vulkan / DirectX 11 / OpenGL, audio, mandos, guardado). No es un emulador.
 
 > **Este repositorio no contiene ningún archivo del juego.** Necesitas tu propia copia del disco
-> (versión PAL `STKP08` o NTSC-U `STKE08`). El código del juego se genera en tu PC a partir de tu disco durante la compilación.
+> (versión PAL `STKP08`, NTSC-U `STKE08` o japonesa NTSC-J `STKJ08`). El código del juego se genera en tu PC a partir de tu disco durante la compilación.
 
 ### Características
 
@@ -176,7 +177,7 @@ con un runtime propio (gráficos Vulkan / DirectX 11 / OpenGL, audio, mandos, gu
 ### Requisitos
 
 - Windows 10/11 de 64 bits y una GPU con Vulkan 1.3, DirectX 11 u OpenGL 4.3.
-- Tu disco de Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** o **NTSC-U (STKE08)** volcado a ISO/WBFS/RVZ.
+- Tu disco de Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)**, **NTSC-U (STKE08)** o **japonés (STKJ08)** volcado a ISO/WBFS/RVZ.
 - Con el instalador no hace falta nada más. Para compilar a mano:
   - [Python 3](https://www.python.org/)
   - [CMake](https://cmake.org/) 3.20+ y [Ninja](https://ninja-build.org/)
@@ -199,7 +200,7 @@ directos y desde el mismo instalador se puede **actualizar** (descarga la últim
    ```
    build.bat "C:\Games\TvC\DATA"
    ```
-   El script comprueba que `main.dol` es una versión soportada (PAL o NTSC-U, se detecta sola), genera el código C del juego (`gen\`),
+   El script comprueba que `main.dol` es una versión soportada (PAL, NTSC-U o japonesa, se detecta sola), genera el código C del juego (`gen\`),
    compila `tvc.exe` y monta la carpeta lista para jugar en `build\TvC_Stars` (copia también los datos del juego).
 3. **Juega:** `build\TvC_Stars\Play.bat`. Puedes mover esa carpeta donde quieras.
 
@@ -213,19 +214,20 @@ El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe
 
 ### † Regiones
 
-| | PAL `STKP08` | NTSC-U `STKE08` |
-|---|---|---|
-| Partidas guardadas | `game\nand\title\00010000\53544b50` | `game\nand\title\00010000\53544b45` |
-| Consola virtual | PAL (60 Hz) | NTSC (60 Hz) |
+| | PAL `STKP08` | NTSC-U `STKE08` | Japón `STKJ08` |
+|---|---|---|---|
+| Partidas guardadas | `game\nand\title\00010000\53544b50` | `game\nand\title\00010000\53544b45` | `game\nand\title\00010000\53544b4a` |
+| Consola virtual | PAL (60 Hz) | NTSC (60 Hz) | NTSC (60 Hz), consola japonesa |
 
-- El instalador y `build.bat` aceptan las dos versiones; la región se detecta sola.
+- El instalador y `build.bat` aceptan las tres versiones; la región se detecta sola.
 - `tvc.exe` solo funciona con el disco con el que se compiló. Para cambiar de región, vuelve a instalar o a ejecutar `build.bat`
-  con la otra copia: se sustituye `game\DATA` (o `juego\DATA` en instalaciones anteriores) y las partidas de cada región se conservan por separado.
+  con la copia de la otra región: se sustituye `game\DATA` (o `juego\DATA` en instalaciones anteriores) y las partidas de cada región se conservan por separado.
 - Para jugar online los dos jugadores necesitan la misma región (se comprueba al conectar).
 - La opción `language` está pensada para la versión PAL (cinco idiomas); con NTSC-U el juego usa los idiomas de su disco.
-- Las dos regiones se compilan con las mismas fuentes; la región se detecta por `main.dol` (SHA-1). PAL es la referencia:
-  las direcciones NTSC-U de los parches a mano y de los ganchos del runtime están en `tools/region.py` y `runtime/region.c`,
-  y `tools/regionmap.py` las obtiene emparejando las funciones de los dos ejecutables.
+- La versión japonesa solo usa los datos japoneses de su disco (textos en japonés): `language` no se aplica y la consola virtual se configura en japonés.
+- Las tres regiones se compilan con las mismas fuentes; la región se detecta por `main.dol` (SHA-1). PAL es la referencia:
+  las direcciones NTSC-U y japonesas de los parches a mano y de los ganchos del runtime están en `tools/region.py` y `runtime/region.c`,
+  y `tools/regionmap.py` las obtiene emparejando las funciones de los ejecutables.
 
 ### Controles
 
@@ -251,7 +253,7 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 | `filter` / `sharpness` | 0 ninguno, 1 nitidez, 2 CRT / intensidad 0–100 |
 | `outline` | Grosor del contorno (100 = como en Wii) |
 | `widescreen` | 1 = 16:9, 0 = 4:3 |
-| `language` | 1 inglés, 3 alemán, 4 francés, 5 español, 6 italiano |
+| `language` | 1 inglés, 3 alemán, 4 francés, 5 español, 6 italiano (versión japonesa: siempre japonés) |
 | `refresh` | 1 = pasar pantallas de 144/165 Hz a 120 Hz mientras juegas |
 | `pads` | `auto`, `ps`, `xbox`, `switch` (iconos de los menús) |
 | `hires` / `dumptex` | Cargar texturas HD / volcar texturas del juego |
@@ -266,7 +268,7 @@ Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un
 - `tools/emit.py` traduce cada función PowerPC de `main.dol` a C (`gen/rc_*.c`); `tools/postpatch.py` aplica los parches a mano.
 - `runtime/` implementa el hardware y el sistema de la Wii a alto nivel: GX (`gx.c`, `render.c`, `tex.c`) con shaders comunes (`gx_shaders.c`) y motores `rb_vk.c` (Vulkan 1.3), `rb_dx.c` (DirectX 11) y `rb_gl.c` (OpenGL 4.3),
   audio DSP/AX (`ax.c`), mandos SI (`si.c`), IOS/NAND/disco (`ios.c`), hilos y temporizadores del SO (`os.c`), menú (`menu.cpp`).
-- `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones (PAL; los de NTSC-U están en `regions/STKE08/`).
+- `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones (PAL; los de NTSC-U y Japón están en `regions/STKE08/` y `regions/STKJ08/`).
 - `tools/regionmap.py` empareja las funciones de otra región con las de PAL (firma de bytes sin reubicaciones) y traduce direcciones.
 
 ### Apoya el proyecto

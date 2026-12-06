@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 if "%~1"=="" (
   echo Usage: build.bat "C:\Games\TvC\DATA"
-  echo   The DATA folder is the data partition extracted from your disc ^(PAL STKP08 or NTSC-U STKE08^): it must contain sys\main.dol and files\
+  echo   The DATA folder is the data partition extracted from your disc ^(PAL STKP08, NTSC-U STKE08 or NTSC-J STKJ08^): it must contain sys\main.dol and files\
   exit /b 1
 )
 set "DATA=%~f1"

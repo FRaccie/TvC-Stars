@@ -67,13 +67,16 @@ static uint32_t load_file(const char*dir,const char*name,uint32_t addr){char p[1
  fseek(f,0,SEEK_END);long n=ftell(f);fseek(f,0,SEEK_SET);fread(MP(addr),1,n,f);fclose(f);return (uint32_t)n;}
 static void setup_lowmem(const char*sys){
  load_file(sys,"boot.bin",0x80000000u);memset(MP(0x80000020u),0,0xE0);
- uint32_t fst=0x817F8000u,fsz=load_file(sys,"fst.bin",fst);load_file(sys,"bi2.bin",0x817FE000u);
+ /* FST below bi2.bin (0x817FE000). PAL/NTSC-U FSTs fit in 0x6000 bytes at 0x817F8000; a bigger one (NTSC-J: 0x79F0) moves down and ArenaHi follows */
+ uint32_t fst=0x817F8000u,fsz;{char p[1024];snprintf(p,sizeof p,"%s/fst.bin",sys);FILE*f=fopen(p,"rb");if(f){fseek(f,0,SEEK_END);long n=ftell(f);fclose(f);if(fst+(uint32_t)n>0x817FE000u)fst=(0x817FE000u-(uint32_t)n)&~0x1Fu;}}
+ fsz=load_file(sys,"fst.bin",fst);load_file(sys,"bi2.bin",0x817FE000u);
  static const uint32_t kv[][2]={{0x80000018,0x5D1C9EA3},{0x80000020,0x0D15EA5E},{0x80000024,1},{0x80000028,0x01800000},{0x8000002C,0x23},
   {0x80000030,0},{0x80000034,0x817F8000},{0x800000CC,1},{0x800000F0,0x01800000},{0x800000F4,0x817FE000},{0x800000F8,0x0E7BE2C0},{0x800000FC,0x2B73A840},
   {0x80003100,0x01800000},{0x80003104,0x01800000},{0x80003108,0x01800000},{0x8000310C,0},{0x80003110,0x817F8000},{0x80003118,0x04000000},{0x8000311C,0x04000000},
   {0x80003120,0x93600000},{0x80003124,0x90000800},{0x80003128,0x935E0000},{0x80003130,0x935E0000},{0x80003134,0x93600000},{0x80003138,0x11},
   {0x80003140,0x00371F07},{0x80003144,0x00062507},{0x80003158,0x0000FF16},{0x8000315C,0x80000000},{0x80003188,0x00371F07}};
  for(unsigned i=0;i<sizeof kv/sizeof kv[0];i++)st32(kv[i][0],kv[i][1]);
+ st32(0x80000034,fst);st32(0x80003110,fst);   /* ArenaHi / MEM1 arena end = FST start */
  st32(0x80000038,fst);st32(0x8000003C,fsz);memcpy(MP(0x80003180u),MP(0x80000000u),4);region_init();st32(0x800000CC,g_region->tv_format);}
 /* scheduling: the guest CPU and GX threads join MMCSS "Games" and the process runs above normal, so background apps
    (browser, animated wallpaper) do not push frames past the VI. TVC_NOPRIO disables. */
