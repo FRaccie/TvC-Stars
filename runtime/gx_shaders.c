@@ -7,26 +7,28 @@
 #include <stdarg.h>
 
 static const char*HEAD_GL="#version 430\n#define VK 0\n#define BIND(n) binding=n\n#define TXB 0\n#define VID gl_VertexID\n";
+static const char*HEAD_DX="#version 450\n#define VK 1\n#define DX 1\n#define BIND(n) set=0,binding=n\n#define TXB 2\n#define VID gl_VertexIndex\n";
 static const char*HEAD_VK="#version 450\n#define VK 1\n#define BIND(n) set=0,binding=n\n#define TXB 2\n#define VID gl_VertexIndex\n";
+static const char*head(int api){return api==2?HEAD_DX:api==1?HEAD_VK:HEAD_GL;}
 #define EARLY "layout(early_fragment_tests) in;\n"
 static const char*UBDECL=
 "layout(std140,BIND(1)) uniform UBk{vec4 proj[2];ivec4 ch[2];vec4 amb[2];vec4 mat[2];ivec4 tg[8];ivec4 cfg;vec4 zp;vec4 olp;\n"
 " ivec4 u_tev[16];ivec4 creg[4];ivec4 kreg[4];ivec4 u_swp[4];ivec4 u_misc;ivec4 u_ind[4];ivec4 u_iss[2];ivec4 imr[6];ivec4 tdim[8];ivec4 fogi;vec4 fogf;ivec4 xtra;};\n";
 
 static const char*VSB=
-"layout(std430,BIND(0)) readonly buffer XF{float xf[];};\n"
+"#if DX\nlayout(std140,BIND(0)) uniform XFb{vec4 xf4[448];};\n#define XFR(a) xf4[(a)>>2][(a)&3]\n#else\nlayout(std430,BIND(0)) readonly buffer XF{float xf[];};\n#define XFR(a) xf[a]\n#endif\n"
 "layout(location=0)in vec3 pos;layout(location=1)in vec3 nrm;layout(location=2)in vec4 c0;layout(location=3)in vec4 c1;\n"
 "layout(location=4)in vec4 t01;layout(location=5)in vec4 t23;layout(location=6)in vec4 t45;layout(location=7)in vec4 t67;\n"
 "layout(location=8)in uvec4 mia;layout(location=9)in uvec4 mib;layout(location=10)in uvec4 mic;\n"
 "layout(location=0)out vec4 col0;layout(location=1)out vec4 col1;layout(location=2)out vec3 tc[8];\n"
 "vec4 prj(vec3 e){if(proj[1].z<0.5)return vec4(proj[0].x*e.x+proj[0].y*e.z,proj[0].z*e.y+proj[0].w*e.z,proj[1].x*e.z+proj[1].y,-e.z);return vec4(proj[0].x*e.x+proj[0].y,proj[0].z*e.y+proj[0].w,proj[1].x*e.z+proj[1].y,1.0);}\n"
-"vec4 row(int a){return vec4(xf[a],xf[a+1],xf[a+2],xf[a+3]);}\n"
+"vec4 row(int a){return vec4(XFR(a),XFR(a+1),XFR(a+2),XFR(a+3));}\n"
 "vec4 ucol(float f){uint u=floatBitsToUint(f);return vec4((u>>24)&255u,(u>>16)&255u,(u>>8)&255u,u&255u)/255.0;}\n"
-"float lit(int cc,vec3 p,vec3 n,int l,out vec3 lc,out float la){int b=0x600+l*16;vec4 c=ucol(xf[b+3]);lc=c.rgb;la=c.a;\n"
-" vec3 lp=vec3(xf[b+10],xf[b+11],xf[b+12]),ld=vec3(xf[b+13],xf[b+14],xf[b+15]);vec3 v=lp-p;float d2=dot(v,v),d=sqrt(d2);vec3 vn=v/max(d,1e-6);\n"
+"float lit(int cc,vec3 p,vec3 n,int l,out vec3 lc,out float la){int b=0x600+l*16;vec4 c=ucol(XFR(b+3));lc=c.rgb;la=c.a;\n"
+" vec3 lp=vec3(XFR(b+10),XFR(b+11),XFR(b+12)),ld=vec3(XFR(b+13),XFR(b+14),XFR(b+15));vec3 v=lp-p;float d2=dot(v,v),d=sqrt(d2);vec3 vn=v/max(d,1e-6);\n"
 " int df=(cc>>7)&3;float dif=df==0?1.0:(df==1?dot(n,vn):max(0.0,dot(n,vn)));float at=1.0;\n"
-" if(((cc>>9)&1)!=0){if(((cc>>10)&1)!=0){float cs=max(0.0,dot(vn,-ld));at=max(0.0,xf[b+4]+xf[b+5]*cs+xf[b+6]*cs*cs)/(xf[b+7]+xf[b+8]*d+xf[b+9]*d2);}\n"
-"  else{float nl=dot(n,lp);at=nl>0.0?1.0:0.0;float nh=max(0.0,dot(n,ld));at*=max(0.0,xf[b+4]+xf[b+5]*nh+xf[b+6]*nh*nh)/(xf[b+7]+xf[b+8]*nh+xf[b+9]*nh*nh);}}\n"
+" if(((cc>>9)&1)!=0){if(((cc>>10)&1)!=0){float cs=max(0.0,dot(vn,-ld));at=max(0.0,XFR(b+4)+XFR(b+5)*cs+XFR(b+6)*cs*cs)/(XFR(b+7)+XFR(b+8)*d+XFR(b+9)*d2);}\n"
+"  else{float nl=dot(n,lp);at=nl>0.0?1.0:0.0;float nh=max(0.0,dot(n,ld));at*=max(0.0,XFR(b+4)+XFR(b+5)*nh+XFR(b+6)*nh*nh)/(XFR(b+7)+XFR(b+8)*nh+XFR(b+9)*nh*nh);}}\n"
 " return dif*at;}\n"
 "vec4 chan(int i,vec4 vc,vec3 p,vec3 n,bool hasvc){int cc=ch[i].x,ac=ch[i].y;vec4 m=((cc&1)!=0&&hasvc)?vc:mat[i];vec4 ma=((ac&1)!=0&&hasvc)?vc:mat[i];\n"
 " vec3 rc=m.rgb;float ra=ma.a;\n"
@@ -34,7 +36,7 @@ static const char*VSB=
 " if((ac&2)!=0){float a=((ac&64)!=0&&hasvc)?vc.a:amb[i].a;for(int l=0;l<8;l++){int bit=l<4?(2+l):(7+l);if(((ac>>bit)&1)!=0){vec3 lc;float la;a+=lit(ac,p,n,l,lc,la)*la;}}ra=ma.a*clamp(a,0.0,1.0);}\n"
 " return vec4(rc,ra);}\n"
 "void main(){int r=int(mia.x)*4;vec4 p4=vec4(pos,1.0);vec3 e=vec3(dot(row(r),p4),dot(row(r+4),p4),dot(row(r+8),p4));\n"
-" int nb=0x400+(int(mia.x)&31)*3;vec3 n=normalize(vec3(dot(vec3(xf[nb],xf[nb+1],xf[nb+2]),nrm),dot(vec3(xf[nb+3],xf[nb+4],xf[nb+5]),nrm),dot(vec3(xf[nb+6],xf[nb+7],xf[nb+8]),nrm))+1e-9);\n"
+" int nb=0x400+(int(mia.x)&31)*3;vec3 n=normalize(vec3(dot(vec3(XFR(nb),XFR(nb+1),XFR(nb+2)),nrm),dot(vec3(XFR(nb+3),XFR(nb+4),XFR(nb+5)),nrm),dot(vec3(XFR(nb+6),XFR(nb+7),XFR(nb+8)),nrm))+1e-9);\n"
 " vec4 c=prj(e);\n"
 " if(olp.x>0.0){vec4 c2=prj(e-n*0.02);vec2 d=c2.xy/c2.w-c.xy/c.w;float l=length(d*olp.yz);if(l>1e-6)c.xy+=d*olp.yz/l*olp.x*2.0/olp.yz*c.w;}\n"
 " c.z=(2.0*zp.y/16777215.0-1.0)*c.w+2.0*zp.x/16777215.0*c.z;\n"
@@ -55,11 +57,14 @@ static const char*UBER_DEFS=
 static const char*FSB=
 "layout(location=0)in vec4 col0;layout(location=1)in vec4 col1;layout(location=2)in vec3 tc[8];\n"
 "layout(BIND(TXB)) uniform sampler2D tx[8];\n"
+"#if DX\nvec4 TX(int m,vec2 c){switch(m){case 0:return texture(tx[0],c);case 1:return texture(tx[1],c);case 2:return texture(tx[2],c);case 3:return texture(tx[3],c);case 4:return texture(tx[4],c);case 5:return texture(tx[5],c);case 6:return texture(tx[6],c);}return texture(tx[7],c);}\n"
+"ivec2 TXS(int m){switch(m){case 0:return textureSize(tx[0],0);case 1:return textureSize(tx[1],0);case 2:return textureSize(tx[2],0);case 3:return textureSize(tx[3],0);case 4:return textureSize(tx[4],0);case 5:return textureSize(tx[5],0);case 6:return textureSize(tx[6],0);}return textureSize(tx[7],0);}\n"
+"#else\n#define TX(m,c) texture(tx[m],c)\n#define TXS(m) textureSize(tx[m],0)\n#endif\n"
 "layout(location=0)out vec4 o;\n"
-"vec4 crs(int m,vec2 uv){vec2 sz=vec2(textureSize(tx[m],0));vec2 p=uv*sz-0.5;vec2 f=fract(p);p=floor(p)+0.5;vec2 w0=f*(-0.5+f*(1.0-0.5*f)),w1=1.0+f*f*(-2.5+1.5*f),w2=f*(0.5+f*(2.0-1.5*f)),w3=f*f*(-0.5+0.5*f);\n"
+"vec4 crs(int m,vec2 uv){vec2 sz=vec2(TXS(m));vec2 p=uv*sz-0.5;vec2 f=fract(p);p=floor(p)+0.5;vec2 w0=f*(-0.5+f*(1.0-0.5*f)),w1=1.0+f*f*(-2.5+1.5*f),w2=f*(0.5+f*(2.0-1.5*f)),w3=f*f*(-0.5+0.5*f);\n"
 " vec2 w12=w1+w2;vec2 a=(p-1.0)/sz,b=(p+w2/w12)/sz,c=(p+2.0)/sz;\n"
-" vec4 r0=texture(tx[m],vec2(a.x,a.y))*w0.x+texture(tx[m],vec2(b.x,a.y))*w12.x+texture(tx[m],vec2(c.x,a.y))*w3.x;vec4 r1=texture(tx[m],vec2(a.x,b.y))*w0.x+texture(tx[m],vec2(b.x,b.y))*w12.x+texture(tx[m],vec2(c.x,b.y))*w3.x;\n"
-" vec4 r2=texture(tx[m],vec2(a.x,c.y))*w0.x+texture(tx[m],vec2(b.x,c.y))*w12.x+texture(tx[m],vec2(c.x,c.y))*w3.x;return clamp(r0*w0.y+r1*w12.y+r2*w3.y,0.0,1.0);}\n"
+" vec4 r0=TX(m,vec2(a.x,a.y))*w0.x+TX(m,vec2(b.x,a.y))*w12.x+TX(m,vec2(c.x,a.y))*w3.x;vec4 r1=TX(m,vec2(a.x,b.y))*w0.x+TX(m,vec2(b.x,b.y))*w12.x+TX(m,vec2(c.x,b.y))*w3.x;\n"
+" vec4 r2=TX(m,vec2(a.x,c.y))*w0.x+TX(m,vec2(b.x,c.y))*w12.x+TX(m,vec2(c.x,c.y))*w3.x;return clamp(r0*w0.y+r1*w12.y+r2*w3.y,0.0,1.0);}\n"
 "ivec4 sw(ivec4 c,int t){ivec4 q=SWP(t);return ivec4(c[q.x],c[q.y],c[q.z],c[q.w]);}\n"
 "int kfrac(int k){return k==0?255:(8-k)*32;}\n"
 "ivec3 kc(int k){if(k<8)return ivec3(kfrac(k));if(k<12)return ivec3(0);if(k<16)return kreg[(k-12)&3].rgb;return ivec3(kreg[(k-16)&3][((k-16)>>2)&3]);}\n"
@@ -70,13 +75,13 @@ static const char*FSB=
 "  ivec4 t=ivec4(255);{vec3 q=tc[(od>>3)&7];vec2 uv=q.xy/(q.z==0.0?1.0:q.z);int ic=IND(s);ivec2 dim=max(tdim[od&7].xy,ivec2(1));ivec2 fx=ivec2(floor(uv*vec2(dim)*128.0));\n"
 "   if(ic!=0){int bt=ic&3,fm=(ic>>2)&3,bi=(ic>>4)&7,mid=(ic>>9)&15,sw=(ic>>13)&7,tw=(ic>>16)&7;int im=(IREF>>(6*bt))&7,icr=(IREF>>(6*bt+3))&7;\n"
 "    vec3 iq=tc[icr];vec2 iuv=iq.xy/(iq.z==0.0?1.0:iq.z);iuv/=vec2(float(1<<ISS(bt*2)),float(1<<ISS(bt*2+1)));\n"
-"    ivec3 it=ivec3(round(texture(tx[im],iuv).abg*255.0));if(fm==1)it&=31;else if(fm==2)it&=15;else if(fm==3)it&=7;int bv=fm==0?-128:1;\n"
+"    ivec3 it=ivec3(round(TX(im,iuv).abg*255.0));if(fm==1)it&=31;else if(fm==2)it&=15;else if(fm==3)it&=7;int bv=fm==0?-128:1;\n"
 "    if((bi&1)!=0)it.x+=bv;if((bi&2)!=0)it.y+=bv;if((bi&4)!=0)it.z+=bv;ivec2 tr=ivec2(0);\n"
 "    if(mid>=1&&mid<=3){int m=(mid-1)*2;tr=ivec2(it.x*imr[m].x+it.y*imr[m].y+it.z*imr[m].z,it.x*imr[m+1].x+it.y*imr[m+1].y+it.z*imr[m+1].z)>>3;int sh=imr[m].w;tr=sh>=0?(tr>>sh):(tr<<(-sh));}\n"
 "    else if(mid>=5){int m=((mid&3)-1)*2;if(m>=0){tr=(mid<9)?(fx*it.x)>>8:(fx*it.y)>>8;int sh=imr[m].w;tr=sh>=0?(tr>>sh):(tr<<(-sh));}}\n"
 "    int ws[8]=int[8](0,256,128,64,32,16,0,0);if(sw==6)fx.x=0;else if(sw>0)fx.x&=(ws[sw]<<7)-1;if(tw==6)fx.y=0;else if(tw>0)fx.y&=(ws[tw]<<7)-1;\n"
 "    fx+=tr;if(((ic>>20)&1)!=0)fx+=prevc;uv=(vec2(fx)/128.0)/vec2(dim);}\n"
-"   prevc=fx;if(((od>>6)&1)!=0)t=ivec4(round((((xtra.y>>(od&7))&1)!=0?crs(od&7,uv):texture(tx[od&7],uv))*255.0));if(((xtra.z>>(od&7))&1)!=0)t=ivec4(255);}\n"
+"   prevc=fx;if(((od>>6)&1)!=0)t=ivec4(round((((xtra.y>>(od&7))&1)!=0?crs(od&7,uv):TX(od&7,uv))*255.0));if(((xtra.z>>(od&7))&1)!=0)t=ivec4(255);}\n"
 "  int cn=(od>>7)&7;ivec4 ras=cn==0?ivec4(round(col0*255.0)):cn==1?ivec4(round(col1*255.0)):ivec4(0);\n"
 "  ras=sw(ras,ae&3);t=sw(t,(ae>>2)&3);ivec3 K=kc(ks&31);int KA=ka((ks>>5)&31);\n"
 "  ivec3 CI[16]=ivec3[16](R[0].rgb,ivec3(R[0].a),R[1].rgb,ivec3(R[1].a),R[2].rgb,ivec3(R[2].a),R[3].rgb,ivec3(R[3].a),t.rgb,ivec3(t.a),ras.rgb,ivec3(ras.a),ivec3(255),ivec3(128),K,ivec3(0));\n"
@@ -97,11 +102,12 @@ static const char*FSB=
 " if(fogi.x!=0){int zc=int(gl_FragCoord.z*16777215.0);float ze=fogi.x>=8?fogf.x*float(zc)/16777216.0:fogf.x*16777216.0/float(fogi.y-(zc>>fogi.z));float fg=clamp(ze-fogf.y,0.0,1.0);int ft=fogi.x&7;\n"
 "  if(ft==4)fg=1.0-exp2(-8.0*fg);else if(ft==5)fg=1.0-exp2(-8.0*fg*fg);else if(ft==6)fg=exp2(-8.0*(1.0-fg));else if(ft==7){fg=1.0-fg;fg=exp2(-8.0*fg*fg);}\n"
 "  int iv=int(round(fg*256.0));ivec3 fc=ivec3((fogi.w>>16)&255,(fogi.w>>8)&255,fogi.w&255);f.rgb=(f.rgb*(256-iv)+fc*iv)>>8;}\n"
-" o=vec4(f)/255.0;if(MISC.z==1)o=vec4(vec3(o.a),1.0);if(MISC.z==2)o=vec4(0.0,1.0,0.0,1.0);}\n";
+" o=vec4(f)/255.0;if(MISC.z==1)o=vec4(vec3(o.a),1.0);if(MISC.z==2)o=vec4(0.0,1.0,0.0,1.0);\n"
+"#if DX\n if(xtra.w==12345)o+=col0+col1+vec4(tc[0]+tc[1]+tc[2]+tc[3]+tc[4]+tc[5]+tc[6]+tc[7],0.0);\n#endif\n}\n";
 
 /* post: fullscreen triangle; rect maps it to a source sub-rectangle; prm = per pass parameters */
-static const char*PC_DECL="#if VK\nlayout(push_constant) uniform PC{vec4 rect;vec4 prm;};\n#else\nuniform vec4 rect;uniform vec4 prm;\n#endif\n";
-static const char*PVS="layout(location=0)out vec2 uv;layout(location=1)out vec2 pp;void main(){vec2 p=vec2((VID<<1)&2,VID&2);pp=p;uv=rect.xy+p*rect.zw;gl_Position=vec4(p*2.0-1.0,0,1);}\n";
+static const char*PC_DECL="#if DX\nlayout(std140,BIND(3)) uniform PCb{vec4 rect;vec4 prm;};\n#elif VK\nlayout(push_constant) uniform PC{vec4 rect;vec4 prm;};\n#else\nuniform vec4 rect;uniform vec4 prm;\n#endif\n";
+static const char*PVS="layout(location=0)out vec2 uv;layout(location=1)out vec2 pp;void main(){vec2 p=vec2((VID<<1)&2,VID&2);pp=p;uv=rect.xy+p*rect.zw;gl_Position=vec4(p*2.0-1.0,0,1);\n#if DX\ngl_Position.y=-gl_Position.y;\n#endif\n}\n";
 static const char*PIN="layout(location=0)in vec2 uv;layout(location=1)in vec2 pp;layout(BIND(0)) uniform sampler2D s;layout(location=0)out vec4 o;\n";
 /* EFB copy format conversion: prm.x mode, prm.y intensity, prm.z no alpha */
 static const char*CFS="void main(){vec4 c=texture(s,uv);if(prm.z!=0.0)c.a=1.0;int mode=int(prm.x);\n"
@@ -117,16 +123,16 @@ static const char*PFS="void main(){vec2 t=1.0/vec2(textureSize(s,0));vec3 c=text
 " o=vec4(c,1.0);}\n";
 static const char*MFS="void main(){o=texture(s,uv);}\n";
 
-static char vs_b[2][16384],fs_b[2][2][24576],post_b[2][4][8192];
-const char*gx_vs_src(int vk){char*b=vs_b[!!vk];if(!*b)snprintf(b,sizeof vs_b[0],"%s%s%s",vk?HEAD_VK:HEAD_GL,UBDECL,VSB);return b;}
-const char*gx_fs_src(int vk,int early){char*b=fs_b[!!vk][!!early];if(!*b)snprintf(b,sizeof fs_b[0][0],"%s%s%s%s%s",vk?HEAD_VK:HEAD_GL,early?EARLY:"",UBDECL,UBER_DEFS,FSB);return b;}
-const char*gx_post_src(int vk,int which){char*b=post_b[!!vk][which&3];if(!*b){const char*h=vk?HEAD_VK:HEAD_GL;
+static char vs_b[3][16384],fs_b[3][2][24576],post_b[3][4][8192];
+const char*gx_vs_src(int api){char*b=vs_b[api];if(!*b)snprintf(b,sizeof vs_b[0],"%s%s%s",head(api),UBDECL,VSB);return b;}
+const char*gx_fs_src(int api,int early){char*b=fs_b[api][!!early];if(!*b)snprintf(b,sizeof fs_b[0][0],"%s%s%s%s%s",head(api),early?EARLY:"",UBDECL,UBER_DEFS,FSB);return b;}
+const char*gx_post_src(int api,int which){char*b=post_b[api][which&3];if(!*b){const char*h=head(api);
   if(which==0)snprintf(b,8192,"%s%s%s",h,PC_DECL,PVS);else snprintf(b,8192,"%s%s%s%s",h,PC_DECL,PIN,which==1?CFS:which==2?PFS:MFS);}return b;}
 
 /* specialized fragment shader: the per-draw TEV setup (B = BP registers) baked in as constants */
 static void cat(char**o,const char*fmt,...){va_list a;va_start(a,fmt);*o+=vsprintf(*o,fmt,a);va_end(a);}
-char*gx_spec_src(int vk,const uint32_t*B,int early){static char src[2][32768];char*o=src[!!vk];char*s0=o;int ns=((B[0]>>10)&15)+1;
- cat(&o,"%s%s%s",vk?HEAD_VK:HEAD_GL,early?EARLY:"",UBDECL);
+char*gx_spec_src(int api,const uint32_t*B,int early){static char src[3][32768];char*o=src[api];char*s0=o;int ns=((B[0]>>10)&15)+1;
+ cat(&o,"%s%s%s",head(api),early?EARLY:"",UBDECL);
  cat(&o,"const ivec4 c_tev[16]=ivec4[16](");
  for(int st=0;st<16;st++){if(st<ns){uint32_t ord=B[0x28+st/2]>>((st&1)*12);uint32_t ks=B[0xF6+st/2];
    cat(&o,"ivec4(%d,%d,%d,%d)",(int)(B[0xC0+st*2]&0xFFFFFF),(int)(B[0xC1+st*2]&0xFFFFFF),(int)(ord&0x3FF),(st&1)?(int)(((ks>>14)&31)|((ks>>19)&31)<<5):(int)(((ks>>4)&31)|((ks>>9)&31)<<5));}
@@ -139,5 +145,5 @@ char*gx_spec_src(int vk,const uint32_t*B,int early){static char src[2][32768];ch
  strcpy(o,FSB);return s0;}
 
 /* key for the shader caches: changes whenever any shader text changes */
-uint64_t gx_shader_key(void){uint64_t h=1469598103934665603ull;const char*ss[5]={HEAD_GL,HEAD_VK,UBDECL,VSB,FSB};
- for(int i=0;i<5;i++)for(const char*p=ss[i];*p;p++){h^=(uint8_t)*p;h*=1099511628211ull;}return h;}
+uint64_t gx_shader_key(void){uint64_t h=1469598103934665603ull;const char*ss[6]={HEAD_GL,HEAD_VK,HEAD_DX,UBDECL,VSB,FSB};
+ for(int i=0;i<6;i++)for(const char*p=ss[i];*p;p++){h^=(uint8_t)*p;h*=1099511628211ull;}return h;}

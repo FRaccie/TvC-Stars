@@ -292,7 +292,7 @@ static void change(int id, int d) {
     case oAspect: cfg_widescreen = !cfg_widescreen; cfg_set("widescreen", cfg_widescreen); break;
     case oVsync: cfg_vsync = !cfg_vsync; r_set_vsync(cfg_vsync); cfg_set("vsync", cfg_vsync); break;
     case oMsaa: cfg_msaa = step(msaa, 4, cfg_msaa, d); cfg_set("msaa", cfg_msaa); break;
-    case oRenderer: { static const int rr[] = {1, 0}; cfg_renderer = step(rr, 2, cfg_renderer, d); cfg_set("renderer", cfg_renderer); break; }
+    case oRenderer: { static const int rr[] = {1, 2, 0}; cfg_renderer = step(rr, 3, cfg_renderer, d); cfg_set("renderer", cfg_renderer); break; }
     case oAniso: cfg_aniso = step(aniso, 5, cfg_aniso, d); cfg_set("aniso", cfg_aniso); break;
     case oFilter: cfg_filter = step(filt, 3, cfg_filter, d); cfg_set("filter", cfg_filter); break;
     case oSharp: cfg_sharp = step(sharp, 11, cfg_sharp, d); cfg_set("sharpness", cfg_sharp); break;
@@ -314,7 +314,7 @@ static const wchar_t* value_of(int id) {
     switch (id) {
     case oScale: { static const wchar_t* n[] = {L"", L"480p", L"960p", L"1440p", L"1920p (4K)", L"2400p", L"2880p (5K)"}; swprintf(b, 48, L"%dx · %ls", cfg_scale, n[std::clamp(cfg_scale, 1, 6)]); return b; }
     case oAspect: return cfg_widescreen ? L"16:9" : L"4:3";
-    case oRenderer: return cfg_renderer == 1 ? L"Vulkan" : L"OpenGL";
+    case oRenderer: return cfg_renderer == 1 ? L"Vulkan" : cfg_renderer == 2 ? L"DirectX 11" : L"OpenGL";
     case oMsaa: if (cfg_msaa <= 1) return L"Desactivado"; swprintf(b, 48, L"%dx MSAA", cfg_msaa); return b;
     case oAniso: if (cfg_aniso <= 1) return L"Desactivado"; swprintf(b, 48, L"%dx", cfg_aniso); return b;
     case oFilter: return cfg_filter == 1 ? L"Nitidez" : cfg_filter == 2 ? L"CRT" : L"Ninguno";
@@ -353,7 +353,7 @@ static const wchar_t* help_of(int id) {
         L"Iconos de botones que muestra el juego. Automático los elige según el mando; con adaptadores (8BitDo) elige tu mando a mano. Requiere reiniciar.",
         L"Guarda la configuración y reinicia el juego para aplicar las opciones marcadas con REINICIO.",
         L"Cierra el juego. La configuración ya está guardada.",
-        L"Vulkan: más rápido y gasta menos GPU (recomendado). OpenGL: alternativa si Vulkan da problemas. Requiere reiniciar."};
+        L"Vulkan: más rápido y gasta menos GPU (recomendado). DirectX 11 y OpenGL: alternativas si Vulkan da problemas. Requiere reiniciar."};
     return H[id];
 }
 extern "C" int menu_open(void) { return mOpen; }

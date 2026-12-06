@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef TVC_VK
+int gx_spirv(const char*s,int f,uint32_t**o,size_t*n){(void)s;(void)f;(void)o;(void)n;return 0;}
 static int vk_init0(HWND h,int s,int m){(void)h;(void)s;(void)m;return 0;}
 const RB rb_vk={"Vulkan",vk_init0};
 #else
@@ -126,7 +127,8 @@ static VT*efb_src(void){if(ms==VK_SAMPLE_COUNT_1_BIT){to_layout(&efb_c,VK_IMAGE_
  to_layout(&efb_r,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);return &efb_r;}
 
 /* ---------- shaders ---------- */
-static int spirv(const char*src,glslang_stage_t st,uint32_t**out,size_t*nw){glslang_input_t in={0};in.language=GLSLANG_SOURCE_GLSL;in.stage=st;in.client=GLSLANG_CLIENT_VULKAN;
+static INIT_ONCE gl_once=INIT_ONCE_STATIC_INIT;static BOOL CALLBACK gl_init1(PINIT_ONCE o,PVOID p,PVOID*c){(void)o;(void)p;(void)c;glslang_initialize_process();return TRUE;}
+int gx_spirv(const char*src,int frag,uint32_t**out,size_t*nw){InitOnceExecuteOnce(&gl_once,gl_init1,0,0);glslang_stage_t st=frag?GLSLANG_STAGE_FRAGMENT:GLSLANG_STAGE_VERTEX;glslang_input_t in={0};in.language=GLSLANG_SOURCE_GLSL;in.stage=st;in.client=GLSLANG_CLIENT_VULKAN;
  in.client_version=GLSLANG_TARGET_VULKAN_1_3;in.target_language=GLSLANG_TARGET_SPV;in.target_language_version=GLSLANG_TARGET_SPV_1_5;in.code=src;in.default_version=450;in.default_profile=GLSLANG_NO_PROFILE;
  in.messages=GLSLANG_MSG_DEFAULT_BIT;in.resource=glslang_default_resource();glslang_shader_t*sh=glslang_shader_create(&in);int ok=0;
  if(glslang_shader_preprocess(sh,&in)&&glslang_shader_parse(sh,&in)){glslang_program_t*p=glslang_program_create();glslang_program_add_shader(p,sh);
@@ -134,7 +136,7 @@ static int spirv(const char*src,glslang_stage_t st,uint32_t**out,size_t*nw){glsl
   else fprintf(stderr,"[vk] link: %s\n",glslang_program_get_info_log(p));glslang_program_delete(p);}
  else fprintf(stderr,"[vk] glsl: %s\n",glslang_shader_get_info_log(sh));glslang_shader_delete(sh);return ok;}
 static VkShaderModule module(const uint32_t*w,size_t nw){VkShaderModuleCreateInfo ci={VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,0,0,nw*4,w};VkShaderModule m=0;vkCreateShaderModule(dev,&ci,0,&m);return m;}
-static VkShaderModule glsl_module(const char*src,glslang_stage_t st){uint32_t*w;size_t n;if(!spirv(src,st,&w,&n))return 0;VkShaderModule m=module(w,n);free(w);return m;}
+static VkShaderModule glsl_module(const char*src,glslang_stage_t st){uint32_t*w;size_t n;if(!gx_spirv(src,st==GLSLANG_STAGE_FRAGMENT,&w,&n))return 0;VkShaderModule m=module(w,n);free(w);return m;}
 
 /* ---------- pipelines ---------- */
 static VkDescriptorSetLayout dsl_main,dsl_post;static VkPipelineLayout pl_main,pl_post;static VkPipelineCache pcache;static char pc_path[MAX_PATH];static volatile LONG pc_new;
@@ -178,7 +180,7 @@ static CRITICAL_SECTION jcs;static CONDITION_VARIABLE jcv;static char spv_path[M
 static SPV*sp_slot(uint64_t h){uint32_t qq=(uint32_t)(h>>51);for(int t=0;t<8192;t++){SPV*c=&spv[(qq+t)&8191];if(c->h==h||!c->h)return c;}return 0;}
 static void jpush(JOB j){EnterCriticalSection(&jcs);if(jh-jt<32768){jq[jh&32767]=j;jh++;WakeConditionVariable(&jcv);}LeaveCriticalSection(&jcs);}
 static DWORD WINAPI worker(void*a){(void)a;for(;;){EnterCriticalSection(&jcs);while(jt==jh)SleepConditionVariableCS(&jcv,&jcs,INFINITE);JOB j=jq[jt&32767];jt++;LeaveCriticalSection(&jcs);
-  if(j.kind==0){uint64_t t0=rt_tb();uint32_t*w=j.w;size_t nw=j.nw;int fromsrc=!w;if(fromsrc&&!spirv(j.src,GLSLANG_STAGE_FRAGMENT,&w,&nw)){free(j.src);InterlockedExchange(&j.e->st,3);continue;}free(j.src);
+  if(j.kind==0){uint64_t t0=rt_tb();uint32_t*w=j.w;size_t nw=j.nw;int fromsrc=!w;if(fromsrc&&!gx_spirv(j.src,1,&w,&nw)){free(j.src);InterlockedExchange(&j.e->st,3);continue;}free(j.src);
    j.e->m=module(w,nw);{extern uint64_t g_spc_tb;g_spc_tb+=rt_tb()-t0;}
    if(fromsrc){EnterCriticalSection(&fcs);if(!spv_out){spv_out=fopen(spv_path,"ab");if(spv_out){fseek(spv_out,0,SEEK_END);if(ftell(spv_out)==0)fwrite(&spv_key,8,1,spv_out);}}
     if(spv_out){uint32_t hd[2]={0x56505354u,(uint32_t)nw};fwrite(hd,4,2,spv_out);fwrite(&j.e->h,8,1,spv_out);fwrite(w,4,nw,spv_out);fflush(spv_out);}LeaveCriticalSection(&fcs);}free(w);
@@ -268,8 +270,7 @@ static int vk_init(HWND h,int s,int msaa){hwnd=h;scale=s;EW=640*s;EH=528*s;if(ge
  GetModuleFileNameA(0,pc_path,MAX_PATH);{char*sl=strrchr(pc_path,'\\');if(sl)sl[1]=0;}strcat(pc_path,"shadercache");CreateDirectoryA(pc_path,0);strcat(pc_path,"\\vk_pipe.bin");
  {void*d=0;size_t n=0;FILE*f=fopen(pc_path,"rb");if(f){fseek(f,0,SEEK_END);n=(size_t)ftell(f);fseek(f,0,SEEK_SET);d=malloc(n?n:1);n=fread(d,1,n,f);fclose(f);}
   VkPipelineCacheCreateInfo ci={VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,0,0,n,d};if(vkCreatePipelineCache(dev,&ci,0,&pcache)!=VK_SUCCESS){ci.initialDataSize=0;CHK(vkCreatePipelineCache(dev,&ci,0,&pcache));}free(d);}
- glslang_initialize_process();
- vs_main=glsl_module(gx_vs_src(1),GLSLANG_STAGE_VERTEX);fs_uber[0]=glsl_module(gx_fs_src(1,0),GLSLANG_STAGE_FRAGMENT);fs_uber[1]=glsl_module(gx_fs_src(1,1),GLSLANG_STAGE_FRAGMENT);
+  vs_main=glsl_module(gx_vs_src(1),GLSLANG_STAGE_VERTEX);fs_uber[0]=glsl_module(gx_fs_src(1,0),GLSLANG_STAGE_FRAGMENT);fs_uber[1]=glsl_module(gx_fs_src(1,1),GLSLANG_STAGE_FRAGMENT);
  vs_post=glsl_module(gx_post_src(1,0),GLSLANG_STAGE_VERTEX);fs_conv=glsl_module(gx_post_src(1,1),GLSLANG_STAGE_FRAGMENT);fs_pres=glsl_module(gx_post_src(1,2),GLSLANG_STAGE_FRAGMENT);fs_menu=glsl_module(gx_post_src(1,3),GLSLANG_STAGE_FRAGMENT);
  if(!vs_main||!fs_uber[0]||!fs_uber[1]||!vs_post||!fs_conv||!fs_pres||!fs_menu)return 0;
  p_conv=make_pipe(vs_post,fs_conv,pl_post,0,0,VK_FORMAT_R8G8B8A8_UNORM,VK_SAMPLE_COUNT_1_BIT,0);p_pres=make_pipe(vs_post,fs_pres,pl_post,0,0,sc_fmt,VK_SAMPLE_COUNT_1_BIT,0);p_menu=make_pipe(vs_post,fs_menu,pl_post,0,0,sc_fmt,VK_SAMPLE_COUNT_1_BIT,1);

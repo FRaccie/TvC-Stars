@@ -61,10 +61,12 @@ typedef struct{
 }RB;
 
 extern const RB*rb;
-extern const RB rb_gl,rb_vk;
+extern const RB rb_gl,rb_vk,rb_dx;
 extern int rb_scale;
 
 /* shared shader sources (render.c) */
-const char*gx_vs_src(int vk);
-const char*gx_fs_src(int vk,int early);        /* uber */
-const char*gx_post_src(int vk,int which);      /* 0 fullscreen VS, 1 EFB copy convert FS, 2 present filter FS, 3 menu FS */
+/* api: 0 OpenGL, 1 Vulkan, 2 Direct3D (GLSL -> SPIR-V -> HLSL) */
+const char*gx_vs_src(int api);
+const char*gx_fs_src(int api,int early);        /* uber */
+const char*gx_post_src(int api,int which); /* 0 fullscreen VS, 1 EFB copy convert FS, 2 present filter FS, 3 menu FS */
+int gx_spirv(const char*src,int frag,uint32_t**out,size_t*nwords);   /* glslang, any thread */
