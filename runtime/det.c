@@ -6,6 +6,7 @@
    so PE finish/token interrupts are raised at the FIFO write that causes them. */
 #include "ppc.h"
 #include "det.h"
+#include "quickvs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>
@@ -83,6 +84,7 @@ void net_frame_top(void);extern int g_net;
 void rt_frame_top(struct Ctx*c){frame++;
  if(g_net)net_frame_top();               /* netplay session (netplay.c): input exchange, rollback, pacing */
  state_frame_top(c);
+ quickvs_frame_top(c);                   /* TVC_QUICKVS / TVC_SKIPINTRO (quickvs.c) */
  {static long long dumpvi=-2;if(dumpvi==-2){const char*e=getenv("TVC_DUMPVI");dumpvi=e?atoll(e):-1;}   /* RE aid: dump MEM1 once at virtual VI >= TVC_DUMPVI */
   if(dumpvi>=0&&vi_no>=(uint64_t)dumpvi){FILE*f=fopen("mem1.bin","wb");if(f){fwrite(MP(0x80000000u),1,0x01800000,f);fclose(f);}dumpvi=-1;}}
  if(!hashon)return;if(!hf){hf=fopen("dethash.txt","w");if(!hf){hashon=0;return;}}

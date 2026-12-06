@@ -28,6 +28,11 @@ for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
             assert s.count(lab)==1,lab
             s=s.replace(lab,new,1)
         s=s.replace('#include "ppc.h"\n','#include "ppc.h"\nint rt_draw_begin(void);void rt_draw_end(void);\n',1)
+    # scene transition hook (quickvs.c rt_scene_apply): entry of tvc_SceneApply (PAL 8006C9C0), which copies the
+    # requested scene (803EFF58/803EFF5C) into the current mode/submode. Lets TVC_QUICKVS / TVC_SKIPINTRO redirect it.
+    k='void f_8006C9C0(Ctx*c){g_lastfn=0x8006C9C0u;\n'
+    if k in s and 'rt_scene_apply(c);' not in s:
+        s=s.replace(k,'void rt_scene_apply(Ctx*);\n'+k+'rt_scene_apply(c);\n',1)
     if os.environ.get('TVC_FRAMEPROF_BUILD'):  # RE aid: wrap direct calls in the scene runner's per-frame loop (80074EE0..800751E0)
         def wrap(m):
             lr,f=m.group(1),m.group(2)

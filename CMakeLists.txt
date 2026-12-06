@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(tvc_recomp C CXX)
 file(GLOB GEN gen/rc_*.c)
-add_executable(tvc runtime/runtime.c runtime/hw.c runtime/os.c runtime/ios.c runtime/si.c runtime/gx.c runtime/render.c runtime/tex.c runtime/hires.c runtime/menu.cpp runtime/ax.c runtime/config.c runtime/det.c runtime/state.c runtime/synctest.c runtime/netplay.c runtime/np_game.c gen/table.c ${GEN})
+add_executable(tvc runtime/runtime.c runtime/hw.c runtime/os.c runtime/ios.c runtime/si.c runtime/gx.c runtime/render.c runtime/tex.c runtime/hires.c runtime/menu.cpp runtime/ax.c runtime/config.c runtime/det.c runtime/state.c runtime/synctest.c runtime/netplay.c runtime/np_game.c runtime/quickvs.c gen/table.c ${GEN})
 target_include_directories(tvc PRIVATE runtime gen)
 target_compile_options(tvc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=c++17> -Wno-unused-label -Wno-unused-variable -fno-strict-aliasing -ffp-contract=off)
 target_link_libraries(tvc PRIVATE synchronization winmm gdiplus opengl32 gdi32 user32 ws2_32)
