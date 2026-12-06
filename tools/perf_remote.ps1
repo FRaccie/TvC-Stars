@@ -12,9 +12,11 @@ param(
   [string]$Out = "$PSScriptRoot\..\build\perf\out",
   [string]$TestHost = 'FRaccie@192.168.0.189',
   [string]$Key = "$env:USERPROFILE\.ssh\id_ed25519_umvc3test",
-  [string]$Lock = 'D:\sfxt-re\tmp\testpc.lock'
+  [string]$Lock = 'D:\sfxt-re\tmp\testpc.lock',
+  [int]$LoadThreads = 0    # >0: artificial background load on TEST during the run (busy-loop threads at normal priority)
 )
 # Frame-time measurement of deterministic mode on the TEST PC (E:\tvc-test, scheduled task TvcEmberTest starts
+# E:\tvc-test\launch.ps1 = tools\perf_launch.ps1;
 # launch.ps1 in the desktop session): one instance (det, scripted input on both pads) or two netplay instances over
 # 127.0.0.1, both booting straight into a Quick VS fight with varied scripted input. Every instance writes ftstat.txt
 # (TVC_FTSTAT=1); netplay instances also netplay.log. Results: $Out\<Tag>_<A|B>.{ftstat.txt,netplay.log,err.txt,...}.
@@ -25,7 +27,7 @@ $pat0 = @('30:A*', '20:R', '35:X*', '15:', '40:B*', '25:L', '30:Y*', '20:D', '45
 $pat1 = @('40:B*', '25:L', '30:R*', '20:', '35:X*', '15:D', '30:A*', '20:U', '45:Y*', '10:R', '25:LA', '30:Z*')
 function Script($pat) { $s = @('300:'); for ($i = 0; $i -lt 60; $i++) { $s += $pat }; $s -join ',' }
 function KV([string]$s, $h) { foreach ($kv in ($s -split ';' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; $h[$k] = $v } }
-$common = [ordered]@{ TVC_DET = '1'; TVC_DETNOLIVE = '1'; TVC_MUTE = '1'; TVC_FTSTAT = '1'; TVC_QUICKVS = $QuickVs }
+$common = [ordered]@{ TVC_DET = '1'; TVC_DETNOLIVE = '1'; TVC_MUTE = '1'; TVC_FTSTAT = '1'; TVC_ERRLOG = 'err.txt'; TVC_QUICKVS = $QuickVs }
 KV $Extra $common
 $insts = @()
 if ($Mode -eq 'net') {
@@ -62,10 +64,18 @@ Set-Content $Lock "tvc-perf $(Get-Date -Format o) $Tag"
 try {
   scp -i $Key -o BatchMode=yes -q $Exe "${TestHost}:E:/tvc-test/bin/tvc.exe"
   scp -i $Key -o BatchMode=yes -q $json "${TestHost}:E:/tvc-test/launch-env.json"
+  $loadPid = $null
+  if ($LoadThreads -gt 0) {
+    $burn = "1..$LoadThreads | ForEach-Object -Parallel { `$e = (Get-Date).AddSeconds($($Seconds + 60)); `$x = 0; while ((Get-Date) -lt `$e) { `$x++ } } -ThrottleLimit $LoadThreads"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($burn))
+    $loadPid = "$(Invoke-Test "(Start-Process pwsh -ArgumentList '-NoProfile','-EncodedCommand','$enc' -PassThru -WindowStyle Hidden).Id")".Trim()
+    Write-Host "background load: $LoadThreads busy threads, pid $loadPid"
+  }
   Invoke-Test "Remove-Item E:\tvc-test\launch.done -ErrorAction SilentlyContinue; Start-ScheduledTask TvcEmberTest" | Out-Null
   $t0 = Get-Date
   do { Start-Sleep 3; $done = Invoke-Test 'Test-Path E:\tvc-test\launch.done' } while ("$done" -ne 'True' -and ((Get-Date) - $t0).TotalSeconds -lt $Seconds + 120)
   Invoke-Test 'Get-Content E:\tvc-test\launch.log' | ForEach-Object { "  $_" }
+  if ($loadPid) { Invoke-Test "Stop-Process -Id $loadPid -Force -ErrorAction SilentlyContinue" | Out-Null; Write-Host "background load pid $loadPid stopped" }
 } finally { Remove-Item $Lock -ErrorAction SilentlyContinue }
 foreach ($inst in $insts) {
   $nm = $inst.Name
