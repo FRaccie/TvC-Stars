@@ -3,7 +3,7 @@ import sys,os,re,glob
 G=sys.argv[1]
 STUB=['801C4DC0','801CF244','80242440','80242608']           # hardware init / busy-wait loops not needed on PC
 HLE={'80242FC0':'hle_OSSaveContext','80243040':'hle_OSLoadContext'}
-def body_re(a):return re.compile(r'void f_%s\(Ctx\*c\)\{g_lastfn=0x%su;\n.*?\nrt_fallthrough\(c,0x[0-9A-F]+u\);return;\n\}'%(a,a),re.S)
+def body_re(a):return re.compile(r'void f_%s\(Ctx\*RC_RESTRICT c\)\{MEMBASE;g_lastfn=0x%su;\n.*?\nrt_fallthrough\(c,0x[0-9A-F]+u\);return;\n\}'%(a,a),re.S)
 for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
     s=open(fn).read();o=s
     for a in STUB:s=body_re(a).sub('void f_%s(Ctx*c){}'%a,s)
