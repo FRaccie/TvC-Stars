@@ -400,7 +400,9 @@ static void poll_pad() {
     if (!mOpen && !lobby_is_open()) return;
     if (b & 0xF) { if (dn & 0xF) { held = GetTickCount(); rep = 0; } else if (GetTickCount() - held > 400 + 90u * rep) { ++rep; const WORD r = b & 0xF; if (r & 1) nav(VK_UP); else if (r & 2) nav(VK_DOWN); else if (r & 4) nav(VK_LEFT); else nav(VK_RIGHT); } }
     if (dn & 1) nav(VK_UP); if (dn & 2) nav(VK_DOWN); if (dn & 4) nav(VK_LEFT); if (dn & 8) nav(VK_RIGHT);
-    if (dn & 0x1000) nav(VK_RETURN); if (dn & 0x2000) nav(VK_ESCAPE); if (dn & 0x100) nav('Q'); if (dn & 0x200) nav('E');
+    if (lobby_is_open() && !mOpen) {   // online lobby: same buttons as the game's menus (right face = OK, bottom face = back), Start = OK
+        if (dn & 0x2000) nav(VK_RETURN); if (dn & 0x1000) nav(VK_ESCAPE); if (dn & 0x10) nav(VK_RETURN);
+    } else { if (dn & 0x1000) nav(VK_RETURN); if (dn & 0x2000) nav(VK_ESCAPE); } if (dn & 0x100) nav('Q'); if (dn & 0x200) nav('E');
 }
 // called once per presented frame (render thread). Returns the panel bitmap (premultiplied BGRA, top-down) when it changed, else null.
 extern "C" const uint32_t* menu_frame(int winw, int winh, int* pw, int* ph, int* px, int* py) {

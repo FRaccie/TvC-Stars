@@ -57,6 +57,7 @@ static void mkcode(uint32_t ip,uint16_t port,char*o){uint64_t v=((uint64_t)ip<<1
  sprintf(o,"%.5s-%.5s",t,t+5);}
 static int rdcode(const char*s,uint32_t*ip,uint16_t*port){uint64_t v=0;int n=0;for(;*s;s++){char c=*s;if(c>='a'&&c<='z')c-=32;if(c=='-'||c==' ')continue;const char*p=strchr(B32,c);if(!p)return 0;v=v<<5|(uint64_t)(p-B32);n++;}
  if(n!=10)return 0;v^=0x5A3C96E1B27Dull;v&=0xFFFFFFFFFFFFull;*ip=(uint32_t)(v>>16);*port=(uint16_t)v;return 1;}
+void net_mkcode(uint32_t ip,uint16_t port,char*o){mkcode(ip,port,o);}int net_rdcode(const char*s,uint32_t*ip,uint16_t*port){return rdcode(s,ip,port);}
 /* ---- UPnP port mapping through Windows' NATUPnP COM object (hnetcfg); interfaces declared by hand (not in MinGW) ---- */
 typedef struct ISPM ISPM;typedef struct ISPMC ISPMC;typedef struct IUNAT IUNAT;
 typedef struct{HRESULT(STDMETHODCALLTYPE*qi)(void*,REFIID,void**);ULONG(STDMETHODCALLTYPE*ar)(void*);ULONG(STDMETHODCALLTYPE*rl)(void*);void*d[4];
@@ -124,12 +125,13 @@ static void match_connect(const char*server,int role){char h[128];snprintf(h,siz
   struct sockaddr_in f;int n=recvp(b,sizeof b,100,&f);if(n>0&&f.sin_addr.s_addr!=m_srv.sin_addr.s_addr){for(int i=0;i<2;i++)if(f.sin_addr.s_addr==cand[i].sin_addr.s_addr&&f.sin_port==cand[i].sin_port)ok=i;if(ok<0){ok=0;cand[0]=f;}}}
  if(ok>=0){peer=cand[ok];for(int i=0;i<5;i++)sendto(sk,(const char*)&pk,1,0,(struct sockaddr*)&peer,sizeof peer);printf("[online] Conexion directa con tu rival.\n");}
  else{relay=1;peer=cand[0];printf("[online] Sin conexion directa: se usa el servidor como puente.\n");}}
-int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;snprintf(s_root,sizeof s_root,"%s",root);int matched=0;const char*m_server=0;int lan=0;
- for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--host")){mode=1;if(i+1<argc&&argv[i+1][0]!='-')arg=argv[++i];}else if(!strcmp(argv[i],"--join")&&i+1<argc){mode=2;arg=argv[++i];}else if(!strcmp(argv[i],"--lan"))lan=1;else if(!strcmp(argv[i],"--delay")&&i+1<argc)delay=atoi(argv[++i]);else if(!strcmp(argv[i],"--match")&&i+3<argc){m_server=argv[++i];m_token=strtoull(argv[++i],0,16);mode=atoi(argv[++i]);matched=1;if(mode<1||mode>2)mode=0;}}
+int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;snprintf(s_root,sizeof s_root,"%s",root);int matched=0;const char*m_server=0;int lan=0,lport=0;const char*punch=0;
+ for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--host")){mode=1;if(i+1<argc&&argv[i+1][0]!='-')arg=argv[++i];}else if(!strcmp(argv[i],"--join")&&i+1<argc){mode=2;arg=argv[++i];}else if(!strcmp(argv[i],"--lan"))lan=1;else if(!strcmp(argv[i],"--lport")&&i+1<argc)lport=atoi(argv[++i]);else if(!strcmp(argv[i],"--punch")&&i+1<argc)punch=argv[++i];else if(!strcmp(argv[i],"--delay")&&i+1<argc)delay=atoi(argv[++i]);else if(!strcmp(argv[i],"--match")&&i+3<argc){m_server=argv[++i];m_token=strtoull(argv[++i],0,16);mode=atoi(argv[++i]);matched=1;if(mode<1||mode>2)mode=0;}}
  if(!mode)return 0;if(delay<1)delay=1;if(delay>8)delay=8;
  WSADATA w;WSAStartup(MAKEWORD(2,2),&w);sk=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);uint64_t eh=exe_hash(root)^(uint64_t)NET_VER*0x9E3779B97F4A7C15ull;setvbuf(stdout,0,_IONBF,0);
  if(matched||lan){char lp[MAX_PATH];GetModuleFileNameA(0,lp,MAX_PATH);char*q=strrchr(lp,92);if(q)sprintf(q+1,"online_log_p%d.txt",mode);freopen(lp,"w",stdout);freopen(lp,"a",stderr);setvbuf(stderr,0,_IONBF,0);if(matched)match_connect(m_server,mode);}
  if(mode==1){if(!matched){uint16_t port=(uint16_t)(arg?atoi(arg):7777);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);if(bind(sk,(struct sockaddr*)&a,sizeof a))fail("No se pudo abrir el puerto UDP (¿ya hay otra partida abierta?).");
+  if(punch){uint32_t ip;uint16_t pt;if(rdcode(punch,&ip,&pt)){punch_to.sin_family=AF_INET;punch_to.sin_port=htons(pt);punch_to.sin_addr.s_addr=htonl(ip);punch_ok=1;}}
   if(!lan){  printf("[online] Abriendo el puerto %u en el router (UPnP)...\n",port);UPA u={port,0,0};HANDLE t=CreateThread(0,0,upnp_th,&u,0,0);WaitForSingleObject(t,8000);
   uint32_t ext=0;uint16_t eport=port;{uint32_t sip;uint16_t sp;if(stun_map(&sip,&sp)){ext=htonl(sip);eport=sp;}else{if(u.ok&&u.ext&&u.ext!=INADDR_NONE)ext=u.ext;printf("[online] AVISO: no llega respuesta de internet; el cortafuegos o el antivirus pueden estar bloqueando tvc.exe.\n");}}
   uint32_t li=local_ip();char code[16],lcode[16];mkcode(ntohl(ext),eport,code);mkcode(ntohl(li),port,lcode);
@@ -148,7 +150,7 @@ int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;sn
   for(int k=0;k<20;k++){uint8_t g=P_GO;sendp(&g,1);int n=recvp(b,sizeof b,100,0);if(n>0&&b[0]==P_GO)break;}
  }else{if(!matched){uint32_t ip;uint16_t port;char hs[64];if(strchr(arg,'.')){snprintf(hs,64,"%s",arg);char*c=strchr(hs,':');port=c?(uint16_t)atoi(c+1):7777;if(c)*c=0;ip=ntohl(inet_addr(hs));}
   else if(!rdcode(arg,&ip,&port))fail("Codigo de sala no valido.");
-  peer.sin_family=AF_INET;peer.sin_port=htons(port);peer.sin_addr.s_addr=htonl(ip);struct sockaddr_in a={0};a.sin_family=AF_INET;bind(sk,(struct sockaddr*)&a,sizeof a);
+  peer.sin_family=AF_INET;peer.sin_port=htons(port);peer.sin_addr.s_addr=htonl(ip);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons((uint16_t)lport);if(bind(sk,(struct sockaddr*)&a,sizeof a)){a.sin_port=0;bind(sk,(struct sockaddr*)&a,sizeof a);}
   if(!lan){uint32_t sip;uint16_t sp;char rc[16];if(stun_map(&sip,&sp)){mkcode(sip,sp,rc);clip(rc);
     printf("\n  ==========================================\n   Tu codigo de respuesta:  %s   (copiado)\n   Si no conecta solo, pasaselo al anfitrion\n   para que lo escriba en su ventana.\n  ==========================================\n\n",rc);}
    else printf("\n[online] AVISO: no se pudo obtener tu codigo de respuesta (no llega respuesta de internet).\n         Causa probable: el cortafuegos o el antivirus bloquean tvc.exe. Permitelo y vuelve a intentarlo.\n\n");}

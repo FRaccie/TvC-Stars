@@ -12,11 +12,13 @@ void cfg_load(void){setvbuf(stderr,0,_IONBF,0);char p[MAX_PATH];GetModuleFileNam
   else if(!strcmp(k,"language"))cfg_lang=v;else if(!strcmp(k,"vsync"))cfg_vsync=v;else if(!strcmp(k,"aniso"))cfg_aniso=v;else if(!strcmp(k,"msaa"))cfg_msaa=v;else if(!strcmp(k,"renderer"))cfg_renderer=v;else if(!strcmp(k,"outline"))cfg_outline=v;else if(!strcmp(k,"p2"))cfg_p2=v;else if(!strcmp(k,"filter"))cfg_filter=v;else if(!strcmp(k,"sharpness"))cfg_sharp=v;else if(!strcmp(k,"hires"))cfg_hires=v;else if(!strcmp(k,"pads")){extern int cfg_padicons;cfg_padicons=!strcmp(sv,"ps")?1:!strcmp(sv,"switch")?2:!strcmp(sv,"xbox")?0:(sv[0]>='0'&&sv[0]<='2')?sv[0]-'0':-1;}else if(!strcmp(k,"dumptex"))cfg_dumptex=v;else if(!strcmp(k,"refresh"))cfg_refresh=v;else if(!strcmp(k,"bfi"))cfg_bfi=v;}fclose(f);if(!cfg_name[0]){char p2[MAX_PATH];GetModuleFileNameA(0,p2,MAX_PATH);char*q=strrchr(p2,'\\');if(q)strcpy(q+1,"tvc.ini");snprintf(cfg_name,sizeof cfg_name,"Jugador%04u",(unsigned)(GetTickCount()*2654435761u>>20)%10000);
   FILE*w=fopen(p2,"a");if(w){fprintf(w,"; name shown in the online lobby (max 15 characters)\nonline_name=%s\n",cfg_name);fclose(w);}}
  {const char*e=getenv("TVC_MSAA");if(e)cfg_msaa=atoi(e);e=getenv("TVC_SCALE");if(e)cfg_scale=atoi(e);}}
-void cfg_set(const char*key,int val){char p[MAX_PATH];GetModuleFileNameA(0,p,MAX_PATH);char*s=strrchr(p,'\\');if(s)strcpy(s+1,"tvc.ini");
+/* rewrite one key=value line of tvc.ini (appended when missing) */
+void cfg_set_str(const char*key,const char*val){char p[MAX_PATH];GetModuleFileNameA(0,p,MAX_PATH);char*s=strrchr(p,'\\');if(s)strcpy(s+1,"tvc.ini");
  FILE*f=fopen(p,"rb");char*buf=0;long n=0;if(f){fseek(f,0,SEEK_END);n=ftell(f);fseek(f,0,SEEK_SET);buf=malloc(n+1);n=(long)fread(buf,1,n,f);buf[n]=0;fclose(f);}
  FILE*o=fopen(p,"wb");if(!o){free(buf);return;}size_t kl=strlen(key);int done=0;char*q=buf;
- while(q&&*q){char*e=strchr(q,'\n');size_t ln=e?(size_t)(e-q+1):strlen(q);if(!done&&!strncmp(q,key,kl)&&q[kl]=='='){fprintf(o,"%s=%d\n",key,val);done=1;}else fwrite(q,1,ln,o);q+=ln;}
- if(!done){if(n&&buf[n-1]!='\n')fputc('\n',o);fprintf(o,"%s=%d\n",key,val);}fclose(o);free(buf);}
+ while(q&&*q){char*e=strchr(q,'\n');size_t ln=e?(size_t)(e-q+1):strlen(q);if(!done&&!strncmp(q,key,kl)&&q[kl]=='='){fprintf(o,"%s=%s\n",key,val);done=1;}else fwrite(q,1,ln,o);q+=ln;}
+ if(!done){if(n&&buf[n-1]!='\n')fputc('\n',o);fprintf(o,"%s=%s\n",key,val);}fclose(o);free(buf);}
+void cfg_set(const char*key,int val){char v[16];snprintf(v,16,"%d",val);cfg_set_str(key,v);}
 /* Minimal Wii SYSCONF so the SC library reports language / aspect / video settings. */
 static unsigned char sc[0x4000];static int sn,soff;static unsigned short offs[64];
 static void item(int type,const char*name,const void*d,int len){int nl=(int)strlen(name);offs[sn++]=(unsigned short)soff;sc[soff++]=(unsigned char)((type<<5)|(nl-1));memcpy(sc+soff,name,nl);soff+=nl;

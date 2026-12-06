@@ -254,5 +254,5 @@ void r_copy(uint32_t v){if(!rb)return;rb_recover();r_flush();
    if(getenv("TVC_FPS")){extern volatile uint32_t g_vi_cnt;static uint32_t lv;extern uint64_t g_si_max,g_si_tot;fprintf(stderr,"[fps] %d vi %u si %.2fms max %.2fms\n",fc,g_vi_cnt-lv,g_si_tot/60750.0,g_si_max/60750.0);g_si_max=0;g_si_tot=0;lv=g_vi_cnt;}fc=0;lt=now;}}
   MSG m;while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}
   /* menu open: the game waits (CPU blocks on the GX fifo); keep redrawing the last frame + menu */
-  while(menu_open()){present(x,y,w,h);rb->swap();while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}Sleep(cfg_vsync?1:15);}}
+  while(menu_open()){present(x,y,w,h);{static int pf;const char*e=getenv("TVC_SHOT");if(e&&++pf%40==0)shot(0,90000+pf);}rb->swap();while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}Sleep(cfg_vsync?1:15);}}
  if(v&0x800){uint32_t ar=g_bp[0x4F],gb=g_bp[0x50];rb->clear((ar&255)|((gb>>8)&255)<<8|(gb&255)<<16,(ar>>8)&255,(g_bp[0x51]&0xFFFFFF)/16777215.f);}}
