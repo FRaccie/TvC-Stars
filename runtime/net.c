@@ -119,8 +119,8 @@ static void match_connect(const char*server,int role){char h[128];snprintf(h,siz
  for(int k=0;k<100&&!got;k++){sendto(sk,(const char*)&mh,sizeof mh,0,(struct sockaddr*)&m_srv,sizeof m_srv);int n=recvp(b,sizeof b,300,0);if(n>=(int)sizeof pp&&b[0]==S_PEER){memcpy(&pp,b,sizeof pp);got=1;}}
  if(!got)fail("Tu rival no ha llegado a conectarse.");
  struct sockaddr_in cand[2]={{0},{0}};for(int i=0;i<2;i++)cand[i].sin_family=AF_INET;cand[0].sin_addr.s_addr=pp.ip;cand[0].sin_port=pp.port;cand[1].sin_addr.s_addr=pp.lan;cand[1].sin_port=pp.lanp;
- int ok=-1;DWORD t0=GetTickCount();uint8_t pk=P_PUNCH;
- while(ok<0&&GetTickCount()-t0<4000){for(int i=0;i<2;i++)sendto(sk,(const char*)&pk,1,0,(struct sockaddr*)&cand[i],sizeof cand[i]);
+ int ok=-1;DWORD t0=GetTickCount();uint8_t pk=P_PUNCH;int force_relay=getenv("TVC_FORCERELAY")!=0;   /* test aid */
+ while(!force_relay&&ok<0&&GetTickCount()-t0<4000){for(int i=0;i<2;i++)sendto(sk,(const char*)&pk,1,0,(struct sockaddr*)&cand[i],sizeof cand[i]);
   struct sockaddr_in f;int n=recvp(b,sizeof b,100,&f);if(n>0&&f.sin_addr.s_addr!=m_srv.sin_addr.s_addr){for(int i=0;i<2;i++)if(f.sin_addr.s_addr==cand[i].sin_addr.s_addr&&f.sin_port==cand[i].sin_port)ok=i;if(ok<0){ok=0;cand[0]=f;}}}
  if(ok>=0){peer=cand[ok];for(int i=0;i<5;i++)sendto(sk,(const char*)&pk,1,0,(struct sockaddr*)&peer,sizeof peer);printf("[online] Conexion directa con tu rival.\n");}
  else{relay=1;peer=cand[0];printf("[online] Sin conexion directa: se usa el servidor como puente.\n");}}
