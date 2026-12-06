@@ -16,14 +16,14 @@ uint8_t g_dirty[0x20000];
 static uint8_t*host_page(uint32_t p){return p<M1_PAGES?MP(0x80000000u+p*PG):MP(0x90000000u+(p-M2_FIRST)*PG);}
 static uint8_t*shadow1,*shadow2;
 static uint8_t*shadow_page(uint32_t p){return p<M1_PAGES?shadow1+(size_t)p*PG:shadow2+(size_t)(p-M2_FIRST)*PG;}
-#define FOR_PAGES(p) for(uint32_t p=0,_e=M1_PAGES;p<M2_FIRST+M2_PAGES;p=(++p==_e&&p<M2_FIRST)?(p=M2_FIRST):p)
+#define FOR_PAGES(p) for(uint32_t p=0;p<M2_FIRST+M2_PAGES;p=(p+1==M1_PAGES)?M2_FIRST:p+1)
 
 /* ---- growable byte buffer ---- */
 typedef struct{uint8_t*d;size_t n,cap;}Buf;
 static void*bput(Buf*b,const void*s,size_t n){if(b->n+n>b->cap){size_t c=b->cap?b->cap:65536;while(c<b->n+n)c*=2;b->d=realloc(b->d,c);b->cap=c;}
  void*o=b->d+b->n;if(s)memcpy(o,s,n);b->n+=n;return o;}
 
-typedef struct{int id,cur;Buf undo;Buf misc;uint32_t nundo,stackbytes;}Slot;
+typedef struct{int id,cur;Buf undo;Buf misc;uint32_t nundo,stackbytes,misc_core;}Slot;
 static Slot slots[STATE_SLOTS];static int s_head=-1,s_count,s_nextid;   /* s_head = newest */
 static int inited;
 
@@ -50,16 +50,23 @@ static void cb_save(void*p,size_t n){bput(mb,p,n);}
 static void cb_load(void*p,size_t n){memcpy(p,mp_,n);mp_+=n;}
 void hw_state_blobs(void(*cb)(void*,size_t));void si_state_blobs(void(*cb)(void*,size_t));void gx_state_blobs(void(*cb)(void*,size_t),int load);void render_state_blobs(void(*cb)(void*,size_t));
 extern volatile uint64_t g_vi_tb;extern volatile uint32_t g_vi_cnt;extern volatile int g_irq;
-static void ext_blobs(void(*cb)(void*,size_t),int load){os_state_blobs(cb);hw_state_blobs(cb);si_state_blobs(cb);gx_state_blobs(cb,load);render_state_blobs(cb);
- cb((void*)&g_vi_tb,8);cb((void*)&g_vi_cnt,4);cb((void*)&g_irq,sizeof g_irq);
- DetState d;if(!load)det_state_get(&d);cb(&d,sizeof d);if(load)det_state_set(&d);}
-static uint32_t misc_save(Buf*b){mb=b;b->n=0;uint32_t stk=0;
+/* misc layout groups (offsets of the newest save), for synctest divergence reports */
+static const char*grp_name[24];static uint32_t grp_off[24];static int ngrp;
+static void grp(const char*nm,int load){if(load||!mb||ngrp>=24)return;grp_name[ngrp]=nm;grp_off[ngrp++]=(uint32_t)mb->n;}
+static void ext_blobs(void(*cb)(void*,size_t),int load){ngrp=0;
+ grp("os",load);os_state_blobs(cb);grp("hw",load);hw_state_blobs(cb);grp("si",load);si_state_blobs(cb);grp("gx",load);gx_state_blobs(cb,load);grp("render",load);render_state_blobs(cb);
+ grp("vi/irq",load);cb((void*)&g_vi_tb,8);cb((void*)&g_vi_cnt,4);cb((void*)&g_irq,sizeof g_irq);
+ grp("det",load);DetState d;if(!load)det_state_get(&d);cb(&d,sizeof d);if(load)det_state_set(&d);
+ /* det_set_input overrides (netplay/scripted input) are latched by the SI at VI time; keep them with the state */
+ grp("input",load);for(int p=0;p<4;p++){uint32_t v[3]={0,0,0};if(!load)v[0]=(uint32_t)det_get_input(p,&v[1],&v[2]);cb(v,sizeof v);if(load){if(v[0])det_set_input(p,v[1],v[2]);else det_clear_input(p);}}}
+static uint32_t misc_save(Buf*b,uint32_t*core){mb=b;b->n=0;uint32_t stk=0;
  ext_blobs(cb_save,0);
- int n=os_nth();bput(b,&n,sizeof n);
+ int n=os_nth();grp("nfib+ctx",0);bput(b,&n,sizeof n);
  for(int i=0;i<n;i++){Ctx*c=os_fiber_ctx(i);if(c)bput(b,c,sizeof(Ctx));}
- bput(b,rt_spr_regs(),1024*4);
- bput(b,MP(0xCC000000u),0x10000);bput(b,MP(0xCD000000u),0x10000);   /* hw register backing (PI/VI/DSP/SI/EXI/IPC...) */
- bput(b,MP(0xE0000000u),0x4000);                                      /* locked cache */
+ grp("spr",0);bput(b,rt_spr_regs(),1024*4);
+ grp("mmio CC",0);bput(b,MP(0xCC000000u),0x10000);grp("mmio CD",0);bput(b,MP(0xCD000000u),0x10000);   /* hw register backing (PI/VI/DSP/SI/EXI/IPC...) */
+ grp("locked cache",0);bput(b,MP(0xE0000000u),0x4000);                                      /* locked cache */
+ *core=(uint32_t)b->n;grp("fiber stacks",0);
  if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
   uint64_t base=*(uint64_t*)(f+F_BASE),lim=*(uint64_t*)(f+F_LIMIT);uint64_t len=base-lim;
   bput(b,&lim,8);bput(b,&len,8);bput(b,f+F_BASE,F_END-F_BASE);bput(b,(void*)lim,len);stk+=(uint32_t)len;}}
@@ -89,12 +96,19 @@ int state_save(void){if(!inited)init();
   if(!memcmp(h,sh,PG))continue;                      /* written but unchanged: no undo needed */
   bput(&s->undo,&p,4);bput(&s->undo,sh,PG);memcpy(sh,h,PG);s->nundo++;}
  last_dirty=nd;
- s->stackbytes=misc_save(&s->misc);s->cur=os_cur();s->id=s_nextid++;
+ s->stackbytes=misc_save(&s->misc,&s->misc_core);s->cur=os_cur();s->id=s_nextid++;
  s_head=k;if(s_count<STATE_SLOTS)s_count++;return s->id;}
+/* ---- introspection for synctest ---- */
+void state_newest_changed(void(*cb)(uint32_t addr)){if(s_head<0)return;Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
+ for(uint32_t i=0;i<s->nundo;i++){uint32_t p;memcpy(&p,q,4);q+=4+PG;cb(p<M1_PAGES?0x80000000u+p*PG:0x90000000u+(p-M2_FIRST)*PG);}}
+uint32_t state_newest_misc(const uint8_t**p){if(s_head<0)return 0;*p=slots[s_head].misc.d;return slots[s_head].misc_core;}
+const char*state_misc_group(uint32_t off,uint32_t*goff){int g=0;for(int i=0;i<ngrp;i++)if(grp_off[i]<=off)g=i;if(goff)*goff=off-grp_off[g];return ngrp?grp_name[g]:"?";}
+uint32_t state_last_dirty(void){return last_dirty;}
 
 int state_load(int id){if(!inited||!s_count)return -1;
- int newest=slots[s_head].id;if(id>newest||id<=newest-s_count)return -1;
- int k=(s_head-(newest-id)+STATE_SLOTS)%STATE_SLOTS;if(slots[k].cur!=os_cur())return -2;
+ /* ids are monotonic but not contiguous in the ring (a load pops newer slots, later saves get fresh ids): search */
+ int k=-1;for(int i=0;i<s_count;i++){int j=(s_head-i+STATE_SLOTS)%STATE_SLOTS;if(slots[j].id==id){k=j;break;}if(slots[j].id<id)break;}
+ if(k<0)return -1;if(slots[k].cur!=os_cur())return -2;
  /* 1: pages written since the newest save -> back to the newest save (shadow) */
  FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;memcpy(host_page(p),shadow_page(p),PG);}
  /* 2: unwind undo records newest .. k+1 */
@@ -146,7 +160,9 @@ s1=malloc(0x05800000);s2=malloc(0x05800000);o=fopen("statetest.txt","w");base=N;
   "draw sections that changed the rand seed (restored): %u; OS idles inside draw sections: %u\n",nn?nsum/nn:0,nmax,nn,rn?rsum/rn:0,rmax,rn,g_draw_rand_used-rand0,det_idle_frozen());fflush(o);}
  fm++;prev_resim=g_resim;t_end=now_ms();}
 
+void synctest_frame_top(Ctx*c);
 void state_frame_top(Ctx*c){(void)c;
+ synctest_frame_top(c);
  static int on=-1,N,K;if(on<0){const char*st=getenv("TVC_STATETEST");on=st?(atoi(st)==2?3:1):getenv("TVC_STATEPROF")?2:0;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):30;if(K>=STATE_SLOTS)K=STATE_SLOTS-2;}
  if(!on||ld32(0x80478594u)!=2){if(on==3)g_resim=0;return;}
  if(on==3){resim_test();return;}
