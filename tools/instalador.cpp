@@ -214,7 +214,7 @@ static DWORD WINAPI updater(LPVOID) {
         set_status(L"Descargando la versión " + tag + L"…", u2w(url), 0); dl_prog = 0;
         std::atomic<bool> fin{false}; HANDLE t = CreateThread(0, 0, [](LPVOID a) -> DWORD { auto* f = (std::atomic<bool>*)a; while (!*f) { set_prog(dl_prog * 0.99f); Sleep(100); } return 0; }, &fin, 0, 0);
         std::string ok = http_get(u2w(url.substr(h + 3, sl - h - 3)).c_str(), u2w(url.substr(sl)), file.c_str(), &dl_prog); fin = true; WaitForSingleObject(t, INFINITE); CloseHandle(t);
-        if (ok == "ok") { ShellExecuteW(0, L"open", file.c_str(), (L"/update \"" + inst_dir + L"\"").c_str(), 0, SW_SHOWNORMAL); PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0; }
+        if (ok == "ok") { ShellExecuteW(0, L"open", file.c_str(), (L"/update \"" + inst_dir + L"\"").c_str(), 0, SW_SHOWNORMAL); mode = DONE; PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0; }   // not WORK, or WM_CLOSE asks "cancel?" and the window stays at 99%
         set_status(L"No se pudo descargar la actualización", L"Comprueba tu conexión o descárgala desde GitHub.", -2); mode = FAIL; InvalidateRect(hwnd, 0, FALSE); return 0; }
     if (pay_off && vcmp(VER, have) > 0) { dest = inst_dir; return worker((LPVOID)1); }   // this installer is newer than the installed copy
     set_status(tag.empty() ? L"No se pudo consultar GitHub" : L"Ya tienes la última versión", tag.empty() ? L"Comprueba tu conexión a internet." : L"TvC Stars " + have, -2); mode = tag.empty() ? FAIL : DONE; InvalidateRect(hwnd, 0, FALSE); return 0;
