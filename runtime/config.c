@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include "region.h"
 int cfg_renderer=1,cfg_scale=2,cfg_fullscreen=0,cfg_widescreen=1,cfg_lang=1,cfg_vsync=1,cfg_aniso=4,cfg_msaa=4,cfg_outline=100,cfg_p2=1,cfg_filter=1,cfg_sharp=50,cfg_hires=1,cfg_dumptex=0,cfg_refresh=1,cfg_bfi=0;
 void cfg_load(void){setvbuf(stderr,0,_IONBF,0);char p[MAX_PATH];GetModuleFileNameA(0,p,MAX_PATH);char*s=strrchr(p,'\\');if(s)strcpy(s+1,"tvc.ini");FILE*f=fopen(p,"r");
  if(!f){f=fopen(p,"w");if(f){fprintf(f,"; TvC native port settings\n; renderer: 1 Vulkan, 2 DirectX 11, 0 OpenGL (fallback)\nrenderer=1\nscale=2\nfullscreen=0\nwidescreen=1\n; language: 1 English, 3 German, 4 French, 5 Spanish, 6 Italian\nlanguage=1\nvsync=1\n; refresh=1: switch 144/165 Hz displays to 120 Hz while playing. 0 = keep the display as is (smooth with G-Sync/FreeSync)\nrefresh=1\n; anisotropic filtering 1,2,4,8,16\naniso=4\n; antialiasing samples 1,2,4,8\nmsaa=4\n; character outline thickness in percent of original look (0 = raw)\noutline=100\n; player 2 controller (2nd XInput pad + numpad) 1 on, 0 off\np2=1\n; screen filter: 0 none, 1 sharpen (CAS), 2 CRT scanlines\nfilter=1\n; sharpen strength 0-100\nsharpness=50\n; HD texture packs (Dolphin format) in textures\\ next to the exe; dumptex=1 dumps game textures to dump\\\nhires=1\ndumptex=0\n; controls: pN.pad = XInput pad index (-1 none); pN.key.<button> = key (A-Z 0-9 UP DOWN LEFT RIGHT ENTER SPACE SHIFT CTRL ALT NUM0-NUM9 NUMADD NUMDEC F1-F12 NONE)\n; pN.pad.<button> = A B X Y LB RB LT RT START BACK LS RS UP DOWN LEFT RIGHT NONE ; buttons: up down left right a b x y z l r start\np1.pad=0\np1.key.a=A\np1.key.b=S\np1.key.x=D\np1.key.y=F\np1.key.z=Q\np1.key.l=W\np1.key.r=E\np1.key.start=ENTER\np2.pad=1\np2.key.a=NUM1\np2.key.b=NUM2\np2.key.x=NUM3\np2.key.y=NUM0\np2.key.start=NUMADD\n; DirectInput/PlayStation pads: pN.joy = index (0,1..; -1 off). pN.joy.<button> = B1..B32 POVUP POVDOWN POVLEFT POVRIGHT (default Classic-style PS layout: a=B3 circle, b=B2 cross, x=B4 triangle, y=B1 square, z=B5, l=B7, r=B6/B8, start=B10)\np1.joy=-1\np2.joy=-1\n");fclose(f);}return;}
@@ -23,7 +24,7 @@ void cfg_write_sysconf(const char*path){
  const char*names[]={"IPL.AR","IPL.LNG","IPL.PGS","IPL.E60","IPL.SND","IPL.SSV","IPL.CB","IPL.SADR","IPL.NIK","IPL.PC","BT.BAR","BT.SENS","BT.SPKV","BT.MOT","IPL.IDL","IPL.CD","IPL.EULA","IPL.UPT"};(void)names;
  int n=18;soff=4+2+2*(n+1);sn=0;
  b=(unsigned char)cfg_widescreen;item(3,"IPL.AR",&b,1);b=(unsigned char)cfg_lang;item(3,"IPL.LNG",&b,1);b=1;item(3,"IPL.PGS",&b,1);b=1;item(3,"IPL.E60",&b,1);
- b=1;item(3,"IPL.SND",&b,1);b=0;item(3,"IPL.SSV",&b,1);item(5,"IPL.CB",l4,4);sadr[0]=0x6E;item(1,"IPL.SADR",sadr,0x1007);
+ b=1;item(3,"IPL.SND",&b,1);b=0;item(3,"IPL.SSV",&b,1);item(5,"IPL.CB",l4,4);sadr[0]=g_region->country;item(1,"IPL.SADR",sadr,0x1007);
  nik[0]=0;nik[1]='T';item(2,"IPL.NIK",nik,0x16);pc[0]=0x80;item(2,"IPL.PC",pc,0x4A);b=0;item(3,"BT.BAR",&b,1);unsigned char sens[4]={0,0,0,3};item(5,"BT.SENS",sens,4);
  b=0x58;item(3,"BT.SPKV",&b,1);b=1;item(3,"BT.MOT",&b,1);unsigned char idl[2]={0,1};item(2,"IPL.IDL",idl,2);b=1;item(7,"IPL.CD",&b,1);b=1;item(7,"IPL.EULA",&b,1);
  unsigned char upt=0;item(3,"IPL.UPT",&upt,1);offs[sn]=(unsigned short)soff;

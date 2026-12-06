@@ -1,10 +1,11 @@
 """PPC (Broadway) -> C static recompiler. usage: emit.py main.dol outdir"""
 import sys,struct,os
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
-from dol import Dol; from ppcdec import mnem
+from dol import Dol; from ppcdec import mnem; import region
 d=Dol(sys.argv[1]); OUT=sys.argv[2]; os.makedirs(OUT,exist_ok=True)
+RG=region.by_dol(sys.argv[1]); BASE=os.path.join(OUT,'..')   # symbols/funcs per region (PAL: repo root, others: regions/<ID>/)
 HLE={}; SYM={}
-sp=os.path.join(OUT,'..','symbols.txt')
+sp=region.path(RG,'symbols.txt',BASE)
 if os.path.exists(sp):
     for l in open(sp):
         p=l.split(); SYM.setdefault(p[2],int(p[0],16))
@@ -13,7 +14,7 @@ if os.path.exists(hp):
     for l in open(hp):
         p=l.split()
         if not p or p[0].startswith('#'): continue
-        a=SYM.get(p[0]) or (int(p[0],16) if all(ch in '0123456789abcdefABCDEF' for ch in p[0]) else None)
+        a=SYM.get(p[0]) or (region.addr(RG,int(p[0],16)) if all(ch in '0123456789abcdefABCDEF' for ch in p[0]) else None)
         if a is None: print('HLE: unknown symbol',p[0]); continue
         HLE[a]=(p[2] if len(p)>2 else p[0],p[1] if len(p)>1 else 'hle')
 def s16(x): return x-0x10000 if x&0x8000 else x
@@ -335,4 +336,6 @@ with open(os.path.join(OUT,'funcs.h'),'w') as f:
 with open(os.path.join(OUT,'table.c'),'w') as f:
     f.write('#include "ppc.h"\nconst FnEntry g_fn_table[]={\n'+''.join(f'{{0x{s:08X}u,f_{s:08X}}},\n' for s in S)+f'}};\nconst unsigned g_fn_count={len(S)};\n')
 print('functions',len(S),'jumptables',len(JT),'files',len(files),stats)
-open(os.path.join(OUT,'..','funcs.txt'),'w').write('\n'.join('%08X'%s for s in S))
+os.makedirs(os.path.dirname(region.path(RG,'funcs.txt',BASE)),exist_ok=True)
+open(region.path(RG,'funcs.txt',BASE),'w').write('\n'.join('%08X'%s for s in S))
+with open(os.path.join(OUT,'game.h'),'w') as f: f.write('#pragma once\n#define TVC_GAME_ID "%s"\n'%(RG['id'] if RG else '??????'))

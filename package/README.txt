@@ -2,7 +2,7 @@ TvC Stars - native PC port of Tatsunoko vs. Capcom: Ultimate All-Stars
 ======================================================================
 
 This package does NOT include the game. You need your own original copy
-(European version, code STKP08) as an ISO, RVZ or WBFS file.
+(European STKP08 or American STKE08 version) as an ISO, RVZ or WBFS file.
 
 1. INSTALL
    Open "TvC_Stars_Installer.exe", choose your copy of the game (or drag it
@@ -20,7 +20,8 @@ This package does NOT include the game. You need your own original copy
    "TvC Stars Online" shortcut (or TvC_Stars -> Play_Online.bat)
    - One player chooses "Host a match" and gives the room code to the other.
    - The other chooses "Join" and types the code.
-   Both of you need the same version installed.
+   Both of you need the same version installed (and the same region
+   of the game).
    If your opponent cannot connect, the host must enable UPnP on the
    router or forward UDP port 7777 to their PC.
 

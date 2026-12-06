@@ -1,0 +1,24 @@
+/* Per-region guest addresses. The recompiled code (gen/) is built from one main.dol; gen/game.h names its game ID and
+   the disc in juego\DATA must match it. PAL STKP08 is the reference, NTSC-U STKE08 addresses come from tools/regionmap.py. */
+#include <windows.h>
+#include "ppc.h"
+#include "region.h"
+#include "game.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+static const Region regions[]={
+ {"STKP08","PAL",1,0x6E,
+  {0x80247330u,0x80242FB4u,0x80247328u,0x8024B3FCu,0x801F97E0u,0x80242F58u,0x80247344u,0x80242714u,0x802426E8u},
+  {0x80369120u,0x80369170u},0x80478580u},
+ {"STKE08","NTSC-U",0,0x31,
+  {0x802472F4u,0x80242F78u,0x802472ECu,0x8024B3C0u,0x801F97A4u,0x80242F1Cu,0x80247308u,0x802426D8u,0x802426ACu},
+  {0x80368CE0u,0x80368D30u},0x80478180u},
+};
+const Region*g_region=&regions[0];
+/* call after boot.bin is loaded at 0x80000000 (disc header: game ID) */
+void region_init(void){char id[7];memcpy(id,MP(0x80000000u),6);id[6]=0;
+ if(strcmp(id,TVC_GAME_ID)){char m[512];snprintf(m,sizeof m,"The game data in the DATA folder is %s, but tvc.exe was built for %s.\nReinstall, or rebuild with build.bat using that DATA folder.",id,TVC_GAME_ID);
+  fprintf(stderr,"FATAL: %s\n",m);fflush(stderr);MessageBoxA(0,m,"TvC Stars",MB_ICONERROR);exit(1);}
+ for(unsigned i=0;i<sizeof regions/sizeof regions[0];i++)if(!strcmp(regions[i].id,id))g_region=&regions[i];
+ fprintf(stderr,"[region] %s (%s)\n",g_region->id,g_region->name);}

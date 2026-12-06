@@ -1,6 +1,7 @@
 void rt_wake(void);
 /* Serial Interface: GC controllers: port 0 = XInput pad 0 + keyboard, port 1 = XInput pad 1 + numpad (cfg p2). */
 #include "ppc.h"
+#include "region.h"
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdio.h>
@@ -86,9 +87,9 @@ uint32_t si_pending(void){uint32_t c=csr;return ((c>>31)&(c>>30)&1)||((c>>28)&(c
 static uint32_t si_pending_old(void){return ((csr>>31)&(csr>>30)&1)||((csr>>28)&(csr>>27)&1);}
 /* SI state is touched by the CPU thread (si_r/si_w) and the timer thread (si_vi_tick): serialize, or interrupts get lost (boot stall in PAD init) */
 static SRWLOCK sil=SRWLOCK_INIT;
-/* default fight layout like the Wii Classic Controller: A(right)=H, X(top)=M. Table per action (+0 P,+8 H,+16 M,+24 L), low byte GC bits B=20 X=40 A=10 Y=80; live copy 0x803EC240. Only the factory default table is changed (used for a new save and DEFAULT SETTINGS); the save copy
-   (0x803EC240) must not be touched: it is checksummed. */
-volatile int g_save_seen;static void pad_cfg_fix(void){static const uint32_t ad[]={0x80369120,0x80369170};static int off=-1;if(off<0)off=getenv("TVC_NOPADFIX")!=0;if(off)return;
+/* default fight layout like the Wii Classic Controller: A(right)=H, X(top)=M. Table per action (+0 P,+8 H,+16 M,+24 L), low byte GC bits B=20 X=40 A=10 Y=80; live copy 0x803EC240 (PAL). Only the factory default table is changed (used for a new save and DEFAULT SETTINGS); the save copy
+   (0x803EC240) must not be touched: it is checksummed. Table addresses per region: region.c. */
+volatile int g_save_seen;static void pad_cfg_fix(void){const uint32_t*ad=g_region->pad_cfg;static int off=-1;if(off<0)off=getenv("TVC_NOPADFIX")!=0;if(off)return;
  for(int i=0;i<2;i++){uint32_t a=ad[i];if(ld32(a)==0x20&&((ld32(a+8)==0x01800040&&ld32(a+16)==0x00800010&&ld32(a+24)==0x00800080)||(ld32(a+8)==0x01800080&&ld32(a+16)==0x00800010&&ld32(a+24)==0x00800040))){st32(a+8,0x01800010);st32(a+16,0x00800040);st32(a+24,0x00800080);}}}
 uint64_t g_si_max,g_si_tot;uint64_t rt_tb(void);void si_vi_tick(void){uint64_t t0=rt_tb();AcquireSRWLockExclusive(&sil);pad_cfg_fix();int any=0;for(int ch=0;ch<4;ch++)if((poll_>>(7-ch))&1){if(connected(ch)){{extern int g_net;if(!(g_net&&ch<2))pad_state(ch,&inh[ch],&inl[ch]);}sr|=0x20u<<(8*(3-ch));any=1;}
   else sr|=0x08u<<(8*(3-ch));}
