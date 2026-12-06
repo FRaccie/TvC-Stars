@@ -82,6 +82,7 @@ uint32_t mmio_r(uint32_t a,int sz){
  if((a&0xFFFFFF00u)==0xCD006400u)return si_r(a);
  uint32_t v=rawr(a,sz);logacc("R",a,v);return v;}
 void mmio_w(uint32_t a,uint32_t v,int sz){
+ if((a&0xFFFFF000u)==0xCC008000u){wgp_push(v,sz);return;}   /* write-gather pipe first: ~36k writes per frame */
  if((a>>20)==0xCD8)a=0xCD000000u|(a&0xFFFF);
  uint32_t r=a&0x00FFFFFF;
  if((a>>24)==0xCC&&r>=0x8000&&r<0x9000){wgp_push(v,sz);return;}
