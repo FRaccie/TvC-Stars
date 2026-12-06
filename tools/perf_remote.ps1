@@ -76,3 +76,4 @@ foreach ($inst in $insts) {
   if (Test-Path "$Out\${Tag}_$nm.ftstat.txt") { Get-Content "$Out\${Tag}_$nm.ftstat.txt" | Select-String '^fight' | Select-Object -Last 1 | ForEach-Object { $_.Line } }
   if (Test-Path "$Out\${Tag}_$nm.netplay.log") { Get-Content "$Out\${Tag}_$nm.netplay.log" | Select-String 'SUMMARY|DESYNC|^f=' | ForEach-Object { $_.Line } }
 }
+exit 0

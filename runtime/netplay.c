@@ -12,6 +12,7 @@
 #include "det.h"
 #include "state.h"
 #include "netplay.h"
+#include "hrtime.h"
 
 int g_net;
 #define MODE_ADDR 0x80478594u
@@ -41,7 +42,7 @@ static void envs(const char*n,char*d,size_t sz){const char*e=getenv(n);if(e&&*e)
 static FILE*lf;
 static void nlog(const char*fmt,...){char b[1024];va_list a;va_start(a,fmt);vsnprintf(b,sizeof b,fmt,a);va_end(a);fprintf(stderr,"[net] %s\n",b);if(lf){fprintf(lf,"%s\n",b);fflush(lf);}}
 static double qpf;static double now_ms(void){LARGE_INTEGER q;QueryPerformanceCounter(&q);if(!qpf){LARGE_INTEGER f;QueryPerformanceFrequency(&f);qpf=(double)f.QuadPart/1000.0;}return q.QuadPart/qpf;}
-static void sleep_until(double t){double n;while((n=now_ms())<t){if(t-n>1.5)Sleep(1);else YieldProcessor();}}
+static void sleep_until(double t){hr_wait_until(t);}   /* high-resolution timer + spin (hrtime.c): no 15.6 ms oversleep in the background */
 
 /* ---------------- wire format ---------------- */
 #define MAGIC 0x4E435654u              /* "TVCN" */
@@ -57,7 +58,7 @@ typedef struct{Hdr h;double t;}Ping;
 #pragma pack(pop)
 
 /* ---------------- socket + network thread ---------------- */
-static SOCKET sock=INVALID_SOCKET;static struct sockaddr_in peer;static CRITICAL_SECTION cs,qcs;
+static SOCKET sock=INVALID_SOCKET;static struct sockaddr_in peer;static CRITICAL_SECTION cs,qcs;static HANDLE in_ev;   /* set when remote input arrives */
 #define QMAX 2048
 typedef struct{double due;int len;uint8_t d[1400];}QP;static QP*q;static int qn;
 static uint32_t rng=0x12345678u;static uint32_t xr(void){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
@@ -89,7 +90,7 @@ static void on_packet(const uint8_t*d,int n){if(n<(int)sizeof(Hdr))return;const 
    if(m->ack>peer_ack)peer_ack=m->ack;
    if(m->frame>=peer_frame){peer_frame=m->frame;peer_frame_t=t;peer_ahead=m->ahead_milli/1000.0;}
    for(int i=0;i<m->count;i++){int f=m->start+i;if(f<=remote_last)continue;if(f!=remote_last+1)break;rin[f%RING]=in[i];remote_last=f;}
-   for(int i=0;i<m->nhash;i++)if(he[i].f>=0)rh[he[i].f%RING]=he[i];}}
+   for(int i=0;i<m->nhash;i++)if(he[i].f>=0)rh[he[i].f%RING]=he[i];SetEvent(in_ev);}}
  LeaveCriticalSection(&cs);}
 static DWORD WINAPI net_thread(LPVOID p){(void)p;SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);double next_ping=0;uint8_t b[2048];
  for(;;){fd_set rf;FD_ZERO(&rf);FD_SET(sock,&rf);struct timeval tv={0,1000};
@@ -122,7 +123,7 @@ void net_init(void){
  u_long nb=1;ioctlsocket(sock,FIONBIO,&nb);
  {DWORD x=0,br=0;WSAIoctl(sock,_WSAIOW(IOC_VENDOR,12)/*SIO_UDP_CONNRESET*/,&x,sizeof x,0,0,&br,0,0);}
  {int sz=1<<20;setsockopt(sock,SOL_SOCKET,SO_RCVBUF,(const char*)&sz,sizeof sz);}
- InitializeCriticalSection(&cs);InitializeCriticalSection(&qcs);q=calloc(QMAX,sizeof(QP));rng^=(uint32_t)(c_port*2654435761u)^(uint32_t)c_side;
+ InitializeCriticalSection(&cs);InitializeCriticalSection(&qcs);in_ev=CreateEventA(0,FALSE,FALSE,0);q=calloc(QMAX,sizeof(QP));rng^=(uint32_t)(c_port*2654435761u)^(uint32_t)c_side;
  timeBeginPeriod(1);
  extern int cfg_p2;cfg_p2=1;                    /* both pads connected on both sides */
  g_det_script_direct=0;                         /* TVC_DETINPUT becomes the local player's input */
@@ -258,7 +259,7 @@ static void step(void){
   if(tn-last_send>=4){send_input();last_send=tn;}
   EnterCriticalSection(&cs);double lr=last_recv;LeaveCriticalSection(&cs);
   if(tn-lr>c_timeout*1000.0){st_waitms+=tn-tw0;play_offline("timeout");}
-  Sleep(1);}
+  hr_wait_event(in_ev,4.0);}   /* wake as soon as the remote input arrives (re-send every 4 ms meanwhile) */
  if(waited)st_waitms+=now_ms()-tw0;
  /* time sync (rollback frames only; lockstep syncs itself): estimate how far ahead of the peer we run and give back
     half the difference (the peer does the same from its side) by holding this frame */

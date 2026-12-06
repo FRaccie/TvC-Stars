@@ -7,6 +7,7 @@
 #include "ppc.h"
 #include "det.h"
 #include "quickvs.h"
+#include "hrtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>
@@ -34,8 +35,8 @@ static int frozen;static uint32_t idle_frozen;
 uint64_t det_mftb(void){if(GetCurrentThreadId()==cpu_tid&&!frozen)vt++;return vt;}
 void det_mark_dirty(void){dirty=1;}
 int det_dirty_take(void){int d=dirty;dirty=0;return d;}
-static LARGE_INTEGER pf,pbase;static uint32_t pn;
-void det_pace_reset(void){pf.QuadPart=0;}    /* rebase the 60 Hz pacer (after a netplay wait/stall: do not sprint to catch up) */
+static double pbase;static int pinit;static uint32_t pn;
+void det_pace_reset(void){pinit=0;}    /* rebase the 60 Hz pacer (after a netplay wait/stall: do not sprint to catch up) */
 /* ---- frame-time stats (TVC_FTSTAT=1 -> ftstat.txt, one line per 600 live VIs + a running total):
    interval = wall time between consecutive live (non-resim) VIs, work = interval minus the time pace() waited,
    late = how far past its target pace() returned, gx/swap = sync GX parse+render time and present time per VI ---- */
@@ -55,12 +56,12 @@ static void ft_vi(void){if(fton<0){fton=getenv("TVC_FTSTAT")!=0;if(fton)ftf=fope
  else{ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;}
  ft_last=t;ft_wait=0;}
 static void ft_late(double late){if(fton<=0)return;for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;ftw[k].lsum+=late;if(late>ftw[k].lmax)ftw[k].lmax=late;}}
-static void pace(void){LARGE_INTEGER now;QueryPerformanceCounter(&now);double tw0=fton>0?ft_now():0;
- if(!pf.QuadPart){QueryPerformanceFrequency(&pf);pbase=now;pn=0;return;}pn++;
- int64_t tgt=pbase.QuadPart+(int64_t)((double)pn*pf.QuadPart/60.0);
- if(now.QuadPart>tgt+pf.QuadPart/15){pbase=now;pn=0;return;}            /* fell >4 frames behind: rebase, don't sprint */
- while(now.QuadPart<tgt){int64_t left=(tgt-now.QuadPart)*1000/pf.QuadPart;if(left>2)Sleep(1);else YieldProcessor();QueryPerformanceCounter(&now);}
- if(fton>0){ft_wait+=ft_now()-tw0;ft_late((double)(now.QuadPart-tgt)*1000.0/pf.QuadPart);}}
+static void pace(void){double now=hr_now_ms(),tw0=now;
+ if(!pinit){pinit=1;pbase=now;pn=0;return;}pn++;
+ double tgt=pbase+pn*(1000.0/60.0);
+ if(now>tgt+1000.0/15){pbase=now;pn=0;return;}            /* fell >4 frames behind: rebase, don't sprint */
+ hr_wait_until(tgt);                                      /* high-resolution timer + spin: no 15.6 ms oversleep in the background */
+ if(fton>0){now=hr_now_ms();ft_wait+=now-tw0;ft_late(now-tgt);}}
 /* ---- scripted input as a pure function of the virtual VI number (rollback-safe): TVC_DETINPUT / TVC_DETINPUT2,
    same syntax as si.c TVC_INPUT ("frames:keys,..." keys LRDUZ AXYBS, '*' = pulse 5 of every 20 frames) but counted in VIs ---- */
 static uint64_t vi_no;                                 /* virtual VI counter (part of det state) */
