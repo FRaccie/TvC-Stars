@@ -112,7 +112,8 @@ static void drain_to(uint64_t tgt);static void drain(void){drain_to(gw_local);}
    catch up (render.c r_skip). */
 #define DRAIN_MAX_MS 3.0
 uint32_t g_gx_drain_timeouts;volatile uint32_t g_xfb_fwd;
-static void drain_to(uint64_t tgt){if(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>=tgt)return;uint64_t t0=rt_tb();g_gx_drains++;int k=0;
+static void drain_to(uint64_t tgt){extern int g_resim;if(g_resim)return;   /* resim frames forward nothing: no renderer reads to wait for */
+ if(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>=tgt)return;uint64_t t0=rt_tb();g_gx_drains++;int k=0;
  for(;;){uint64_t r=__atomic_load_n(&gr,__ATOMIC_ACQUIRE);if(r>=tgt)break;if(rt_tb()-t0>(uint64_t)(DRAIN_MAX_MS*60750)){g_gx_drain_timeouts++;break;}if(++k<4000){YieldProcessor();continue;}cwait=1;
   if(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)==r)WaitOnAddress((volatile void*)&gr,&r,sizeof r,1);}
  cwait=0;g_gx_drain_tb+=rt_tb()-t0;}
