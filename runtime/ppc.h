@@ -13,7 +13,8 @@ uint32_t mmio_r(uint32_t a,int sz);void mmio_w(uint32_t a,uint32_t v,int sz);
 /* rollback dirty tracking: one byte per 4KB physical page (MEM1 0x00000000-, MEM2 0x10000000-; cached/uncached mirrors share). */
 extern uint8_t g_dirty[0x20000];
 #define DIRTY(a) (g_dirty[((uint32_t)(a)&0x1FFFFFFFu)>>12]=1)
-#define DIRTYN(a,n) (DIRTY(a),DIRTY((uint32_t)(a)+(n)-1))
+#define DIRTYN(a,n) (DIRTY(a),DIRTY((uint32_t)(a)+(n)-1))   /* n <= 4096 only: marks the first and last page */
+static inline void dirty_range(uint32_t a,uint32_t n){if(!n)return;uint32_t p=(a&0x1FFFFFFFu)>>12,e=((a+n-1)&0x1FFFFFFFu)>>12;for(;p<=e;p++)g_dirty[p]=1;}  /* any length (DMA, file/disc reads) */
 static inline uint32_t ld32(uint32_t a){if(ISIO(a))return mmio_r(a,4);uint32_t v;memcpy(&v,MP(a),4);return __builtin_bswap32(v);}
 static inline uint32_t ld16(uint32_t a){if(ISIO(a))return mmio_r(a,2);uint16_t v;memcpy(&v,MP(a),2);return __builtin_bswap16(v);}
 static inline uint32_t ld8(uint32_t a){if(ISIO(a))return mmio_r(a,1);return *MP(a);}

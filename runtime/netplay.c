@@ -169,7 +169,7 @@ static void compare_hashes(void){int top=last_verified+1<cur?last_verified+1:cur
  for(int f=top;f>=0&&f>top-RING/2;f--){if(cmp_f[f%RING]==f+1)continue;LH*e=&lh[f%RING];if(!(e->valid&&e->f==f))continue;
   EnterCriticalSection(&cs);HashE r=rh[f%RING];LeaveCriticalSection(&cs);if(r.f!=f)continue;
   cmp_f[f%RING]=f+1;st_cmp++;
-  if(r.h!=e->h){st_bad++;if(first_desync<0||f<first_desync){first_desync=f;int i=tvc_np_chunk_of(f);
+  if(r.h!=e->h){st_bad++;if(st_bad<=40)nlog("checksum mismatch frame %d chunk %d",f,tvc_np_chunk_of(f));if(first_desync<0||f<first_desync){first_desync=f;int i=tvc_np_chunk_of(f);
    nlog("DESYNC at session frame %d: RAM chunk %d (%08X..+1MB) local %016llx remote %016llx (mode now %d)",f,i,tvc_np_chunk_addr(i),(unsigned long long)e->h,(unsigned long long)r.h,(int)tvc_np_scene_mode());}}}}
 
 /* Save(slot,f) at the top of f; its checksum is the frame's checkpoint */
@@ -188,7 +188,7 @@ static void rollback_to(int g){int s=g%nslot;
  if(tvc_np_slot_frame(s)!=g||!tvc_np_load(s)){const char*why=tvc_np_state_failure();
   nlog("cannot roll back to frame %d (%s; mode %d): accepting the misprediction, expect a desync",g,tvc_np_slot_frame(s)!=g?"no save of that frame":why?why:"?",(int)tvc_np_scene_mode());
   tvc_np_clear_failure();st_rbfail++;used[g%RING]=rin[g%RING];last_verified=g;return;}
- double t0=now_ms();int depth=cur-g;st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
+ double t0=now_ms();int depth=cur-g;if(st_rb<200)nlog("rollback at %d to %d (depth %d, mode %d)",cur,g,depth,(int)tvc_np_scene_mode());st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
  for(int f=g+1;f<=cur;f++)lh[f%RING].valid=0;
  last_verified=g-1;
  for(int f=g;f<cur;f++){if(f>g)save_frame(f);TvcNpFrameInputs in=inputs_for(f);tvc_np_advance(&in,TVC_NP_RESIM);}
@@ -266,6 +266,10 @@ static void step(void){
   if(pf>=0&&r>=0){double est=pf+(now_ms()-pft+r/2)/FRAME_MS;my_ahead=cur-est;double d=(my_ahead-pa)/2;sync_avg=sync_avg*0.9+d*0.1;
    if(loadable&&++since_stall>60&&sync_avg>=1.0){int n=(int)(sync_avg+0.5);if(n>4)n=4;double t0=now_ms();sleep_until(t0+n*FRAME_MS);
     st_stall++;st_stallfr+=(uint64_t)n;st_stallms+=now_ms()-t0;since_stall=0;sync_avg=0;waited=1;}}}
+ {static int tf=-2;if(tf==-2){const char*e=getenv("TVC_NET_TESTDESYNC");tf=e?atoi(e):-1;}   /* test: corrupt one RAM byte here */
+  if(cur==tf){uint32_t a=tvc_np_chunk_addr(tvc_np_chunk_of(cur))+0x80000u;*MP(a)^=0x5A;nlog("TEST: flipped RAM byte %08X at session frame %d",a,cur);}}
+ {static int df=-2;static uint32_t da,dn;if(df==-2){const char*e=getenv("TVC_NET_DUMP");df=-1;if(e)sscanf(e,"%d:%x:%x",&df,&da,&dn);}   /* diag: frame:addr:len -> netdump_<frame>.bin */
+  if(df>=0&&cur>=df&&cur<df+4){char nm[64];snprintf(nm,sizeof nm,"netdump_%d.bin",cur);FILE*f=fopen(nm,"wb");if(f){fwrite(MP(da),1,dn,f);fclose(f);}}}
  save_frame(cur);
  TvcNpFrameInputs in=inputs_for(cur);
  send_input();
