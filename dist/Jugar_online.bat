@@ -16,10 +16,10 @@ goto :eof
 :host
 echo.
 echo   Pasale a tu rival el codigo de sala que aparecera abajo.
-tvc.exe "juego\DATA\sys" --host
+tvc.exe "juego\DATA\sys" --host 2>online_log.txt
 goto :eof
 :join
 echo.
 set /p code="  Escribe el codigo de sala: "
-tvc.exe "juego\DATA\sys" --join %code%
+tvc.exe "juego\DATA\sys" --join %code% 2>online_log.txt
 pause
