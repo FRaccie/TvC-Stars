@@ -51,7 +51,7 @@ static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static HANDLE tm;static
  while(rt_tb()<tgt)YieldProcessor();}
 void r_init(void){scale=cfg_scale;if(!getenv("TVC_NOMSCAP")){int mx=scale>=6?2:scale>=4?4:8;if(cfg_msaa>mx){fprintf(stderr,"[r] msaa %d -> %d (scale %d)\n",cfg_msaa,mx,scale);cfg_msaa=mx;}}rb_scale=scale;
  pace_init();if(vs_k&&!getenv("TVC_NOVBL"))CreateThread(0,0,vbl_thread,0,0,0);if(cfg_widescreen)winw=1280,winh=720;
- WNDCLASSA wc={0};wc.style=CS_OWNDC;wc.lpfnWndProc=wp;wc.hInstance=GetModuleHandleA(0);wc.lpszClassName="tvc";wc.hCursor=LoadCursor(0,IDC_ARROW);RegisterClassA(&wc);
+ WNDCLASSA wc={0};wc.style=CS_OWNDC;wc.lpfnWndProc=wp;wc.hInstance=GetModuleHandleA(0);wc.lpszClassName="tvc";wc.hCursor=LoadCursor(0,IDC_ARROW);wc.hIcon=LoadIconA(wc.hInstance,MAKEINTRESOURCEA(1));RegisterClassA(&wc);
  RECT rc={0,0,winw,winh};AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,0);
  hwnd=CreateWindowA("tvc","TvC native",WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,0,0,wc.hInstance,0);
  {const char*e=getenv("TVC_RENDERER");int want=e?atoi(e):cfg_renderer;rb=0;

@@ -6,7 +6,8 @@ HT="$1"; OUTEXE="$2"; [ -d "$HT" ] && [ -n "$OUTEXE" ] || { echo "usage: $0 <her
 TMP=$(mktemp -d); R="$TMP/TvC Stars"; mkdir -p "$R"
 sh tools/pack_src.sh "$R/fuente" >/dev/null
 cp paquete/LEEME.txt paquete/Mejorar_videos.bat "$R/"
-clang++ -std=c++17 -O2 -municode -mwindows tools/instalador.cpp -o "$TMP/stub.exe" -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -lshcore -static
+windres res/tvc.rc -O coff -o "$TMP/icon.o"
+clang++ -std=c++17 -O2 -municode -mwindows tools/instalador.cpp "$TMP/icon.o" -o "$TMP/stub.exe" -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -lshcore -static
 python - "$TMP" "$HT" "$OUTEXE" <<'PY'
 import os,sys,zipfile,struct,shutil
 tmp,ht,out=sys.argv[1:4];root=os.path.join(tmp,'TvC Stars');n=0

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(tvc_recomp C CXX)
+project(tvc_recomp C CXX RC)
 file(GLOB GEN gen/rc_*.c)
-add_executable(tvc runtime/runtime.c runtime/hw.c runtime/os.c runtime/ios.c runtime/si.c runtime/gx.c runtime/render.c runtime/gx_shaders.c runtime/rb_gl.c runtime/rb_vk.c runtime/rb_dx.c runtime/tex.c runtime/hires.c runtime/menu.cpp runtime/ax.c runtime/config.c runtime/vid.c runtime/net.c gen/table.c ${GEN})
+add_executable(tvc runtime/runtime.c runtime/hw.c runtime/os.c runtime/ios.c runtime/si.c runtime/gx.c runtime/render.c runtime/gx_shaders.c runtime/rb_gl.c runtime/rb_vk.c runtime/rb_dx.c runtime/tex.c runtime/hires.c runtime/menu.cpp runtime/ax.c runtime/config.c runtime/vid.c runtime/net.c gen/table.c res/tvc.rc ${GEN})
 target_include_directories(tvc PRIVATE runtime gen)
 # Vulkan back end: Khronos headers + glslang (GLSL -> SPIR-V at run time); without third_party/ the exe is OpenGL only
 if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/glslang/CMakeLists.txt AND EXISTS ${CMAKE_SOURCE_DIR}/third_party/Vulkan-Headers/include)
