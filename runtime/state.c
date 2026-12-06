@@ -190,7 +190,11 @@ static void perf_frame(void){static int n=-1,save,fm,k;static double*wall,*cpu,*
  if(save){uint64_t a=__rdtsc();state_save();uint64_t b=__rdtsc();if(fm>121&&k>0)sv[k-1]=(double)(b-a);}
  if(k==n){double tscms=(double)(t-ts)/((q.QuadPart-qs)*1000.0/qf.QuadPart);for(int i=0;i<n;i++){cpu[i]/=tscms;sv[i]/=tscms;}
   FILE*o=fopen("perfstat.txt","w");if(o){fprintf(o,"fight frames %d (after 120 warmup), tsc %.0f MHz\n",n,tscms/1000);perf_report("wall",wall,n,o);perf_report("cpu",cpu,n,o);if(save)perf_report("save",sv,n,o);fclose(o);}
-  _flushall();TerminateProcess(GetCurrentProcess(),0);}
+  _flushall();
+#ifdef TVC_PGO_GEN
+  {int __llvm_profile_write_file(void);__llvm_profile_write_file();}   /* instrumented build: TerminateProcess skips the atexit writer */
+#endif
+  TerminateProcess(GetCurrentProcess(),0);}
  QueryPerformanceCounter(&q);QueryThreadCycleTime(GetCurrentThread(),&cy);q0=q.QuadPart;c0=cy;(void)t0;}
 void synctest_frame_top(Ctx*c);
 void state_frame_top(Ctx*c){(void)c;
