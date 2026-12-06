@@ -71,7 +71,7 @@ static const char*FSB=
 "int ka(int k){if(k<8)return kfrac(k);if(k<16)return 0;return kreg[(k-16)&3][((k-16)>>2)&3];}\n"
 "bool acmp(int f,int a,int r){return f==0?false:f==1?a<r:f==2?a==r:f==3?a<=r:f==4?a>r:f==5?a!=r:f==6?a>=r:true;}\n"
 "void main(){ivec4 R[4]=ivec4[4](creg[0],creg[1],creg[2],creg[3]);ivec2 prevc=ivec2(0);\n"
-" for(int s=0;s<MISC.x;s++){int ce=TEV(s).x,ae=TEV(s).y,od=TEV(s).z,ks=TEV(s).w;\n"
+" for(int s=0;s<min(MISC.x,16);s++){int ce=TEV(s).x,ae=TEV(s).y,od=TEV(s).z,ks=TEV(s).w;\n"
 "  ivec4 t=ivec4(255);{vec3 q=tc[(od>>3)&7];vec2 uv=q.xy/(q.z==0.0?1.0:q.z);int ic=IND(s);ivec2 dim=max(tdim[od&7].xy,ivec2(1));ivec2 fx=ivec2(floor(uv*vec2(dim)*128.0));\n"
 "   if(ic!=0){int bt=ic&3,fm=(ic>>2)&3,bi=(ic>>4)&7,mid=(ic>>9)&15,sw=(ic>>13)&7,tw=(ic>>16)&7;int im=(IREF>>(6*bt))&7,icr=(IREF>>(6*bt+3))&7;\n"
 "    vec3 iq=tc[icr];vec2 iuv=iq.xy/(iq.z==0.0?1.0:iq.z);iuv/=vec2(float(1<<ISS(bt*2)),float(1<<ISS(bt*2+1)));\n"

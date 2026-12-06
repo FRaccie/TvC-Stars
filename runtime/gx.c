@@ -68,10 +68,11 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];if(op&
  case 0x61:if(n<5)return 0;bp_write(rd32(p+1));return 5;
  }
  if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],vs=(uint32_t)gx_vtx_size(op&7),sz=cnt*vs;if(n<3+sz)return 0;int f=op&7;
-  if(depth==0&&n==3+sz&&!g_gx_force&&!gsync)return 0;   /* wait for the next byte so the alignment check below can run (gx_thread forces it when idle) */
+  static int nofix=-1;if(nofix<0)nofix=getenv("TVC_NOGXFIX")!=0;
+  if(!nofix&&depth==0&&n==3+sz&&!g_gx_force&&!gsync)return 0;   /* wait for the next byte so the alignment check below can run (gx_thread forces it when idle) */
   /* safety net: the byte after a draw must be a command; if not, the format registers don't match the data (seen: a fullscreen
      flash quad sent as XYZ f32 while VAT0 said XY s16). Use another format whose size keeps the stream aligned. */
-  if(depth==0&&cnt&&n>3+sz&&run_ok(p+3+sz,n-3-sz,1)<0){int bg=-1,bs=0,more=0;uint32_t bsz=0;
+  if(!nofix&&depth==0&&cnt&&n>3+sz&&run_ok(p+3+sz,n-3-sz,1)<0){int bg=-1,bs=0,more=0;uint32_t bsz=0;
    for(int g=0;g<8;g++){uint32_t s2=cnt*(uint32_t)gx_vtx_size(g);if(s2==sz)continue;if(n<3+s2){more=1;continue;}int r=run_ok(p+3+s2,n-3-s2,8)+1;if(r>bs){bs=r;bg=g;bsz=s2;}}
    if(more&&!g_gx_force)return 0;   /* a candidate needs bytes that have not arrived yet */
    static int nl;if(nl++<40)fprintf(stderr,"[gx] draw %02X x%u: fmt %d size %u misaligned -> %s fmt %d size %u, %d cmds ok (frame %u)\n",op,cnt,f,vs,bg>=0?"using":"no fix",bg,bg>=0?bsz/cnt:0,bs,g_frames);
@@ -107,8 +108,8 @@ void gx_start(void){gsync=getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gri
 static uint32_t wgp_sh;static uint64_t wgp_s5;
 int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){for(int i=sz-1;i>=0;i--){wgp_sh=(wgp_sh<<8)|((v>>(8*i))&255);if((wgp_sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{wgp_s5=(wgp_s5<<8)|((v>>(8*i))&255);if(((wgp_s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)wgp_s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
  if(gsync){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));gx_parse(b,(uint32_t)sz);return;}
- {static int st;static uint64_t pos;static uint32_t ad;   /* DL call = u8 0x40, u32 addr, u32 size */
-  if(sz==1&&v==0x40){st=1;pos=gw_local;}else if(st==1&&sz==4){ad=v;st=2;}
+ {static int st,off=-1;static uint64_t pos;static uint32_t ad;if(off<0)off=getenv("TVC_NODLCOPY")!=0;   /* DL call = u8 0x40, u32 addr, u32 size */
+  if(off){}else if(sz==1&&v==0x40){st=1;pos=gw_local;}else if(st==1&&sz==4){ad=v;st=2;}
   else if(st==2&&sz==4){st=0;if(v&&v<=(4u<<20)&&dqw-__atomic_load_n(&dqr,__ATOMIC_ACQUIRE)<1024){uint8_t*d=malloc(v);if(d){memcpy(d,MP(ad&0x3FFFFFFFu|0x80000000u),v);DLC*e=&dlq[dqw&1023];e->pos=pos;e->addr=ad;e->size=v;e->data=d;__atomic_store_n(&dqw,dqw+1,__ATOMIC_RELEASE);}}}
   else st=0;}
  while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
