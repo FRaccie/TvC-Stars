@@ -35,9 +35,19 @@ static void bp_write(uint32_t v){uint32_t reg=v>>24;
 static uint32_t rd32(const uint8_t*p){return (uint32_t)p[0]<<24|p[1]<<16|p[2]<<8|p[3];}
 /* returns bytes consumed, 0 if incomplete */
 static uint32_t cmd(const uint8_t*p,uint32_t n,int depth);
-static void run_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*p=MP(addr&0x3FFFFFFFu|0x80000000u);uint32_t o=0;
- while(o<size){uint32_t k=cmd(p+o,size-o,depth+1);if(!k)break;o+=k;}}
-static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
+uint32_t g_dl_hit,g_dl_miss;static uint32_t g_dl_addr;static const uint8_t*g_dl_p;
+/* Display lists are copied when the game issues the call (CPU thread, wgp_push) and replayed from the copy: the GX thread runs
+   behind the CPU, and by then the game may already be rewriting that memory (stale VAT/VCD -> desync -> garbage -> GPU reset). */
+typedef struct{uint64_t pos;uint32_t addr,size;uint8_t*data;}DLC;static DLC dlq[1024];static volatile uint32_t dqw,dqr;static uint64_t g_abs,g_cur;
+static const uint8_t*dl_copy(uint32_t addr,uint32_t size){const uint8_t*r=0;
+ while(dqr!=__atomic_load_n(&dqw,__ATOMIC_ACQUIRE)){DLC*d=&dlq[dqr&1023];if(d->pos>g_cur)break;
+  if(d->pos==g_cur&&d->addr==addr&&d->size==size){r=d->data;break;}free(d->data);__atomic_store_n(&dqr,dqr+1,__ATOMIC_RELEASE);}return r;}
+static void dl_done(const uint8_t*r){if(r){free(dlq[dqr&1023].data);__atomic_store_n(&dqr,dqr+1,__ATOMIC_RELEASE);}}
+static void run_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*cp=depth==0?dl_copy(addr,size):0;const uint8_t*p=cp?cp:MP(addr&0x3FFFFFFFu|0x80000000u);uint32_t o=0;if(depth==0){if(cp)g_dl_hit++;else g_dl_miss++;}uint32_t sa=g_dl_addr;const uint8_t*sp=g_dl_p;g_dl_addr=addr;g_dl_p=p;
+ while(o<size){uint32_t k=cmd(p+o,size-o,depth+1);if(!k)break;o+=k;}g_dl_addr=sa;g_dl_p=sp;dl_done(cp);}
+typedef struct{uint8_t op,depth;uint16_t cnt;uint32_t vsz,lo,hi,a,b,c;uint8_t by[12];}HC;static HC hc[24];static uint32_t hn;   /* recent commands, dumped at the first desync */
+static void hc_add(const uint8_t*p,uint32_t n,int depth,uint32_t cnt,uint32_t vsz){HC*h=&hc[hn++%24];h->op=p[0];h->depth=(uint8_t)depth;h->cnt=(uint16_t)cnt;h->vsz=vsz;int f=p[0]&7;h->lo=g_cp[0x50];h->hi=g_cp[0x60];h->a=g_cp[0x70+f];h->b=g_cp[0x80+f];h->c=g_cp[0x90+f];for(int i=0;i<12;i++)h->by[i]=i<(int)n?p[i]:0;}
+static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];if(op&&op!=0x48&&(op<0x80||op>=0xC0))hc_add(p,n,depth,0,0);
  switch(op){
  case 0x00:case 0x48:return 1;
  case 0x08:if(n<6)return 0;{uint32_t v=rd32(p+2);if(g_cp[p[1]]!=v){r_flush();g_cp[p[1]]=v;}}return 6;
@@ -49,15 +59,18 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
  case 0x40:if(n<9)return 0;if(depth<4)run_dl(rd32(p+1),rd32(p+5),depth);return 9;
  case 0x61:if(n<5)return 0;bp_write(rd32(p+1));return 5;
  }
- if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*gx_vtx_size(op&7);if(n<3+sz)return 0;g_draws++;r_draw(op&0xF8,op&7,cnt,p+3);return 3+sz;}
- static int warned;if(warned++<8)fprintf(stderr,"[gx] unknown opcode %02X\n",op);return 1;}
+ if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],vs=(uint32_t)gx_vtx_size(op&7),sz=cnt*vs;if(n<3+sz)return 0;hc_add(p,n,depth,cnt,vs);g_draws++;r_draw(op&0xF8,op&7,cnt,p+3);return 3+sz;}
+ /* garbage: inside a display list stop the list (continuing byte by byte turns data into huge bogus draws that can hang the GPU) */
+ {static int dumped;if(!dumped++)for(uint32_t i=hn>24?hn-24:0;i<hn;i++){HC*h=&hc[i%24];fprintf(stderr,"[gxh] op %02X d%u cnt %u vsz %u vcd %X/%X vat %08X %08X %08X :",h->op,h->depth,h->cnt,h->vsz,h->lo,h->hi,h->a,h->b,h->c);for(int j=0;j<12;j++)fprintf(stderr," %02X",h->by[j]);fprintf(stderr,"\n");}}
+ static int warned;if(warned++<16){fprintf(stderr,"[gx] unknown opcode %02X depth %d dl %08X+%X frame %u:",op,depth,g_dl_addr,depth?(uint32_t)(p-g_dl_p):0,g_frames);for(int i=0;i<16&&i<(int)n;i++)fprintf(stderr," %02X",p[i]);fprintf(stderr,"\n");}
+ return depth?0:1;}
 uint64_t g_gx_tb,g_gx_max;uint64_t rt_tb(void);
 static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
  memcpy(fifo+fl,src,n);fl+=n;
- uint32_t o=0;for(;;){if(o>=fl)break;uint32_t k=cmd(fifo+o,fl-o,0);if(!k)break;o+=k;}
- if(o){memmove(fifo,fifo+o,fl-o);fl-=o;}
+ uint32_t o=0;for(;;){if(o>=fl)break;g_cur=g_abs+o;uint32_t k=cmd(fifo+o,fl-o,0);if(!k)break;o+=k;}
+ if(o){memmove(fifo,fifo+o,fl-o);fl-=o;g_abs+=o;}
  {uint64_t d=rt_tb()-t0;g_gx_tb+=d;if(d>g_gx_max)g_gx_max=d;}
- if(fl>sizeof fifo-64){fprintf(stderr,"[gx] fifo desync, dropping\n");fl=0;}}
+ if(fl>sizeof fifo-64){fprintf(stderr,"[gx] fifo desync, dropping\n");g_abs+=fl;fl=0;}}
 
 /* Asynchronous GX: the CPU thread appends FIFO bytes to a ring, a host thread owning the GL context parses and renders. */
 #include <windows.h>
@@ -75,6 +88,10 @@ void gx_start(void){gsync=getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gri
 static uint32_t wgp_sh;static uint64_t wgp_s5;
 int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){for(int i=sz-1;i>=0;i--){wgp_sh=(wgp_sh<<8)|((v>>(8*i))&255);if((wgp_sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{wgp_s5=(wgp_s5<<8)|((v>>(8*i))&255);if(((wgp_s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)wgp_s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
  if(gsync){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));gx_parse(b,(uint32_t)sz);return;}
+ {static int st;static uint64_t pos;static uint32_t ad;   /* DL call = u8 0x40, u32 addr, u32 size */
+  if(sz==1&&v==0x40){st=1;pos=gw_local;}else if(st==1&&sz==4){ad=v;st=2;}
+  else if(st==2&&sz==4){st=0;if(v&&v<=(4u<<20)&&dqw-__atomic_load_n(&dqr,__ATOMIC_ACQUIRE)<1024){uint8_t*d=malloc(v);if(d){memcpy(d,MP(ad&0x3FFFFFFFu|0x80000000u),v);DLC*e=&dlq[dqw&1023];e->pos=pos;e->addr=ad;e->size=v;e->data=d;__atomic_store_n(&dqw,dqw+1,__ATOMIC_RELEASE);}}}
+  else st=0;}
  while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
  for(int i=sz-1;i>=0;i--)gring[(gw_local++)&(RSZ-1)]=(uint8_t)(v>>(8*i));
  __atomic_store_n(&gw,gw_local,__ATOMIC_RELEASE);if(gsleep)WakeByAddressSingle((void*)&gw);}

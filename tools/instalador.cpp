@@ -167,7 +167,8 @@ static DWORD WINAPI worker(LPVOID p) {
     SHCreateDirectoryExW(0, dest.c_str(), 0); logpath = dest + L"\\instalacion.log"; glog = _wfopen(logpath.c_str(), L"w");
     bool ok = (!pay_off || extract_payload()) && build(update); if (ok) finish_install();
     if (glog) { fclose(glog); glog = 0; }
-    if (ok) { set_status(update ? L"¡Actualizado!" : L"¡Listo para jugar!", L"Accesos en el escritorio. Opcional: «Vídeos HD» reescala los vídeos con IA (30-90 min).", 1); mode = DONE; }
+    bool hd = ok && want_hd && !update; if (hd) ShellExecuteW(0, L"open", (inst_dir + L"\\Mejorar_videos.bat").c_str(), 0, inst_dir.c_str(), SW_SHOWMINNOACTIVE);
+    if (ok) { set_status(update ? L"¡Actualizado!" : L"¡Listo para jugar!", hd ? L"Los vídeos HD se están generando en segundo plano (ventana minimizada). Ya puedes jugar." : L"Accesos en el escritorio. Opcional: «Vídeos HD» reescala los vídeos con IA (30-90 min).", 1); mode = DONE; }
     else { set_status(cancel ? L"Instalación cancelada" : L"No se pudo completar", cancel ? L"" : fail_msg, -2); mode = FAIL; }
     InvalidateRect(hwnd, 0, FALSE); CoUninitialize(); return 0;
 }
@@ -243,7 +244,8 @@ static Font *fTitle, *fSub, *fLabel, *fText, *fBtn, *fBig, *fSmall, *fStatus;
 static void text(Graphics& g, const wstring& s, Font* f, Color c, RectF r, StringAlignment ha = StringAlignmentNear, StringAlignment va = StringAlignmentCenter) {
     StringFormat sf; sf.SetAlignment(ha); sf.SetLineAlignment(va); sf.SetTrimming(StringTrimmingEllipsisPath); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(c); g.DrawString(s.c_str(), -1, f, r, &sf, &b); }
 
-enum { B_MIN, B_CLOSE, B_ISO, B_DIR, B_INSTALL, B_UPDATE, B_UNINST, B_GH, B_TW, B_PT, B_LOG, B_FOLDER, B_BACK, B_VIDEO, B_N };
+enum { B_MIN, B_CLOSE, B_ISO, B_DIR, B_INSTALL, B_UPDATE, B_UNINST, B_GH, B_TW, B_PT, B_LOG, B_FOLDER, B_BACK, B_VIDEO, B_HD, B_N };
+static bool want_hd = true;
 struct Btn { RectF r; bool on; };
 static Btn bt[B_N];
 static void layout() {
@@ -253,7 +255,7 @@ static void layout() {
     bt[B_ISO] = {RectF(W - 48 - 120, 264, 120, 40), idle}; bt[B_DIR] = {RectF(W - 48 - 120, 356, 120, 40), idle};
     bt[B_INSTALL] = {RectF(48, 440, 300, 58), mode != WORK}; bt[B_UPDATE] = {RectF(364, 440, 180, 58), idle}; bt[B_UNINST] = {RectF(560, 440, 180, 58), idle};
     bt[B_LOG] = {RectF(364, 440, 180, 58), mode == FAIL && !logpath.empty()}; bt[B_FOLDER] = {RectF(364, 440, 180, 58), mode == DONE && !inst_dir.empty()};
-    bt[B_BACK] = {RectF(560, 440, 180, 58), mode == DONE || mode == FAIL}; bt[B_VIDEO] = {RectF(756, 440, 116, 58), mode == DONE && !inst_dir.empty()};
+    bt[B_BACK] = {RectF(560, 440, 180, 58), mode == DONE || mode == FAIL}; bt[B_VIDEO] = {RectF(756, 440, 116, 58), mode == DONE && !inst_dir.empty()}; bt[B_HD] = {RectF(48, 508, 620, 26), idle && pay_off};
     bt[B_GH] = {RectF(W - 48 - 3 * 118 - 2 * 10, H - 52, 118, 34), true}; bt[B_TW] = {RectF(W - 48 - 2 * 118 - 10, H - 52, 118, 34), true}; bt[B_PT] = {RectF(W - 48 - 118, H - 52, 118, 34), true};
 }
 static bool can_install() { return pay_off && iso_ok == 1 && !dest.empty(); }
@@ -300,6 +302,9 @@ static void paint(HDC dc) {
         draw_btn(g, B_ISO, L"Elegir…", 1); draw_btn(g, B_DIR, L"Cambiar…", 1);
         draw_btn(g, B_INSTALL, !pay_off ? L"INSTALAR" : (!inst_dir.empty() && !_wcsicmp(inst_dir.c_str(), dest.c_str())) ? L"REINSTALAR" : L"INSTALAR", 0, can_install());
         draw_btn(g, B_UPDATE, L"Actualizar", 1, !inst_dir.empty()); draw_btn(g, B_UNINST, L"Desinstalar", 1, !inst_dir.empty());
+        if (pay_off) { RectF b(50, 512, 18, 18); SolidBrush bb(C(want_hd ? 0xF2542D : 0x1A1D30)); fill_rr(g, b, 4, bb); Pen bp(C(hot == B_HD ? 0xFFFFFF : 0x6B7199), 1.2f); line_rr(g, b, 4, bp);
+            if (want_hd) { Pen ck(C(0xFFFFFF), 2.2f); g.DrawLine(&ck, 54.f, 521.f, 58.f, 525.f); g.DrawLine(&ck, 58.f, 525.f, 64.f, 516.f); }
+            text(g, L"Reescalar los vídeos a HD con IA al terminar (usa tu tarjeta gráfica; 30-90 min, puedes jugar mientras)", fSmall, C(0xC9CDE6), RectF(78, 510, 600, 22), StringAlignmentNear); }
         if (!pay_off) text(g, L"Para instalar, descarga el instalador completo desde GitHub.", fSmall, C(0x8D93B8), RectF(48, 506, 700, 20), StringAlignmentNear);
     } else {
         wstring ti, de; float p; { std::lock_guard<std::mutex> l(mu); ti = st_title; de = st_detail; p = prog; }
@@ -339,6 +344,7 @@ static void click(int id) {
     case B_LOG: ShellExecuteW(0, L"open", logpath.c_str(), 0, 0, SW_SHOWNORMAL); break;
     case B_FOLDER: ShellExecuteW(0, L"open", inst_dir.c_str(), 0, 0, SW_SHOWNORMAL); break;
     case B_BACK: mode = IDLE; break;
+    case B_HD: want_hd = !want_hd; break;
     case B_VIDEO: ShellExecuteW(0, L"open", (inst_dir + L"\\Mejorar_videos.bat").c_str(), 0, inst_dir.c_str(), SW_SHOWNORMAL); break;
     case B_GH: ShellExecuteW(0, L"open", URL_GH, 0, 0, SW_SHOWNORMAL); break;
     case B_TW: ShellExecuteW(0, L"open", URL_TW, 0, 0, SW_SHOWNORMAL); break;

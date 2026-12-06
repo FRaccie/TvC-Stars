@@ -112,7 +112,7 @@ void st_touch(uint32_t g,uint32_t n){if(!st_track||!n)return;for(uint32_t a=g&~4
 static void put(void*p,size_t n){SN*e=cur_sn;if(e->slen+n>e->scap){e->scap=(e->slen+n)*5/4+(64<<10);e->sm=realloc(e->sm,e->scap);}memcpy(e->sm+e->slen,p,n);e->slen+=n;}
 static void get(void*p,size_t n){memcpy(p,cur_sn->sm+spos,n);spos+=n;}
 static void os_state(STF f){f(th,sizeof th);f(&nth,sizeof nth);f(&cur,sizeof cur);f(mp,sizeof mp);f(&nmp,sizeof nmp);f(in_irq_,sizeof in_irq_);f(&dec_deadline,8);f(&dec_armed,4);
- f((void*)&g_irq,4);f(&g_vt,8);f(&g_vt_evt,8);f(&vt_vi,8);f(&vt_ms,8);f(&rt0,8);f(&vt_nvi,4);}
+ f((void*)&g_irq,4);f(&g_vt,8);f(&g_vt_evt,8);f(&vt_vi,8);f(&vt_ms,8);f(&vt_nvi,4);}   /* rt0 (real-time pacing origin) is not game state: after a load the VIs run unpaced until caught up */
 static void st_small(STF f){os_state(f);hw_state(f);si_state(f);ax_state(f);gx_state(f);f(MP(0xCC000000u),0x10000);f(MP(0xCD000000u),0x10000);f(MP(0xE0000000u),0x4000);
  for(int i=0;i<nth;i++){if(th[i].c)f(th[i].c,sizeof(Ctx));if(th[i].sp)f(th[i].sp,(size_t)(th[i].hi-(uint8_t*)th[i].sp));}}
 static void st_helper(void*a){(void)a;for(;;){if(st_op==1){cur_sn->slen=0;st_small(put);}else{spos=0;st_small(get);st_resumed=1;g_curc=th[cur].c;g_curfi=cur;}
@@ -135,3 +135,5 @@ void st_load(uint32_t frame){uint64_t t0=rt_tb();int g=-1;for(int i=0;i<NS;i++)i
  for(int i=0;i<nd;i++){uint32_t p=dlist[i];memcpy(pg_ptr((int)p),shadow+((size_t)p<<12),4096);pg_prot((int)p,PAGE_READONLY);dirty[p]=0;}nd=0;     /* back to the newest snapshot */
  for(int k=sn_new;k!=g;k=(k+NS-1)%NS){SN*e=&sn[k];for(int i=e->np-1;i>=0;i--){uint32_t p=e->pg[i];pg_prot((int)p,PAGE_READWRITE);memcpy(pg_ptr((int)p),e->pd+((size_t)i<<12),4096);pg_prot((int)p,PAGE_READONLY);memcpy(shadow+((size_t)p<<12),e->pd+((size_t)i<<12),4096);}e->valid=0;}
  ReleaseSRWLockExclusive(&dl);sn_new=g;cur_sn=&sn[g];st_op=2;g_st_load_tb+=rt_tb()-t0;st_enter();}
+volatile int g_noshow;
+void os_pace_delay(uint64_t tb){rt0+=tb;}   /* netplay time sync: slow down this side */

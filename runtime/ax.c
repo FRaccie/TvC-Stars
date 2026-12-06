@@ -25,7 +25,7 @@ static void out_init(void){static int done;if(done)return;done=1;WAVEFORMATEX f=
  CreateThread(0,0,play,0,0,0);}
 uint32_t ax_buffered(void){if(nodev)return 0;static uint32_t lrr;static DWORD lt;DWORD now=GetTickCount();if(rr!=lrr||rw==rr){lrr=rr;lt=now;}else if(now-lt>300){static int n;if(n++<3)fprintf(stderr,"[ax] audio device stalled, dropping\n");rr=rw;lrr=rr;lt=now;}return rw-rr;}
 static double rms_acc;static uint32_t rms_n;
-static void out_push(int16_t l,int16_t r){rms_acc+=(double)l*l;rms_n++;if(rw-rr>=RING-1)return;ring[(rw%RING)*2]=l;ring[(rw%RING)*2+1]=r;rw++;}
+static void out_push(int16_t l,int16_t r){extern volatile int g_noshow;if(g_noshow)return;rms_acc+=(double)l*l;rms_n++;if(rw-rr>=RING-1)return;ring[(rw%RING)*2]=l;ring[(rw%RING)*2+1]=r;rw++;}
 /* ---------- voice processing ---------- */
 static int detect(uint16_t*p){/* plausibility of audio_addr block for a given layout */
  for(int u=5;u>=0;u-=5){int b=60+u-5;uint16_t loop=p[b],fmt=p[b+1];if(loop<=1&&(fmt==0||fmt==0x0A||fmt==0x19)&&p[88+u-5]<8)return u;}return -1;}
