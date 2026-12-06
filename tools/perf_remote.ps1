@@ -13,7 +13,8 @@ param(
   [string]$TestHost = 'FRaccie@192.168.0.189',
   [string]$Key = "$env:USERPROFILE\.ssh\id_ed25519_umvc3test",
   [string]$Lock = 'D:\sfxt-re\tmp\testpc.lock',
-  [int]$LoadThreads = 0    # >0: artificial background load on TEST during the run (busy-loop threads at normal priority)
+  [int]$LoadThreads = 0,   # >0: artificial background load on TEST during the run (busy-loop threads at normal priority)
+  [int]$Renderer = -1      # >=0: TVC_RENDERER for every instance (0 OpenGL, 1 Vulkan, 2 Direct3D 11); -1: tvc.ini
 )
 # Frame-time measurement of deterministic mode on the TEST PC (E:\tvc-test, scheduled task TvcEmberTest starts
 # E:\tvc-test\launch.ps1 = tools\perf_launch.ps1;
@@ -27,7 +28,8 @@ $pat0 = @('30:A*', '20:R', '35:X*', '15:', '40:B*', '25:L', '30:Y*', '20:D', '45
 $pat1 = @('40:B*', '25:L', '30:R*', '20:', '35:X*', '15:D', '30:A*', '20:U', '45:Y*', '10:R', '25:LA', '30:Z*')
 function Script($pat) { $s = @('300:'); for ($i = 0; $i -lt 60; $i++) { $s += $pat }; $s -join ',' }
 function KV([string]$s, $h) { foreach ($kv in ($s -split ';' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; $h[$k] = $v } }
-$common = [ordered]@{ TVC_DET = '1'; TVC_DETNOLIVE = '1'; TVC_MUTE = '1'; TVC_FTSTAT = '1'; TVC_ERRLOG = 'err.txt'; TVC_QUICKVS = $QuickVs }
+$common = [ordered]@{ TVC_DET = '1'; TVC_DETNOLIVE = '1'; TVC_MUTE = '1'; TVC_FTSTAT = '1'; TVC_ERRLOG = 'err.txt'; TVC_QUICKVS = $QuickVs; TVC_NOGPUPREF = '1' }   # NOGPUPREF: no registry write / relaunch
+if ($Renderer -ge 0) { $common.TVC_RENDERER = "$Renderer" }
 KV $Extra $common
 $insts = @()
 if ($Mode -eq 'net') {
