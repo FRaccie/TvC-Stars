@@ -10,11 +10,13 @@ extern uint8_t*g_mem;extern volatile uint32_t g_lastfn;
 #define MP(a) (g_mem+(uint32_t)(a))
 uint32_t mmio_r(uint32_t a,int sz);void mmio_w(uint32_t a,uint32_t v,int sz);
 #define ISIO(a) __builtin_expect(((uint32_t)(a)>>25)==0x66,0)
-/* rollback dirty tracking: one byte per 4KB physical page (MEM1 0x00000000-, MEM2 0x10000000-; cached/uncached mirrors share). */
-extern uint8_t g_dirty[0x20000];
-#define DIRTY(a) (g_dirty[((uint32_t)(a)&0x1FFFFFFFu)>>12]=1)
-#define DIRTYN(a,n) (DIRTY(a),DIRTY((uint32_t)(a)+(n)-1))   /* n <= 4096 only: marks the first and last page */
-static inline void dirty_range(uint32_t a,uint32_t n){if(!n)return;uint32_t p=(a&0x1FFFFFFFu)>>12,e=((a+n-1)&0x1FFFFFFFu)>>12;for(;p<=e;p++)g_dirty[p]=1;}  /* any length (DMA, file/disc reads) */
+/* rollback dirty tracking: one byte per 256-byte physical block (MEM1 0x00000000-, MEM2 0x10000000-; cached/uncached mirrors
+   share); state.c reads the 16 block bytes of a 4KB page as one vector */
+#define DIRTY_SHIFT 8
+extern uint8_t g_dirty[0x20000000u>>DIRTY_SHIFT];
+#define DIRTY(a) (g_dirty[((uint32_t)(a)&0x1FFFFFFFu)>>DIRTY_SHIFT]=1)
+#define DIRTYN(a,n) (DIRTY(a),DIRTY((uint32_t)(a)+(n)-1))   /* n <= 256 only: marks the first and last block */
+static inline void dirty_range(uint32_t a,uint32_t n){if(!n)return;uint32_t p=(a&0x1FFFFFFFu)>>DIRTY_SHIFT,e=((a+n-1)&0x1FFFFFFFu)>>DIRTY_SHIFT;for(;p<=e;p++)g_dirty[p]=1;}  /* any length (DMA, file/disc reads) */
 /* guest memory access with an explicit host base m (generated code passes a local copy of g_mem: a store through guest
    memory then can't make the compiler reload the g_mem global) */
 static inline uint32_t ld32b(uint8_t*m,uint32_t a){if(ISIO(a))return mmio_r(a,4);uint32_t v;memcpy(&v,m+a,4);return __builtin_bswap32(v);}

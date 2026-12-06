@@ -174,5 +174,7 @@ int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g
 /* rollback (state.c): GX register mirrors + pending FIFO bytes + PE status (det mode: the CPU-side shadow of split GX,
    or the synchronous parser's state with TVC_DETSYNCGX); a load makes the next forwarded command resync the renderer */
 void gx_state_blobs(void(*cb)(void*,size_t),int load){extern uint32_t g_tevr[2][8];
- if(gsplit){cb(s_cp,sizeof s_cp);cb(s_bp,sizeof s_bp);cb(s_xf,sizeof s_xf);cb(s_tevr,sizeof s_tevr);cb(&sfl,4);cb(sfifo,sizeof sfifo);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load){sneed=0;resync=1;}return;}
- cb(g_cp,sizeof g_cp);cb(g_bp,sizeof g_bp);cb(g_xf,sizeof g_xf);cb(g_tevr,sizeof g_tevr);cb(&fl,4);cb(fifo,sizeof fifo);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load)g_xf_dirty=1;}
+ /* pending FIFO bytes: only the sfl (fl) valid ones (a load reads the length first); TVC_STATE_FULLMISC=1: whole buffer */
+ static int full=-1;if(full<0){const char*e=getenv("TVC_STATE_FULLMISC");full=e&&*e&&*e!='0';}
+ if(gsplit){cb(s_cp,sizeof s_cp);cb(s_bp,sizeof s_bp);cb(s_xf,sizeof s_xf);cb(s_tevr,sizeof s_tevr);cb(&sfl,4);cb(sfifo,full?sizeof sfifo:sfl);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load){sneed=0;resync=1;}return;}
+ cb(g_cp,sizeof g_cp);cb(g_bp,sizeof g_bp);cb(g_xf,sizeof g_xf);cb(g_tevr,sizeof g_tevr);cb(&fl,4);cb(fifo,full?sizeof fifo:fl);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load)g_xf_dirty=1;}
