@@ -303,9 +303,10 @@ fns=list(S); CH=600; files=[]; HOOK={}
 for ci in range(0,len(fns),CH):
     out=['#include "ppc.h"']
     for s in fns[ci:ci+CH]:
-        if s in HLE and HLE[s][1]!='hook':
+        if s in HLE and HLE[s][1]=='hook':   # hook: native hook_<name>(c) runs on entry, then the original body
+            HOOK[s]=HLE[s][0]; out.append(f'void hook_{HOOK[s]}(Ctx*c);')
+        elif s in HLE:
             nm,act=HLE[s]
-            if act=='hook': HOOK[s]=nm
             act={'nop':'','ret0':'c->r[3]=0;','ret1':'c->r[3]=1;'}.get(act)
             if act is None: out.append(f'void hle_{nm}(Ctx*c);'); act=f'hle_{nm}(c);'
             out.append(f'void f_{s:08X}(Ctx*c){{{act}}}'); continue
@@ -318,7 +319,8 @@ for ci in range(0,len(fns),CH):
             for t in JT.get(a,[]):
                 if t in R_: labels.add(t)
             if a+4 in R_: labels.add(a+4)
-        body=[f'goto L_{s:08X};'] if order[0]!=s else []
+        body=[f'hook_{HOOK[s]}(c);'] if s in HOOK else []
+        body+=[f'goto L_{s:08X};'] if order[0]!=s else []
         for i,a in enumerate(order):
             if a in labels and not (i==0): body.append(f'L_{a:08X}:')
             elif i==0: body.append(f'L_{a:08X}:')
