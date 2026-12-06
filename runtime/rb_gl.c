@@ -43,7 +43,7 @@ typedef struct{GLuint b;GLenum t;uint8_t*m;uint32_t sz,ofs,seg;GLsync f[3];}RING
 static RING rg_v,rg_i,rg_x,rg_u;static GLint ub_al=256;
 static int rg_init(RING*r,GLenum t,uint32_t sz){r->t=t;r->sz=sz;glGenBuffers(1,&r->b);glBindBuffer(t,r->b);glBufferStorage(t,sz,0,0x0002|0x0040|0x0080);r->m=(uint8_t*)glMapBufferRange(t,0,sz,0x0002|0x0040|0x0080);return r->m!=0;}
 static uint32_t rg_put(RING*r,const void*d,uint32_t n,uint32_t al){uint32_t o=(r->ofs+al-1)&~(al-1);uint32_t ss=r->sz/3;
- if(o+n>r->sz)o=r->sz;uint32_t ns=o/ss;if(ns>2)ns=3;
+ if(o+n>r->sz)o=r->sz;else if(o/ss!=(o+n-1)/ss)o=((o+n-1)/ss)*ss;uint32_t ns=o/ss;if(ns>2)ns=3;
  if(ns!=r->seg){for(uint32_t k=r->seg;k!=ns&&k<3;k++){if(r->f[k])glDeleteSync(r->f[k]);r->f[k]=glFenceSync(0x9117,0);}
   if(ns>2){ns=0;o=0;}
   if(r->f[ns]){glClientWaitSync(r->f[ns],1,~0ull);glDeleteSync(r->f[ns]);r->f[ns]=0;}r->seg=ns;}

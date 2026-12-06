@@ -246,16 +246,16 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
 } // namespace
 // ------------------------------------------------------------------ logic
 extern "C" {
-extern int cfg_scale, cfg_fullscreen, cfg_widescreen, cfg_lang, cfg_vsync, cfg_aniso, cfg_msaa, cfg_outline, cfg_p2, cfg_filter, cfg_sharp, cfg_hires, cfg_padicons;
+extern int cfg_renderer, cfg_scale, cfg_fullscreen, cfg_widescreen, cfg_lang, cfg_vsync, cfg_aniso, cfg_msaa, cfg_outline, cfg_p2, cfg_filter, cfg_sharp, cfg_hires, cfg_padicons;
 void cfg_set(const char* k, int v);
 int si_cfg(const char*, const char*);
 void r_set_fullscreen(int on);
 void r_set_vsync(int on);
 int r_is_fullscreen(void);
 }
-enum { oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit, oCount };
-static const int kOrder[] = {oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit};
-static const int kTabStart[] = {0, 4, 10, 15};
+enum { oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit, oRenderer, oCount };
+static const int kOrder[] = {oScale, oFull, oAspect, oVsync, oRenderer, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit};
+static const int kTabStart[] = {0, 4, 11, 16};
 static const wchar_t* const kTabs[] = {L"Pantalla", L"Gráficos", L"Juego", L"Sistema"};
 static const int kTabs_n = 4, kCount = int(sizeof kOrder / sizeof kOrder[0]);
 static volatile int mOpen;
@@ -267,13 +267,13 @@ static wchar_t gpu[128] = L"";
 static int tab_of(int i) { int t = 0; while (t + 1 < kTabs_n && i >= kTabStart[t + 1]) ++t; return t; }
 static int* var(int id) {
     switch (id) {
-    case oScale: return &cfg_scale; case oAspect: return &cfg_widescreen; case oVsync: return &cfg_vsync; case oMsaa: return &cfg_msaa;
+    case oScale: return &cfg_scale; case oAspect: return &cfg_widescreen; case oVsync: return &cfg_vsync; case oMsaa: return &cfg_msaa; case oRenderer: return &cfg_renderer;
     case oAniso: return &cfg_aniso; case oFilter: return &cfg_filter; case oSharp: return &cfg_sharp; case oOutline: return &cfg_outline;
     case oHires: return &cfg_hires; case oLang: return &cfg_lang; case oP2: return &cfg_p2; case oJoy1: return &joy[0]; case oJoy2: return &joy[1]; case oIcons: return &cfg_padicons;
     }
     return nullptr;
 }
-static bool needs_restart(int id) { return id == oScale || id == oAspect || id == oMsaa || id == oHires || id == oLang || id == oIcons; }
+static bool needs_restart(int id) { return id == oRenderer || id == oScale || id == oAspect || id == oMsaa || id == oHires || id == oLang || id == oIcons; }
 static void snap() { if (started) return; started = true; for (int i = 0; i < oCount; ++i) if (int* v = var(i)) start[i] = *v; }
 static bool pending_any() { for (int i = 0; i < oCount; ++i) if (needs_restart(i) && *var(i) != start[i]) return true; return false; }
 static int step(const int* list, int n, int cur, int d) { int i = 0; while (i < n && list[i] != cur) ++i; if (i == n) i = 0; else i = (i + d + n) % n; return list[i]; }
@@ -292,6 +292,7 @@ static void change(int id, int d) {
     case oAspect: cfg_widescreen = !cfg_widescreen; cfg_set("widescreen", cfg_widescreen); break;
     case oVsync: cfg_vsync = !cfg_vsync; r_set_vsync(cfg_vsync); cfg_set("vsync", cfg_vsync); break;
     case oMsaa: cfg_msaa = step(msaa, 4, cfg_msaa, d); cfg_set("msaa", cfg_msaa); break;
+    case oRenderer: { static const int rr[] = {1, 0}; cfg_renderer = step(rr, 2, cfg_renderer, d); cfg_set("renderer", cfg_renderer); break; }
     case oAniso: cfg_aniso = step(aniso, 5, cfg_aniso, d); cfg_set("aniso", cfg_aniso); break;
     case oFilter: cfg_filter = step(filt, 3, cfg_filter, d); cfg_set("filter", cfg_filter); break;
     case oSharp: cfg_sharp = step(sharp, 11, cfg_sharp, d); cfg_set("sharpness", cfg_sharp); break;
@@ -313,6 +314,7 @@ static const wchar_t* value_of(int id) {
     switch (id) {
     case oScale: { static const wchar_t* n[] = {L"", L"480p", L"960p", L"1440p", L"1920p (4K)", L"2400p", L"2880p (5K)"}; swprintf(b, 48, L"%dx · %ls", cfg_scale, n[std::clamp(cfg_scale, 1, 6)]); return b; }
     case oAspect: return cfg_widescreen ? L"16:9" : L"4:3";
+    case oRenderer: return cfg_renderer == 1 ? L"Vulkan" : L"OpenGL";
     case oMsaa: if (cfg_msaa <= 1) return L"Desactivado"; swprintf(b, 48, L"%dx MSAA", cfg_msaa); return b;
     case oAniso: if (cfg_aniso <= 1) return L"Desactivado"; swprintf(b, 48, L"%dx", cfg_aniso); return b;
     case oFilter: return cfg_filter == 1 ? L"Nitidez" : cfg_filter == 2 ? L"CRT" : L"Ninguno";
@@ -329,7 +331,7 @@ static const wchar_t* value_of(int id) {
 static const wchar_t* label_of(int id) {
     static const wchar_t* L_[] = {L"Resolución interna", L"Pantalla completa (sin bordes)", L"Formato de imagen", L"Sincronización vertical", L"Antialiasing", L"Filtrado anisotrópico",
         L"Filtro de pantalla", L"Intensidad de nitidez", L"Grosor del contorno", L"Texturas HD", L"Idioma", L"Jugador 2", L"Mando DirectInput J1", L"Mando DirectInput J2",
-        L"Iconos de botones", L"Aplicar cambios", L"Salir del juego"};
+        L"Iconos de botones", L"Aplicar cambios", L"Salir del juego", L"Motor gráfico"};
     return L_[id];
 }
 static const wchar_t* help_of(int id) {
@@ -350,7 +352,8 @@ static const wchar_t* help_of(int id) {
         L"Usa un mando PlayStation o genérico (DirectInput) para el jugador 2.",
         L"Iconos de botones que muestra el juego. Automático los elige según el mando; con adaptadores (8BitDo) elige tu mando a mano. Requiere reiniciar.",
         L"Guarda la configuración y reinicia el juego para aplicar las opciones marcadas con REINICIO.",
-        L"Cierra el juego. La configuración ya está guardada."};
+        L"Cierra el juego. La configuración ya está guardada.",
+        L"Vulkan: más rápido y gasta menos GPU (recomendado). OpenGL: alternativa si Vulkan da problemas. Requiere reiniciar."};
     return H[id];
 }
 extern "C" int menu_open(void) { return mOpen; }
