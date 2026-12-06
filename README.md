@@ -73,9 +73,10 @@ Versus y en los menús. Con él clang optimiza las rutas calientes (~15 % menos 
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTVC_PGO=pgo/tvc.profdata -DTVC_LTO=thin
 cmake --build build
 ```
-El perfil corresponde al código que genera esta versión de `tools/emit.py`; si cambia el generador hay que volver a
+El perfil corresponde al código que genera esta versión de `tools/emit.py` y al runtime; si cambia alguno hay que volver a
 recogerlo: compila con `-DTVC_PGO=gen`, juega un combate con `TVC_DET=1 TVC_DETFAST=1 TVC_QUICKVS=ryu,chu,cas,mor,1
-TVC_PERFSTAT=2000` (y una ruta por los menús), y une los `*.profraw` con
+TVC_PERFSTAT=2000 TVC_RENDERER=2` (y el mismo combate con `TVC_SYNCTEST=2 TVC_SYNCTEST_RESIM=1 TVC_RESIMDRAW=1`), con
+`LLVM_PROFILE_FILE=<nombre>.profraw`, y une los `*.profraw` con
 `llvm-profdata merge -o pgo/tvc.profdata *.profraw`. Para el juego en red, ambos jugadores deben usar el mismo `.exe`.
 
 ## Controles
