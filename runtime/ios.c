@@ -85,7 +85,7 @@ static int fs_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){char h
  if(getenv("TVC_FSLOG"))fprintf(stderr,"[fs] ioctlv %X\n",cmd);
  if(cmd==0x0C){if(nio>=2){st32(V(ld32(vec+8*nin)),16);st32(V(ld32(vec+8*nin+8)),4);}return 0;}
  fprintf(stderr,"[fs] ioctlv %X\n",cmd);return 0;}
-uint32_t g_ios_nreq,g_ios_ndisc,g_ios_nnand;   /* request counters (synctest reports disc/NAND traffic inside rollback windows) */
+uint32_t g_ios_nreq,g_ios_ndisc,g_ios_nnand;const char*ios_last_file(void){return cfi>=0&&cfi<nvf?vf[cfi].path:"";}   /* request counters (synctest reports disc/NAND traffic inside rollback windows) */
 int ios_request(uint32_t r){
  g_ios_nreq++;{uint32_t c0=ld32(r),f0=ld32(r+8);if(c0==6&&f0<32&&fds[f0].type==D_DI&&(ld32(r+12)==0x71||ld32(r+12)==0x8D))g_ios_ndisc++;if(c0>=1&&c0<=5&&(c0==1||(f0<32&&fds[f0].type==D_FILE)))g_ios_nnand++;}
  uint32_t cmd=ld32(r),fd=ld32(r+8),a0=ld32(r+12),a1=ld32(r+16),a2=ld32(r+20),a3=ld32(r+24),a4=ld32(r+28);int res=0;

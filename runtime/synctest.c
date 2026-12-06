@@ -133,7 +133,9 @@ void synctest_frame_top(Ctx*c){
   if(bad){n_nodirty+=bad;fflush(o);}ram=tot;free(T);}
  DetState ds;det_state_get(&ds);
  if(was_new){record_first(fm,r,ram,misc,m,mn);maxf=fm;n_frames++;if(mode==2)n_m2_frames++;
-  static uint32_t ld_,ln_;r->disc=g_ios_ndisc-ld_;r->nand=g_ios_nnand-ln_;ld_=g_ios_ndisc;ln_=g_ios_nnand;}
+  static uint32_t ld_,ln_;r->disc=g_ios_ndisc-ld_;r->nand=g_ios_nnand-ln_;ld_=g_ios_ndisc;ln_=g_ios_nnand;
+  /* scene timeline: log when the disc file being read changes (KO / round / results assets show up here) */
+  {const char*ios_last_file(void);static char lf[512];const char*p=ios_last_file();if(r->disc&&strcmp(p,lf)){snprintf(lf,sizeof lf,"%s",p);const char*q=strstr(lf,"/files/");fprintf(o,"frame %d vi %llu: disc file %s\n",fm,(unsigned long long)ds.vi_no,q?q+7:lf);fflush(o);}}}
  else{ /* resimulated frame: compare with the first pass */
   if(ram!=r->ram||misc!=r->misc){
    if(!rb_bad){n_mis++;fprintf(o,"MISMATCH frame %d (resim frame %d of %d; rollback %d -> %d, vi %llu, mode %d sub %d)\n",fm,fm-rb_to,rb_depth,rb_from,rb_to,(unsigned long long)ds.vi_no,(int)mode,(int)sub);
