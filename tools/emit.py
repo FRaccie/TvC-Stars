@@ -111,8 +111,8 @@ def call(t,ret=''):
     stats['xbranch']+=1; return f'rt_call(c,0x{t:08X}u);{ret}'
 R=lambda n:f'c->r[{n}]'; F=lambda n:f'c->f[{n}].ps0'; P=lambda n:f'c->f[{n}].ps1'
 RA0=lambda n:'0' if n==0 else R(n)
-LD={'lwz':'ld32','lbz':'ld8','lhz':'ld16','lha':'(uint32_t)(int16_t)ld16'}
-ST={'stw':'st32','stb':'st8','sth':'st16'}
+LD={'lwz':'LD32','lbz':'LD8','lhz':'LD16','lha':'(uint32_t)(int16_t)LD16'}
+ST={'stw':'ST32','stb':'ST8','sth':'ST16'}
 def ins(a,w,R_,labels):
     m=mnem(w); rd=(w>>21)&31; ra=(w>>16)&31; rb=(w>>11)&31; rc=(w>>6)&31; si=s16(w&0xffff); ui=w&0xffff; Rc=w&1
     rec=f'rec(c,{R(ra)});' if Rc else ''; recd=f'rec(c,{R(rd)});' if Rc else ''
@@ -173,12 +173,12 @@ def ins(a,w,R_,labels):
         b=X[m].rstrip('u')
         if X[m].endswith('u'): return f'{{uint32_t ea={R(ra)}+{R(rb)};{ST[b]}(ea,{R(rd)});{R(ra)}=ea;}}'
         return f'{ST[b]}({RA0(ra)}+{R(rb)},{R(rd)});'
-    if m=='lwbrx': return f'{R(rd)}=__builtin_bswap32(ld32({RA0(ra)}+{R(rb)}));'
-    if m=='stwbrx': return f'st32({RA0(ra)}+{R(rb)},__builtin_bswap32({R(rd)}));'
-    if m=='sthbrx': return f'st16({RA0(ra)}+{R(rb)},__builtin_bswap16((uint16_t){R(rd)}));'
-    if m=='lhbrx': return f'{R(rd)}=__builtin_bswap16(ld16({RA0(ra)}+{R(rb)}));'
-    if m=='lmw': return ''.join(f'{R(i)}=ld32({RA0(ra)}+{si+4*(i-rd)});' for i in range(rd,32))
-    if m=='stmw': return ''.join(f'st32({RA0(ra)}+{si+4*(i-rd)},{R(i)});' for i in range(rd,32))
+    if m=='lwbrx': return f'{R(rd)}=__builtin_bswap32(LD32({RA0(ra)}+{R(rb)}));'
+    if m=='stwbrx': return f'ST32({RA0(ra)}+{R(rb)},__builtin_bswap32({R(rd)}));'
+    if m=='sthbrx': return f'ST16({RA0(ra)}+{R(rb)},__builtin_bswap16((uint16_t){R(rd)}));'
+    if m=='lhbrx': return f'{R(rd)}=__builtin_bswap16(LD16({RA0(ra)}+{R(rb)}));'
+    if m=='lmw': return ''.join(f'{R(i)}=LD32({RA0(ra)}+{si+4*(i-rd)});' for i in range(rd,32))
+    if m=='stmw': return ''.join(f'ST32({RA0(ra)}+{si+4*(i-rd)},{R(i)});' for i in range(rd,32))
     # integer X-form ALU (rd=rS for logical ops -> result in ra)
     L={'and':'&','or':'|','xor':'^'}
     if m in L: return f'{R(ra)}={R(rd)}{L[m]}{R(rb)};'+rec
@@ -215,7 +215,7 @@ def ins(a,w,R_,labels):
     if m=='mtmsr': return f'c->msr={R(rd)};POLL;'
     if m=='mfsr': return f'{R(rd)}=0;'
     if m in('mtsr','sync','isync','eieio','dcbst','dcbf','dcbi','dcbt','dcbtst','icbi','tlbie','tlbsync'): return ''
-    if m in('dcbz','dcbz_l'): return f'dcbz32({RA0(ra)}+{R(rb)});'
+    if m in('dcbz','dcbz_l'): return f'DCBZ32({RA0(ra)}+{R(rb)});'
     if m=='sc': return 'rt_sc(c);'
     if m=='rfi': return 'rt_rfi(c);return;'
     if m in('rfi','tw'): return f'rt_unimpl(c,0x{a:08X}u,0x{w:08X}u);'
@@ -232,19 +232,19 @@ def ins(a,w,R_,labels):
     if m in FL:
         k=FL[m]; upd=k&1; idx=k&2; dbl=k&4; st=k&8
         ea=(f'{R(ra)}+{R(rb)}' if upd else f'{RA0(ra)}+{R(rb)}') if idx else (f'{R(ra)}+{si}' if upd else f'{RA0(ra)}+{si}')
-        if st: op=f'stf64(ea,{F(rd)});' if dbl else f'stf32(ea,(float){F(rd)});'
-        else: op=f'{F(rd)}=ldf64(ea);' if dbl else f'{F(rd)}={P(rd)}=ldf32(ea);'
+        if st: op=f'STF64(ea,{F(rd)});' if dbl else f'STF32(ea,(float){F(rd)});'
+        else: op=f'{F(rd)}=LDF64(ea);' if dbl else f'{F(rd)}={P(rd)}=LDF32(ea);'
         return f'{{uint32_t ea={ea};{op}'+(f'{R(ra)}=ea;' if upd else '')+'}'
-    if m=='stfiwx': return f'st32({RA0(ra)}+{R(rb)},(uint32_t)fbits({F(rd)}));'
+    if m=='stfiwx': return f'ST32({RA0(ra)}+{R(rb)},(uint32_t)fbits({F(rd)}));'
     if m in('psq_l','psq_lu','psq_st','psq_stu'):
         d12=(w&0xfff)-(0x1000 if w&0x800 else 0); Wb=(w>>15)&1; I=(w>>12)&7; upd=m.endswith('u')
         ea=f'{R(ra)}+{d12}' if upd else f'{RA0(ra)}+{d12}'
-        fn='psq_ld' if 'l' in m[4:] else 'psq_st'
+        fn='PSQ_LD' if 'l' in m[4:] else 'PSQ_ST'
         return f'{{uint32_t ea={ea};{fn}(c,{rd},ea,{Wb},{I});'+(f'{R(ra)}=ea;' if upd else '')+'}'
     if m in('psq_lx','psq_lux','psq_stx','psq_stux'):
         Wb=(w>>10)&1; I=(w>>7)&7; upd='u' in m[5:]
         ea=f'{R(ra)}+{R(rb)}' if upd else f'{RA0(ra)}+{R(rb)}'
-        fn='psq_ld' if m.startswith('psq_l') else 'psq_st'
+        fn='PSQ_LD' if m.startswith('psq_l') else 'PSQ_ST'
         return f'{{uint32_t ea={ea};{fn}(c,{rd},ea,{Wb},{I});'+(f'{R(ra)}=ea;' if upd else '')+'}'
     # ---- FP arithmetic ----
     fa,fb,fc=F(ra),F(rb),F(rc)
@@ -327,7 +327,7 @@ for ci in range(0,len(fns),CH):
             if nx!=a+4:
                 if a+4 in R_: body.append(f'goto L_{a+4:08X};')
                 else: body.append(f'rt_fallthrough(c,0x{a+4:08X}u);return;')
-        out.append(f'void f_{s:08X}(Ctx*c){{g_lastfn=0x{s:08X}u;\n'+'\n'.join(body)+'\n}')
+        out.append(f'void f_{s:08X}(Ctx*RC_RESTRICT c){{MEMBASE;g_lastfn=0x{s:08X}u;\n'+'\n'.join(body)+'\n}')
     fn=f'rc_{ci//CH:03d}.c'; files.append(fn)
     open(os.path.join(OUT,fn),'w').write('\n'.join(out))
 with open(os.path.join(OUT,'funcs.h'),'w') as f:

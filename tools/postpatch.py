@@ -3,7 +3,8 @@ import sys,os,re,glob
 G=sys.argv[1]
 STUB=['801C4DC0','801CF244','80242440','80242608']           # hardware init / busy-wait loops not needed on PC
 HLE={'80242FC0':'hle_OSSaveContext','80243040':'hle_OSLoadContext'}
-def body_re(a):return re.compile(r'void f_%s\(Ctx\*c\)\{g_lastfn=0x%su;\n.*?\nrt_fallthrough\(c,0x[0-9A-F]+u\);return;\n\}'%(a,a),re.S)
+HDR='void f_%s(Ctx*RC_RESTRICT c){MEMBASE;g_lastfn=0x%su;\n'   # function header written by emit.py
+def body_re(a):return re.compile(r'void f_%s\(Ctx\*RC_RESTRICT c\)\{MEMBASE;g_lastfn=0x%su;\n.*?\nrt_fallthrough\(c,0x[0-9A-F]+u\);return;\n\}'%(a,a),re.S)
 for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
     s=open(fn).read();o=s
     for a in STUB:s=body_re(a).sub('void f_%s(Ctx*c){}'%a,s)
@@ -14,7 +15,7 @@ for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
     if k in s:s='void rt_idle(void);extern int g_det;\n'+s.replace(k,idle_new)
     elif idle_old in s:s=s.replace(idle_old,idle_new).replace('void rt_idle(void);\n','void rt_idle(void);extern int g_det;\n',1)
     # frame hook at the top of the scene runner's per-frame loop (f_80074524, PAL 80074EE0): det.c rt_frame_top
-    if 'void f_80074524(Ctx*c){' in s and 'L_80074EE0:\nrt_frame_top(c);' not in s:
+    if HDR%('80074524','80074524') in s and 'L_80074EE0:\nrt_frame_top(c);' not in s:
         s=s.replace('L_80074EE0:\n','L_80074EE0:\nrt_frame_top(c);\n',1).replace('#include "ppc.h"\n','#include "ppc.h"\nvoid rt_frame_top(Ctx*);\n',1)
         # draw sections (det.c rt_draw_begin/rt_draw_end): frozen virtual clock + rand seed restore in det mode, skipped when g_resim.
         # top Draw3D block 80074F40..80074F5C, bottom Draw3D block 80075180..8007519C, fade/Draw2D/present-submit 800751A0..800751CC
@@ -30,7 +31,7 @@ for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
         s=s.replace('#include "ppc.h"\n','#include "ppc.h"\nint rt_draw_begin(void);void rt_draw_end(void);\n',1)
     # scene transition hook (quickvs.c rt_scene_apply): entry of tvc_SceneApply (PAL 8006C9C0), which copies the
     # requested scene (803EFF58/803EFF5C) into the current mode/submode. Lets TVC_QUICKVS / TVC_SKIPINTRO redirect it.
-    k='void f_8006C9C0(Ctx*c){g_lastfn=0x8006C9C0u;\n'
+    k=HDR%('8006C9C0','8006C9C0')
     if k in s and 'rt_scene_apply(c);' not in s:
         s=s.replace(k,'void rt_scene_apply(Ctx*);\n'+k+'rt_scene_apply(c);\n',1)
     if os.environ.get('TVC_FRAMEPROF_BUILD'):  # RE aid: wrap direct calls in the scene runner's per-frame loop (80074EE0..800751E0)
