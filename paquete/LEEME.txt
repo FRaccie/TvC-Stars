@@ -2,7 +2,8 @@ TvC Stars - port nativo para PC de Tatsunoko vs. Capcom: Ultimate All-Stars
 ==========================================================================
 
 Este paquete NO incluye el juego. Necesitas tu propia copia original
-(version europea STKP08 o americana STKE08) en formato ISO, RVZ o WBFS.
+(version europea STKP08, americana STKE08 o japonesa STKJ08) en formato
+ISO, RVZ o WBFS.
 
 1. INSTALAR
    Abre "TvC_Stars_Instalador.exe", elige tu copia del juego (o arrastrala
