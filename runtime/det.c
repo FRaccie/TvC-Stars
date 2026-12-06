@@ -43,16 +43,16 @@ void det_pace_slow(double ms){if(pinit)pbase+=ms;}   /* netplay time sync: push 
    late = how far past its target pace() returned, gx/swap = sync GX parse+render time and present time per VI ---- */
 static int fton=-1;static FILE*ftf;static double ftq,ft_last,ft_wait;
 typedef struct{uint32_t h[1001];double sum,max,wsum,wmax,lsum,lmax;uint64_t n;}FtWin;static FtWin ftw[3];   /* [0] window, [1] whole run, [2] fight (scene mode 2) only */
-extern uint64_t g_gx_tb,g_swap_tb,g_gx_drain_tb;extern uint32_t g_gx_drains;static uint64_t ft_gx0,ft_sw0,ft_dr0;static uint32_t ft_dn0;
+extern uint64_t g_gx_tb,g_swap_tb,g_gx_drain_tb,g_gxb;static uint64_t ft_rb0;static double ft_rt;extern uint32_t g_gx_drains;static uint64_t ft_gx0,ft_sw0,ft_dr0;static uint32_t ft_dn0;
 static double ft_now(void){LARGE_INTEGER q;QueryPerformanceCounter(&q);if(!ftq){LARGE_INTEGER f;QueryPerformanceFrequency(&f);ftq=1000.0/f.QuadPart;}return q.QuadPart*ftq;}
 static int ft_pct(const FtWin*w,int p){uint64_t a=0;for(int i=0;i<=1000;i++){a+=w->h[i];if(a*100>=w->n*(uint64_t)p)return i;}return 1000;}
 static double ft_dr,ft_dn;static void ft_line(const char*tag,const FtWin*w,double gx,double sw){if(!w->n)return;
- fprintf(ftf,"%s n=%llu avg %.2f p50 %.1f p95 %.1f p99 %.1f max %.1f ms fps %.2f | work avg %.2f max %.1f | late avg %.2f max %.2f | gx %.2f swap %.2f drain %.2f (%.1fx) ms/vi\n",tag,(unsigned long long)w->n,
-  w->sum/w->n,ft_pct(w,50)/10.0,ft_pct(w,95)/10.0,ft_pct(w,99)/10.0,w->max,1000.0*w->n/w->sum,w->wsum/w->n,w->wmax,w->lsum/w->n,w->lmax,gx,sw,gx?ft_dr:0,gx?ft_dn:0);}
+ fprintf(ftf,"%s n=%llu avg %.2f p50 %.1f p95 %.1f p99 %.1f max %.1f ms fps %.2f | work avg %.2f max %.1f | late avg %.2f max %.2f | gx %.2f swap %.2f drain %.2f (%.1fx) render %.2f ms/vi\n",tag,(unsigned long long)w->n,
+  w->sum/w->n,ft_pct(w,50)/10.0,ft_pct(w,95)/10.0,ft_pct(w,99)/10.0,w->max,1000.0*w->n/w->sum,w->wsum/w->n,w->wmax,w->lsum/w->n,w->lmax,gx,sw,gx?ft_dr:0,gx?ft_dn:0,gx?ft_rt:0);}
 static void ft_vi(void){if(fton<0){fton=getenv("TVC_FTSTAT")!=0;if(fton)ftf=fopen("ftstat.txt","w");if(!ftf)fton=0;}if(!fton)return;
  double t=ft_now();if(ft_last>0){double d=t-ft_last,wk=d-ft_wait;int b=(int)(d*10);if(b>1000)b=1000;if(b<0)b=0;
   for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;FtWin*w=&ftw[k];w->h[b]++;w->n++;w->sum+=d;if(d>w->max)w->max=d;w->wsum+=wk;if(wk>w->wmax)w->wmax=wk;}
-  if(ftw[0].n>=600){double gx=(g_gx_tb-ft_gx0)/60750.0/ftw[0].n,sw=(g_swap_tb-ft_sw0)/60750.0/ftw[0].n;ft_dr=(g_gx_drain_tb-ft_dr0)/60750.0/ftw[0].n;ft_dn=(double)(g_gx_drains-ft_dn0)/ftw[0].n;ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;ft_dr0=g_gx_drain_tb;ft_dn0=g_gx_drains;
+  if(ftw[0].n>=600){double gx=(g_gx_tb-ft_gx0)/60750.0/ftw[0].n,sw=(g_swap_tb-ft_sw0)/60750.0/ftw[0].n;ft_rt=(g_gxb-ft_rb0)/60750.0/ftw[0].n;ft_rb0=g_gxb;ft_dr=(g_gx_drain_tb-ft_dr0)/60750.0/ftw[0].n;ft_dn=(double)(g_gx_drains-ft_dn0)/ftw[0].n;ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;ft_dr0=g_gx_drain_tb;ft_dn0=g_gx_drains;
    ft_line("win",&ftw[0],gx,sw);ft_line("all",&ftw[1],0,0);ft_line("fight",&ftw[2],0,0);fflush(ftf);memset(&ftw[0],0,sizeof ftw[0]);}}
  else{ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;}
  ft_last=t;ft_wait=0;}
@@ -134,12 +134,15 @@ void rt_frame_top(struct Ctx*c){frame++;
    resource bookkeeping (LRU order / use stamps of display-list/texture buffers, e.g. 80A7E8E4.., 804E850C, 8053DA2C,
    805614C0) and sometimes the 802Dxxxx cloth/secondary-motion solver (fed by draw-computed matrices), which converge or
    stay confined. TVC_RESIMDRAW=1: resim frames still run the guest draw code (frozen clock, seed restore) but the
-   renderer is a no-op (render.c r_draw/r_flush/r_copy): guest RAM is then bit-identical to normal frames, at ~5x the cost. */
+   renderer is a no-op (render.c r_draw/r_flush/r_copy; split GX forwards nothing): guest RAM is then bit-identical to normal
+   frames. This is the default in netplay (TVC_RESIMDRAW=0 turns it off): the skipped draws leave lasting RAM differences that
+   show up as netplay checksum mismatches after the first rollback (also with the old fully synchronous GX). With split GX a
+   resim frame with draws costs ~5 ms on the test PC (vs ~3.4 ms skipping them). */
 #define SEED_RAND 0x805604B8u
 #define SEED_SND  0x80561510u
 static uint32_t seed_sv[2];uint32_t g_draw_rand_used;   /* stats: sections in which the draw changed the rand seed */
 static int resimdraw=-1;
-int rt_draw_begin(void){if(!g_det)return 0;if(resimdraw<0){const char*e=getenv("TVC_RESIMDRAW");resimdraw=e&&*e!='0';}if(g_resim&&!resimdraw)return 1;
+int rt_draw_begin(void){if(!g_det)return 0;if(resimdraw<0){const char*e=getenv("TVC_RESIMDRAW");resimdraw=e?*e&&*e!='0':g_net;}   /* netplay: draw in resim (bit-identical RAM) */if(g_resim&&!resimdraw)return 1;
  if(!frozen){frozen=1;seed_sv[0]=ld32(SEED_RAND);seed_sv[1]=ld32(SEED_SND);}return 0;}
 void rt_draw_end(void){if(!frozen)return;frozen=0;
  if(ld32(SEED_RAND)!=seed_sv[0]){g_draw_rand_used++;st32(SEED_RAND,seed_sv[0]);}
