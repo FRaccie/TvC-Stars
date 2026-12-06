@@ -47,6 +47,7 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
   uint32_t base=(g_cp[0xA0+k]&0x3FFFFFFFu)|0x80000000u,stride=g_cp[0xB0+k]&0xFFFF;const uint8_t*m=MP(base+idx*stride);{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}if(on&&g_frames==(uint32_t)on){fprintf(stderr,"[xfi] op=%02X idx=%u sz=%u ad=%03X base=%08X stride=%u:",op,idx,sz,ad,base,stride);for(uint32_t i=0;i<sz;i++){uint32_t w=rd32(m+4*i);float f;memcpy(&f,&w,4);fprintf(stderr," %g",f);}fprintf(stderr,"\n");}}
   for(uint32_t i=0;i<sz;i++)if(ad+i<0x1100){uint32_t v=rd32(m+4*i);if(g_xf[ad+i]!=v){r_flush();g_xf[ad+i]=v;g_xf_dirty=1;}}return 5;}
  case 0x40:if(n<9)return 0;if(depth<4)run_dl(rd32(p+1),rd32(p+5),depth);return 9;
+ case 0x01:if(n<9)return 0;{void efb_det_next(uint32_t,uint32_t);efb_det_next(rd32(p+1),rd32(p+5));}return 9;   /* TVC_DET: stamp of the next EFB copy (see wgp_push) */
  case 0x61:if(n<5)return 0;bp_write(rd32(p+1));return 5;
  }
  if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*gx_vtx_size(op&7);if(n<3+sz)return 0;g_draws++;r_draw(op&0xF8,op&7,cnt,p+3);return 3+sz;}
@@ -72,8 +73,33 @@ static DWORD WINAPI gx_thread(LPVOID p){{void rt_game_prio(int);rt_game_prio(0);
   for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);}}
 void gx_start(void){gsync=getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
  HANDLE h=CreateThread(0,0,gx_thread,0,0,0);SetThreadPriority(h,THREAD_PRIORITY_ABOVE_NORMAL);}
-int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{static uint64_t s5;s5=(s5<<8)|((v>>(8*i))&255);if(((s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
- if(gsync){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));gx_parse(b,(uint32_t)sz);return;}
- while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
- for(int i=sz-1;i>=0;i--)gring[(gw_local++)&(RSZ-1)]=(uint8_t)(v>>(8*i));
+/* bytes into the GX FIFO: parsed right away (TVC_SYNCGX) or appended to the render thread's ring */
+static void wgp_out(const uint8_t*b,uint32_t n){if(gsync){gx_parse(b,n);return;}
+ while(gw_local+n-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
+ for(uint32_t i=0;i<n;i++)gring[(gw_local++)&(RSZ-1)]=b[i];
  __atomic_store_n(&gw,gw_local,__ATOMIC_RELEASE);if(gsleep)WakeByAddressSingle((void*)&gw);}
+/* TVC_DET: deterministic EFB-copy stamps. render.c marks each EFB->texture copy by writing a stamp into the first word of
+   the destination in guest RAM (efb_lookup later checks it). Written from the render thread, that store lands at a
+   timing-dependent moment, so two machines (or two runs) with the same input can see different MEM1 (the online
+   desync hash, TVC_HASH) and in the worst case different guest data. In det mode the CPU thread does it instead, when the
+   game writes the copy command to the FIFO: the BP opcode byte (0x61, an 8-bit write) is held until its 32-bit value
+   arrives; for a copy to texture (BP 0x52 without the XFB bit) the stamp (virtual VI number + copy index in that VI) is
+   stored into the destination and a private op 0x01 {stamp, dst} is put in the stream right before the copy command,
+   so the render thread uses the same stamp and doesn't write guest RAM. Copies inside display lists (not seen here) keep
+   the old behaviour. Normal (non-det) mode is unchanged. */
+static int det_held;static uint32_t det_bpm,det_4b;
+static uint32_t det_stamp(void){extern volatile uint32_t g_vi_cnt;static uint32_t lv=~0u,k;uint32_t vi=g_vi_cnt;if(vi!=lv){lv=vi;k=0;}return 0xD0000000u|(vi&0xFFFFFu)<<8|(k++&0xFFu);}
+static int det_copy(uint32_t v,int sz){static const uint8_t bp=0x61;
+ if(det_held){det_held=0;
+  if(sz==4){uint32_t reg=v>>24;
+   if(reg==0xFE)det_bpm=v&0xFFFFFF;
+   else{uint32_t m=det_bpm?det_bpm:0xFFFFFF;det_bpm=0;if(reg==0x4B)det_4b=(det_4b&~m)|(v&m);
+    if(reg==0x52&&!(v&0x4000)){uint32_t dst=(det_4b&0xFFFFFF)<<5,st=det_stamp();void efb_det_announce(uint32_t,uint32_t);
+     st32(dst|0x80000000u,st);efb_det_announce(dst,st);
+     uint8_t b[9]={0x01,(uint8_t)(st>>24),(uint8_t)(st>>16),(uint8_t)(st>>8),(uint8_t)st,(uint8_t)(dst>>24),(uint8_t)(dst>>16),(uint8_t)(dst>>8),(uint8_t)dst};wgp_out(b,9);}}}
+  wgp_out(&bp,1);}
+ if(sz==1&&(v&0xFF)==0x61){det_held=1;return 1;}
+ return 0;}
+int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{static uint64_t s5;s5=(s5<<8)|((v>>(8*i))&255);if(((s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
+ {extern volatile int g_det;if(g_det&&det_copy(v,sz))return;}
+ uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));wgp_out(b,(uint32_t)sz);}
