@@ -305,7 +305,6 @@ for ci in range(0,len(fns),CH):
     for s in fns[ci:ci+CH]:
         if s in HLE and HLE[s][1]!='hook':
             nm,act=HLE[s]
-            if act=='hook': HOOK[s]=nm
             act={'nop':'','ret0':'c->r[3]=0;','ret1':'c->r[3]=1;'}.get(act)
             if act is None: out.append(f'void hle_{nm}(Ctx*c);'); act=f'hle_{nm}(c);'
             out.append(f'void f_{s:08X}(Ctx*c){{{act}}}'); continue
@@ -327,7 +326,10 @@ for ci in range(0,len(fns),CH):
             if nx!=a+4:
                 if a+4 in R_: body.append(f'goto L_{a+4:08X};')
                 else: body.append(f'rt_fallthrough(c,0x{a+4:08X}u);return;')
-        out.append(f'void f_{s:08X}(Ctx*c){{g_lastfn=0x{s:08X}u;\n'+'\n'.join(body)+'\n}')
+        hk=''
+        if s in HLE and HLE[s][1]=='hook':   # 'hook': run the runtime hook first, then the game's own code
+            out.append(f'void hook_{HLE[s][0]}(Ctx*c);'); hk=f'hook_{HLE[s][0]}(c);'
+        out.append(f'void f_{s:08X}(Ctx*c){{g_lastfn=0x{s:08X}u;{hk}\n'+'\n'.join(body)+'\n}')
     fn=f'rc_{ci//CH:03d}.c'; files.append(fn)
     open(os.path.join(OUT,fn),'w').write('\n'.join(out))
 with open(os.path.join(OUT,'funcs.h'),'w') as f:

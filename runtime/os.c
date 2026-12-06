@@ -28,6 +28,7 @@ void fib_switch(void**save,void*sp);void fib_start(void);
 static void teb_stack(uint8_t*lo,uint8_t*hi){NT_TIB*t=(NT_TIB*)NtCurrentTeb();t->StackBase=hi;t->StackLimit=lo;}
 static void fib_new(Th*t,size_t size){uint8_t*m=VirtualAlloc(0,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);if(!m){fprintf(stderr,"fiber stack\n");ExitProcess(4);}
  t->lo=m;t->hi=m+size;uint64_t*sp=(uint64_t*)(t->hi-256);memset(sp,0,256);sp[232/8]=(uint64_t)(void*)fib_start;sp[224/8]=(uint64_t)t;sp[216/8]=(uint64_t)(void*)t->entry;t->sp=sp;}
+static void fib_reset(Th*t){uint64_t*sp=(uint64_t*)(t->hi-256);memset(sp,0,256);sp[232/8]=(uint64_t)(void*)fib_start;sp[224/8]=(uint64_t)t;sp[216/8]=(uint64_t)(void*)t->entry;t->sp=sp;}
 void fiber_main(void*p);
 void fiber_main(void*p){Th*t=p;uint32_t pc=ld32(t->ctx+0x198);rt_call(t->c,pc);rt_call(t->c,t->c->lr);
  fprintf(stderr,"thread fiber returned past exit\n");ExitProcess(3);}
@@ -37,11 +38,15 @@ static void switch_to(int i){if(i==cur)return;int o=cur;cur=i;g_curc=th[i].c;g_c
 void hle_OSSaveContext(Ctx*c){uint32_t x=c->r[3];bind_cur(x);st32(x+4,c->r[1]);st32(x+8,c->r[2]);st32(x+0x34,c->r[13]);st32(x+0x84,c->lr);c->r[3]=0;}
 void hle_OSLoadContext(Ctx*c){uint32_t x=c->r[3];st16(x+0x1A2,ld16(x+0x1A2)&~2u);int i=find(x);
  if(i==cur)return;
- if(i<0){if(nth==64){fprintf(stderr,"too many threads\n");ExitProcess(4);}
+ if(i<0){int re=-1;for(int k=1;k<nth;k++)if(!th[k].ctx&&th[k].lo&&k!=cur){re=k;break;}   /* reuse the stack of a thread the game re-created */
+  if(re>0){i=re;th[i].ctx=x;ctxbind(x,i);memset(th[i].c,0,sizeof(Ctx));load_ctx(th[i].c,x);th[i].entry=fiber_main;fib_reset(&th[i]);fprintf(stderr,"[os] restart thread ctx=%08X pc=%08X in slot %d\n",x,ld32(x+0x198),i);switch_to(i);return;}
+  if(nth==64){fprintf(stderr,"too many threads\n");ExitProcess(4);}
   fprintf(stderr,"[os] new fiber ctx=%08X pc=%08X sp=%08X cur=%d curctx=%08X\n",x,ld32(x+0x198),ld32(x+4),cur,th[cur].ctx);i=nth++;th[i].ctx=x;ctxbind(x,i);th[i].c=_aligned_malloc(sizeof(Ctx),64);memset(th[i].c,0,sizeof(Ctx));load_ctx(th[i].c,x);
   th[i].entry=fiber_main;fib_new(&th[i],2u<<20);}
  switch_to(i);}
-void hook_OSCreateThread(Ctx*c){if(find(c->r[3])!=cur)unbind(c->r[3]);}
+/* OSCreateThread on a context that already ran (the THP player re-creates its threads for every movie): forget the old
+   native thread, so the next OSLoadContext starts it from its new entry point instead of resuming the old one */
+void hook_OSCreateThread(Ctx*c){int fi=find(c->r[3]);if(fi<0||fi==cur)return;unbind(c->r[3]);if(fi>0)th[fi].ctx=0;}
 /* ---- interrupts ---- */
 static int in_irq_[64];
 static uint64_t dec_deadline;static int dec_armed;

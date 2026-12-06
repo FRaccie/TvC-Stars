@@ -57,7 +57,9 @@ static void voice(void){if(W(8)!=1)return;g_ax_voices++;
   for(int i=0;i<N;i++){dst[m][i]+=(smp[i]*v)>>15;v+=d;if(v<0)v=0;if(v>0xFFFF)v=0xFFFF;}W(10+2*m)=(uint16_t)v;}}
 static void process(uint32_t a){int guard=0;while(a&&guard++<256){uint32_t p=pba(a);if(ld16(p+16)!=1){a=(uint32_t)ld16(p)<<16|ld16(p+2);continue;}for(int i=0;i<192;i++)pb[i]=(uint16_t)ld16(p+2*i);
   if(upd<0){int u=detect(pb);if(u>=0&&pb[8]==1){upd=u;fprintf(stderr,"[ax] PB layout: updates block %s\n",u?"present":"absent");}}
-  if(upd>=0){voice();for(int i=0;i<192;i++)st16(p+2*i,pb[i]);}
+  if(upd>=0){voice();   /* write back only what the mixer changes: a full 384-byte write-back raced the CPU and undid its own PB/neighbour updates (gallery THP crash) */
+   static const uint8_t WB[]={8,10,12,14,16,18,20,22,24,26,28,30,32,58,66,67,85,86,87,90,91,92,93,94,99};
+   for(size_t j=0;j<sizeof WB;j++){int i=WB[j],x=i>=53?i+upd-5:i;st16(p+2*x,pb[x]);}}
   a=(uint32_t)pb[0]<<16|pb[1];}}
 static void mixaux(int id,uint32_t vol,uint32_t wr,uint32_t rd){uint32_t w=pba(wr),r=pba(rd);
  for(int i=0;i<N;i++){st32(w+4*i,(uint32_t)auxL[id][i]);st32(w+4*(N+i),(uint32_t)auxR[id][i]);st32(w+4*(2*N+i),(uint32_t)auxS[id][i]);}

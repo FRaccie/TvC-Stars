@@ -105,7 +105,7 @@ static void bind_tex(RDraw*d,int n){if(d->tmask&(1u<<n))return;int b=n<4?n:0x20+
  if(fmt==1&&((w==640&&h==480)||(w==320&&h==240)))bicmask|=1u<<n;else bicmask&=~(1u<<n);
  static const uint8_t wr[4]={0,1,2,1};RSamp s;s.ws=wr[m0&3];s.wt=wr[(m0>>2)&3];s.mag=(m0>>4)&1;s.min=(m0>>7)&1;s.mip=nl<=1?0:mm==1?1:2;
  s.aniso=(nl>1&&s.min&&cfg_aniso>1)?(uint8_t)cfg_aniso:1;s.bias=nl>1?(int8_t)((m0>>9)&255):0;s.minl=nl>1?(uint8_t)(m1&255):0;s.maxl=nl>1?(uint8_t)((m1>>8)&255):0;
- d->tex[n]=id;d->smp[n]=s;d->tmask|=1u<<n;{extern uint32_t g_wfc_tex,g_wfc_seen,g_frames;if(id&&id==g_wfc_tex)g_wfc_seen=g_frames;}}
+ d->tex[n]=id;d->smp[n]=s;d->tmask|=1u<<n;{extern uint32_t g_wfc_tex,g_wfc_seen,g_frames,g_wfc_cnt;if(id&&id==g_wfc_tex){g_wfc_seen=g_frames;g_wfc_cnt++;}}}
 static void get_state(RDraw*d){RState*s=&d->s;uint32_t z=g_bp[0x40];s->zen=z&1;s->zfunc=(z>>1)&7;s->zwrite=(z>>4)&1;
  uint32_t bm=g_bp[0x41];s->cmask=((bm>>3)&1)|((bm>>4)&1)<<1;
  {int pf=g_bp[0x43]&7,da=pf==1;uint32_t dc=g_bp[0x42];int cda=(dc>>8)&1;int bs=BF_ONE,bd=BF_ZERO,eq=0;
@@ -210,7 +210,7 @@ void r_flush(void){if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;u
 /* ---------- EFB copy / present ---------- */
 typedef struct{uint32_t addr,stamp,tex;}EC;static EC ec[256];static uint32_t ec_n,ec_stamp=0xEFB00000u;
 uint32_t efb_lookup(uint32_t addr){addr&=0x1FFFFFFF;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==addr&&ld32(addr|0x80000000u)==ec[i].stamp)return ec[i].tex;return 0;}
-uint32_t g_wfc_seen;uint32_t g_ndraw;uint64_t g_gxb;uint32_t g_texnew,g_texpx,g_ncopy;
+uint32_t g_wfc_seen,g_wfc_cnt;uint32_t g_ndraw;uint64_t g_gxb;uint32_t g_texnew,g_texpx,g_ncopy;
 static void efb_to_tex(void){g_ncopy++;uint32_t s=g_bp[0x49],d=g_bp[0x4A],dst=(g_bp[0x4B]&0xFFFFFF)<<5;int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
  EC*e=0;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){e=&ec[i];break;}if(!e)e=&ec[ec_n++&255];
  uint32_t v=g_bp[0x52];int tf=(int)(((v>>4)&7)|((v>>3)&1)<<3),pf=(int)(g_bp[0x43]&7),intens=(v>>15)&1,noalpha=(pf!=1)||tf==4;
