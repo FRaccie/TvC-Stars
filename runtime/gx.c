@@ -75,12 +75,12 @@ static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
 #define RSZ (32u<<20)
 #include <synchapi.h>
 static volatile int gsleep,cwait;static uint8_t*gring;static volatile uint64_t gw,gr;static uint64_t gw_local;static int gsync;
-void r_init(void);
+void r_init(void);void r_swap_deferred(void);
 static DWORD WINAPI gx_thread(LPVOID p){(void)p;r_init();static uint8_t tmp[16384];int idle=0;
  for(;;){uint64_t w=__atomic_load_n(&gw,__ATOMIC_ACQUIRE),r=gr;
   if(w==r){if(++idle<2000){YieldProcessor();continue;}gsleep=1;if(__atomic_load_n(&gw,__ATOMIC_ACQUIRE)==r){uint64_t cw=r;WaitOnAddress((volatile void*)&gw,&cw,sizeof cw,4);}gsleep=0;continue;}idle=0;
   uint32_t n=(uint32_t)(w-r);if(n>sizeof tmp)n=sizeof tmp;if(n>sizeof fifo-fl-64)n=(uint32_t)(sizeof fifo-fl-64);
-  for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);if(cwait)WakeByAddressAll((void*)&gr);}}
+  for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);if(cwait)WakeByAddressAll((void*)&gr);if(gsplit)r_swap_deferred();}}
 /* ---- split det GX (det mode default; TVC_DETSYNCGX=1 keeps everything on the CPU thread) ----
    The CPU thread parses the FIFO into shadow registers (s_cp/s_bp/s_xf/s_tevr): command boundaries, PE finish/token
    status + interrupts and the EFB-copy stamp written into guest RAM all happen there, at the same FIFO write and virtual
