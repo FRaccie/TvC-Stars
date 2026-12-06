@@ -39,18 +39,20 @@ uint32_t g_dl_hit,g_dl_miss;static uint32_t g_dl_addr;static const uint8_t*g_dl_
 /* Display lists are copied when the game issues the call (CPU thread, wgp_push) and replayed from the copy: the GX thread runs
    behind the CPU, and by then the game may already be rewriting that memory (stale VAT/VCD -> desync -> garbage -> GPU reset). */
 typedef struct{uint64_t pos;uint32_t addr,size;uint8_t*data;}DLC;static DLC dlq[1024];static volatile uint32_t dqw,dqr;static uint64_t g_abs,g_cur;
+typedef struct{uint8_t reg,depth;uint32_t v,dl,fr;uint64_t pos;}VW;static VW vw[16];static uint32_t vwn;   /* recent VAT0/VCD writes (desync diagnostics) */
 static const uint8_t*dl_copy(uint32_t addr,uint32_t size){const uint8_t*r=0;
  while(dqr!=__atomic_load_n(&dqw,__ATOMIC_ACQUIRE)){DLC*d=&dlq[dqr&1023];if(d->pos>g_cur)break;
   if(d->pos==g_cur&&d->addr==addr&&d->size==size){r=d->data;break;}free(d->data);__atomic_store_n(&dqr,dqr+1,__ATOMIC_RELEASE);}return r;}
 static void dl_done(const uint8_t*r){if(r){free(dlq[dqr&1023].data);__atomic_store_n(&dqr,dqr+1,__ATOMIC_RELEASE);}}
-static void run_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*cp=depth==0?dl_copy(addr,size):0;const uint8_t*p=cp?cp:MP(addr&0x3FFFFFFFu|0x80000000u);uint32_t o=0;if(depth==0){if(cp)g_dl_hit++;else g_dl_miss++;}uint32_t sa=g_dl_addr;const uint8_t*sp=g_dl_p;g_dl_addr=addr;g_dl_p=p;
+static void run_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*cp=depth==0?dl_copy(addr,size):0;const uint8_t*p=cp?cp:MP(addr&0x3FFFFFFFu|0x80000000u);uint32_t o=0;if(depth==0){if(cp)g_dl_hit++;else{g_dl_miss++;if(g_dl_miss<=6)fprintf(stderr,"[gx] dl from memory %08X+%X frame %u\n",addr,size,g_frames);}}uint32_t sa=g_dl_addr;const uint8_t*sp=g_dl_p;g_dl_addr=addr;g_dl_p=p;
  while(o<size){uint32_t k=cmd(p+o,size-o,depth+1);if(!k)break;o+=k;}g_dl_addr=sa;g_dl_p=sp;dl_done(cp);}
 typedef struct{uint8_t op,depth;uint16_t cnt;uint32_t vsz,lo,hi,a,b,c;uint8_t by[12];}HC;static HC hc[24];static uint32_t hn;   /* recent commands, dumped at the first desync */
 static void hc_add(const uint8_t*p,uint32_t n,int depth,uint32_t cnt,uint32_t vsz){HC*h=&hc[hn++%24];h->op=p[0];h->depth=(uint8_t)depth;h->cnt=(uint16_t)cnt;h->vsz=vsz;int f=p[0]&7;h->lo=g_cp[0x50];h->hi=g_cp[0x60];h->a=g_cp[0x70+f];h->b=g_cp[0x80+f];h->c=g_cp[0x90+f];for(int i=0;i<12;i++)h->by[i]=i<(int)n?p[i]:0;}
+static int op_ok(uint8_t o){return o==0||o==0x08||o==0x10||o==0x20||o==0x28||o==0x30||o==0x38||o==0x40||o==0x48||o==0x61||(o>=0x80&&o<0xC0);}
 static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];if(op&&op!=0x48&&(op<0x80||op>=0xC0))hc_add(p,n,depth,0,0);
  switch(op){
  case 0x00:case 0x48:return 1;
- case 0x08:if(n<6)return 0;{uint32_t v=rd32(p+2);if(g_cp[p[1]]!=v){r_flush();g_cp[p[1]]=v;}}return 6;
+ case 0x08:if(n<6)return 0;{uint32_t v=rd32(p+2);if(p[1]==0x70||p[1]==0x50){VW*w=&vw[vwn++%16];w->reg=p[1];w->v=v;w->depth=depth;w->dl=g_dl_addr;w->fr=g_frames;w->pos=depth?0:g_cur;}if(g_cp[p[1]]!=v){r_flush();g_cp[p[1]]=v;}}return 6;
  case 0x10:{if(n<5)return 0;uint32_t h=rd32(p+1),cnt=(h>>16)+1,ad=h&0xFFFF;if(n<5+cnt*4)return 0;
   for(uint32_t i=0;i<cnt;i++)if(ad+i<0x1100){uint32_t v=rd32(p+5+4*i);if(g_xf[ad+i]!=v){r_flush();g_xf[ad+i]=v;g_xf_dirty=1;}}return 5+cnt*4;}
  case 0x20:case 0x28:case 0x30:case 0x38:{if(n<5)return 0;uint32_t h=rd32(p+1),idx=h>>16,sz=((h>>12)&15)+1,ad=h&0xFFF,k=12+((op-0x20)>>3);
@@ -59,8 +61,14 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];if(op&
  case 0x40:if(n<9)return 0;if(depth<4)run_dl(rd32(p+1),rd32(p+5),depth);return 9;
  case 0x61:if(n<5)return 0;bp_write(rd32(p+1));return 5;
  }
- if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],vs=(uint32_t)gx_vtx_size(op&7),sz=cnt*vs;if(n<3+sz)return 0;hc_add(p,n,depth,cnt,vs);g_draws++;r_draw(op&0xF8,op&7,cnt,p+3);return 3+sz;}
+ if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],vs=(uint32_t)gx_vtx_size(op&7),sz=cnt*vs;if(n<3+sz)return 0;int f=op&7;
+  /* safety net: the byte after a draw must be a command; if not, the format registers don't match the data (seen: a fullscreen
+     flash quad sent as XYZ f32 while VAT0 said XY s16). Use another format whose size keeps the stream aligned. */
+  if(depth==0&&cnt&&n>3+sz&&!op_ok(p[3+sz]))for(int g=0;g<8;g++){if(g==f)continue;uint32_t s2=cnt*(uint32_t)gx_vtx_size(g);if(s2!=sz&&n>3+s2&&op_ok(p[3+s2])){
+   static int nl;if(nl++<8)fprintf(stderr,"[gx] draw %02X x%u: fmt %d size %u misaligned, using fmt %d size %u (frame %u)\n",op,cnt,f,vs,g,s2/cnt,g_frames);f=g;sz=s2;vs=s2/cnt;break;}}
+  hc_add(p,n,depth,cnt,vs);g_draws++;r_draw(op&0xF8,f,cnt,p+3);return 3+sz;}
  /* garbage: inside a display list stop the list (continuing byte by byte turns data into huge bogus draws that can hang the GPU) */
+ {static int dv;if(!dv++){for(uint32_t i=vwn>16?vwn-16:0;i<vwn;i++){VW*w=&vw[i%16];fprintf(stderr,"[gxv] cp %02X = %08X depth %u dl %08X frame %u pos %llu\n",w->reg,w->v,w->depth,w->dl,w->fr,(unsigned long long)w->pos);}fprintf(stderr,"[gxv] now pos %llu frame %u\n",(unsigned long long)g_cur,g_frames);}}
  {static int dumped;if(!dumped++)for(uint32_t i=hn>24?hn-24:0;i<hn;i++){HC*h=&hc[i%24];fprintf(stderr,"[gxh] op %02X d%u cnt %u vsz %u vcd %X/%X vat %08X %08X %08X :",h->op,h->depth,h->cnt,h->vsz,h->lo,h->hi,h->a,h->b,h->c);for(int j=0;j<12;j++)fprintf(stderr," %02X",h->by[j]);fprintf(stderr,"\n");}}
  static int warned;if(warned++<16){fprintf(stderr,"[gx] unknown opcode %02X depth %d dl %08X+%X frame %u:",op,depth,g_dl_addr,depth?(uint32_t)(p-g_dl_p):0,g_frames);for(int i=0;i<16&&i<(int)n;i++)fprintf(stderr," %02X",p[i]);fprintf(stderr,"\n");}
  return depth?0:1;}
