@@ -69,6 +69,8 @@ static FILE*hf;static uint32_t frame;
 void state_frame_top(Ctx*c);
 void rt_frame_top(struct Ctx*c){frame++;
  state_frame_top(c);
+ {static long long dumpvi=-2;if(dumpvi==-2){const char*e=getenv("TVC_DUMPVI");dumpvi=e?atoll(e):-1;}   /* RE aid: dump MEM1 once at virtual VI >= TVC_DUMPVI */
+  if(dumpvi>=0&&vi_no>=(uint64_t)dumpvi){FILE*f=fopen("mem1.bin","wb");if(f){fwrite(MP(0x80000000u),1,0x01800000,f);fclose(f);}dumpvi=-1;}}
  if(!hashon)return;if(!hf){hf=fopen("dethash.txt","w");if(!hf){hashon=0;return;}}
  uint64_t tot=0,ch[88];for(int i=0;i<88;i++){uint32_t base=i<24?0x80000000u+i*0x100000u:0x90000000u+(i-24)*0x100000u;ch[i]=hchunk(MP(base),0x100000);tot=tot*0x100000001B3ull^ch[i];}
  fprintf(hf,"f=%u vi=%u vt=%llu polls=%llu mode=%d sub=%d h=%016llx |",frame,g_vi_cnt,(unsigned long long)vt,(unsigned long long)(polls-frame_polls),
