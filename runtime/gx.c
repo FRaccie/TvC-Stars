@@ -48,7 +48,13 @@ static void run_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*cp=depth
  while(o<size){uint32_t k=cmd(p+o,size-o,depth+1);if(!k)break;o+=k;}g_dl_addr=sa;g_dl_p=sp;dl_done(cp);}
 typedef struct{uint8_t op,depth;uint16_t cnt;uint32_t vsz,lo,hi,a,b,c;uint8_t by[12];}HC;static HC hc[24];static uint32_t hn;   /* recent commands, dumped at the first desync */
 static void hc_add(const uint8_t*p,uint32_t n,int depth,uint32_t cnt,uint32_t vsz){HC*h=&hc[hn++%24];h->op=p[0];h->depth=(uint8_t)depth;h->cnt=(uint16_t)cnt;h->vsz=vsz;int f=p[0]&7;h->lo=g_cp[0x50];h->hi=g_cp[0x60];h->a=g_cp[0x70+f];h->b=g_cp[0x80+f];h->c=g_cp[0x90+f];for(int i=0;i<12;i++)h->by[i]=i<(int)n?p[i]:0;}
+static int g_gx_force;uint32_t g_gx_forced;static int gsync;
 static int op_ok(uint8_t o){return o==0||o==0x08||o==0x10||o==0x20||o==0x28||o==0x30||o==0x38||o==0x40||o==0x48||o==0x61||(o>=0x80&&o<0xC0);}
+/* lookahead: how many commands parse cleanly from p (NOP padding not counted); -1 = garbage found. Stops at the buffer end. */
+static int run_ok(const uint8_t*p,uint32_t n,int maxc){uint32_t o=0;int c=0;while(o<n&&c<maxc){uint8_t q=p[o];uint32_t k;
+  if(q==0||q==0x48){o++;continue;}
+  if(q==0x08)k=6;else if(q==0x10){if(o+5>n)break;k=5+((rd32(p+o+1)>>16)+1)*4;}else if(q==0x20||q==0x28||q==0x30||q==0x38||q==0x61)k=5;else if(q==0x40)k=9;
+  else if(q>=0x80&&q<0xC0){if(o+3>n)break;k=3+((uint32_t)p[o+1]<<8|p[o+2])*(uint32_t)gx_vtx_size(q&7);}else return -1;o+=k;c++;}return c;}
 static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];if(op&&op!=0x48&&(op<0x80||op>=0xC0))hc_add(p,n,depth,0,0);
  switch(op){
  case 0x00:case 0x48:return 1;
@@ -62,10 +68,14 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];if(op&
  case 0x61:if(n<5)return 0;bp_write(rd32(p+1));return 5;
  }
  if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],vs=(uint32_t)gx_vtx_size(op&7),sz=cnt*vs;if(n<3+sz)return 0;int f=op&7;
+  if(depth==0&&n==3+sz&&!g_gx_force&&!gsync)return 0;   /* wait for the next byte so the alignment check below can run (gx_thread forces it when idle) */
   /* safety net: the byte after a draw must be a command; if not, the format registers don't match the data (seen: a fullscreen
      flash quad sent as XYZ f32 while VAT0 said XY s16). Use another format whose size keeps the stream aligned. */
-  if(depth==0&&cnt&&n>3+sz&&!op_ok(p[3+sz]))for(int g=0;g<8;g++){if(g==f)continue;uint32_t s2=cnt*(uint32_t)gx_vtx_size(g);if(s2!=sz&&n>3+s2&&op_ok(p[3+s2])){
-   static int nl;if(nl++<8)fprintf(stderr,"[gx] draw %02X x%u: fmt %d size %u misaligned, using fmt %d size %u (frame %u)\n",op,cnt,f,vs,g,s2/cnt,g_frames);f=g;sz=s2;vs=s2/cnt;break;}}
+  if(depth==0&&cnt&&n>3+sz&&run_ok(p+3+sz,n-3-sz,1)<0){int bg=-1,bs=0,more=0;uint32_t bsz=0;
+   for(int g=0;g<8;g++){uint32_t s2=cnt*(uint32_t)gx_vtx_size(g);if(s2==sz)continue;if(n<3+s2){more=1;continue;}int r=run_ok(p+3+s2,n-3-s2,8)+1;if(r>bs){bs=r;bg=g;bsz=s2;}}
+   if(more&&!g_gx_force)return 0;   /* a candidate needs bytes that have not arrived yet */
+   static int nl;if(nl++<40)fprintf(stderr,"[gx] draw %02X x%u: fmt %d size %u misaligned -> %s fmt %d size %u, %d cmds ok (frame %u)\n",op,cnt,f,vs,bg>=0?"using":"no fix",bg,bg>=0?bsz/cnt:0,bs,g_frames);
+   if(bg>=0){f=bg;sz=bsz;vs=bsz/cnt;}}
   hc_add(p,n,depth,cnt,vs);g_draws++;r_draw(op&0xF8,f,cnt,p+3);return 3+sz;}
  /* garbage: inside a display list stop the list (continuing byte by byte turns data into huge bogus draws that can hang the GPU) */
  {static int dv;if(!dv++){for(uint32_t i=vwn>16?vwn-16:0;i<vwn;i++){VW*w=&vw[i%16];fprintf(stderr,"[gxv] cp %02X = %08X depth %u dl %08X frame %u pos %llu\n",w->reg,w->v,w->depth,w->dl,w->fr,(unsigned long long)w->pos);}fprintf(stderr,"[gxv] now pos %llu frame %u\n",(unsigned long long)g_cur,g_frames);}}
@@ -84,11 +94,12 @@ static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
 #include <windows.h>
 #define RSZ (32u<<20)
 #include <synchapi.h>
-static volatile int gsleep;static uint8_t*gring;static volatile uint64_t gw,gr;static uint64_t gw_local;static int gsync;
+static volatile int gsleep;static uint8_t*gring;static volatile uint64_t gw,gr;static uint64_t gw_local;
 void r_init(void);
 static DWORD WINAPI gx_thread(LPVOID p){{void rt_game_prio(int);rt_game_prio(0);}(void)p;r_init();static uint8_t tmp[16384];int idle=0;
  for(;;){uint64_t w=__atomic_load_n(&gw,__ATOMIC_ACQUIRE),r=gr;
-  if(w==r){if(++idle<2000){YieldProcessor();continue;}gsleep=1;if(__atomic_load_n(&gw,__ATOMIC_ACQUIRE)==r){uint64_t cw=r;WaitOnAddress((volatile void*)&gw,&cw,sizeof cw,4);}gsleep=0;continue;}idle=0;
+  if(w==r){if(++idle<2000){YieldProcessor();continue;}gsleep=1;if(__atomic_load_n(&gw,__ATOMIC_ACQUIRE)==r){uint64_t cw=r;WaitOnAddress((volatile void*)&gw,&cw,sizeof cw,4);}gsleep=0;
+  if(fl&&__atomic_load_n(&gw,__ATOMIC_ACQUIRE)==r){g_gx_forced++;g_gx_force=1;gx_parse(tmp,0);g_gx_force=0;}   /* 4 ms with no new data: stop waiting for a lookahead byte */continue;}idle=0;
   uint32_t n=(uint32_t)(w-r);if(n>sizeof tmp)n=sizeof tmp;if(n>sizeof fifo-fl-64)n=(uint32_t)(sizeof fifo-fl-64);
   for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);}}
 void gx_start(void){gsync=getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);

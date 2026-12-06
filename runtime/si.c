@@ -118,12 +118,12 @@ static uint32_t si_r_(uint32_t r){r&=0xFF;
     if(rb>0&&g_gframe>300){int st_save(uint32_t);void st_load(uint32_t);int st_have(uint32_t);extern uint64_t g_st_save_tb,g_st_load_tb;extern uint32_t g_st_pages;
      st_save(g_gframe);if(g_gframe%30==0&&g_gframe>last&&st_have(g_gframe-rb)){last=g_gframe;if(g_gframe%600==0)fprintf(stderr,"[rb] f=%u pages=%u save %.3f ms/f load %.3f ms\n",g_gframe,g_st_pages,g_st_save_tb/60.75e3/600,g_st_load_tb/60.75e3/20),g_st_save_tb=g_st_load_tb=0;st_load(g_gframe-rb);}}}
    {static int gt=-2;if(gt==-2){const char*e=getenv("TVC_GXTEST");gt=e?atoi(e):-1;}   /* inject the logged freeze pattern: flash quad XYZ f32 sent with a format saying XY s16 */
-    if(gt>0&&(int)g_gframe%gt==0){void wgp_push(uint32_t,int);void gx_drain(void);extern uint32_t g_cp[256];gx_drain();uint32_t lo=g_cp[0x50],hi=g_cp[0x60],v7=g_cp[0x77],v6=g_cp[0x76];
+    if(gt>0&&(int)g_gframe%gt==0){void wgp_push(uint32_t,int);void gx_drain(void);extern uint32_t g_cp[256];gx_drain();uint32_t lo=g_cp[0x50],hi=g_cp[0x60],v7=g_cp[0x77],v6=g_cp[0x76],v0=g_cp[0x70];
      #define CPW(r,v) wgp_push(0x08,1),wgp_push(r,1),wgp_push(v,4)
-     CPW(0x50,0x2200);CPW(0x60,0);CPW(0x77,0x41377006);CPW(0x76,0x41377009);
-     wgp_push(0x87,1);wgp_push(4,2);const uint32_t q[4][4]={{0,0,0,0xFFFFFF20},{0x44200000,0,0,0xFFFFFF20},{0x44200000,0x43F00000,0,0xFFFFFF20},{0,0x43F00000,0,0xFFFFFF20}};
+     CPW(0x50,0x2200);CPW(0x60,0);CPW(0x70,0x41377006);CPW(0x77,0x41377008);CPW(0x76,0x41377009);
+     wgp_push(0x80,1);wgp_push(4,2);const uint32_t q[4][4]={{0,0,0,0xFFFFFF20},{0x44200000,0,0,0xFFFFFF20},{0x44200000,0x43F00000,0,0xFFFFFF20},{0,0x43F00000,0,0xFFFFFF20}};
      for(int i=0;i<4;i++)for(int j=0;j<4;j++)wgp_push(q[i][j],4);
-     CPW(0x50,lo);CPW(0x60,hi);CPW(0x77,v7);CPW(0x76,v6);
+     CPW(0x50,lo);CPW(0x60,hi);CPW(0x77,v7);CPW(0x76,v6);CPW(0x70,v0);
      #undef CPW
      fprintf(stderr,"[gxtest] injected at f=%u\n",g_gframe);}}
    {static int sa=-2,la,done;if(sa==-2){const char*e=getenv("TVC_STTEST");sa=-1;if(e)sscanf(e,"%d,%d",&sa,&la);}   /* TVC_STTEST=save,load: snapshot test */
