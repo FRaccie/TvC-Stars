@@ -155,10 +155,10 @@ static void finish_install() {
         reg_set(k, L"InstallLocation", dest); reg_set(k, L"DisplayIcon", dest + L"\\TvC_Stars\\tvc.exe"); reg_set(k, L"UninstallString", L"\"" + stub + L"\" /uninstall"); reg_set(k, L"URLInfoAbout", URL_GH);
         DWORD one = 1; RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (BYTE*)&one, 4); RegSetValueExW(k, L"NoRepair", 0, REG_DWORD, (BYTE*)&one, 4); RegCloseKey(k); }
     wstring desk = known(FOLDERID_Desktop), sm = known(FOLDERID_Programs) + L"\\TvC Stars", out = dest + L"\\TvC_Stars", ico = out + L"\\tvc.exe";
-    for (const wchar_t* old : {L"TvC Stars - Preparar.lnk", L"TvC Stars - Jugar.lnk", L"TvC Stars - Online.lnk"}) DeleteFileW((desk + L"\\" + old).c_str());
-    CreateDirectoryW(sm.c_str(), 0);
-    shortcut(desk + L"\\TvC Stars.lnk", out + L"\\Jugar.bat", out, L"", ico); shortcut(desk + L"\\TvC Stars Online.lnk", out + L"\\Jugar_online.bat", out, L"", ico);
-    shortcut(sm + L"\\TvC Stars.lnk", out + L"\\Jugar.bat", out, L"", ico); shortcut(sm + L"\\TvC Stars Online.lnk", out + L"\\Jugar_online.bat", out, L"", ico);
+    for (const wchar_t* old : {L"TvC Stars - Preparar.lnk", L"TvC Stars - Jugar.lnk", L"TvC Stars - Online.lnk", L"TvC Stars Online.lnk"}) DeleteFileW((desk + L"\\" + old).c_str());
+    CreateDirectoryW(sm.c_str(), 0); DeleteFileW((sm + L"\\TvC Stars Online.lnk").c_str());   // online is now a main-menu option
+    shortcut(desk + L"\\TvC Stars.lnk", out + L"\\Jugar.bat", out, L"", ico);
+    shortcut(sm + L"\\TvC Stars.lnk", out + L"\\Jugar.bat", out, L"", ico);
     shortcut(sm + L"\\Actualizar o desinstalar TvC Stars.lnk", stub, dest, L"", stub);
     inst_dir = dest; inst_ver = VER;
 }
