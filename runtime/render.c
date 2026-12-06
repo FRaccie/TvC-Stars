@@ -44,8 +44,9 @@ static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAd
  typedef LONG(APIENTRY*FO)(OAH*);typedef LONG(APIENTRY*FW)(WVB*);HMODULE m=GetModuleHandleA("gdi32.dll");FO fo=(FO)GetProcAddress(m,"D3DKMTOpenAdapterFromHdc");FW fw=(FW)GetProcAddress(m,"D3DKMTWaitForVerticalBlankEvent");
  if(!fo||!fw)return 0;OAH o;memset(&o,0,sizeof o);o.hDc=GetDC(0);if(fo(&o)!=0)return 0;WVB w={o.hAdapter,0,o.src};
  SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);int n=0;for(;;){if(!vs_k||fw(&w)!=0){g_vi_ext=0;Sleep(5);continue;}g_vi_ext=1;if(++n>=vs_k){n=0;InterlockedExchange(&g_vi_req,1);{static int nv;static uint64_t t0;uint64_t rt_tb(void);uint64_t t=rt_tb();if(!t0)t0=t;if(++nv==240){double sec=(t-t0)/60750000.0;if(sec<3.88||sec>4.12){vs_k=0;g_vi_ext=0;fprintf(stderr,"[pace] vblank clock gives %.1f VI/s: using the internal timer\n",240/sec);return 0;}nv=0;t0=t;}}}}}
-/* waitable high-resolution timer to ~0.7 ms before the target, then spin */
-static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static HANDLE tm;static int init,old;if(!init){init=1;old=getenv("TVC_NEWPACE")==0;if(!old)tm=CreateWaitableTimerExW(0,0,0x2,0x1F0003);}
+/* waitable high-resolution timer to ~0.7 ms before the target, then spin (default; TVC_OLDPACE: the old Sleep(1) loop, which can
+   overshoot 1-2 ms under load and rounds up to 15.6 ms when Windows throttles the timer of a background window) */
+static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static HANDLE tm;static int init,old;if(!init){init=1;old=getenv("TVC_OLDPACE")!=0;if(!old)tm=CreateWaitableTimerExW(0,0,0x2,0x1F0003);}
  uint64_t t=rt_tb();if(old||!tm){while((int64_t)(tgt-t)>2*60750){Sleep(1);t=rt_tb();}}
  else if((int64_t)(tgt-t)>42525){LARGE_INTEGER d;d.QuadPart=-(LONGLONG)(((tgt-t)-42525)*10000000ull/60750000ull);if(SetWaitableTimer(tm,&d,0,0,0,0))WaitForSingleObject(tm,INFINITE);}
  while(rt_tb()<tgt)YieldProcessor();}
