@@ -160,8 +160,28 @@ s1=malloc(0x05800000);s2=malloc(0x05800000);o=fopen("statetest.txt","w");base=N;
   "draw sections that changed the rand seed (restored): %u; OS idles inside draw sections: %u\n",nn?nsum/nn:0,nmax,nn,rn?rsum/rn:0,rmax,rn,g_draw_rand_used-rand0,det_idle_frozen());fflush(o);}
  fm++;prev_resim=g_resim;t_end=now_ms();}
 
+/* ---- TVC_PERFSTAT=N (measurement aid): CPU cost of fight frames. Skips the first 120 fight frames, then measures N frames
+   (frame-top to frame-top: wall time and CPU-thread time from QueryThreadCycleTime), writes perfstat.txt and exits.
+   TVC_PERFSTAT_SAVE=1 also does a state_save() every frame (as netplay does) and reports its cost separately. ---- */
+#include <intrin.h>
+static int dcmp(const void*a,const void*b){double x=*(const double*)a,y=*(const double*)b;return x<y?-1:x>y;}
+static void perf_report(const char*nm,double*v,int n,FILE*o){double s=0;for(int i=0;i<n;i++)s+=v[i];qsort(v,n,sizeof*v,dcmp);
+ fprintf(o,"%-10s avg %7.3f  med %7.3f  p10 %7.3f  p90 %7.3f  p99 %7.3f ms\n",nm,s/n,v[n/2],v[n/10],v[n*9/10],v[n*99/100]);}
+static void perf_frame(void){static int n=-1,save,fm,k;static double*wall,*cpu,*sv;static uint64_t q0,c0,t0,qs,ts;static LARGE_INTEGER qf;
+ if(n<0){const char*e=getenv("TVC_PERFSTAT");n=e?atoi(e):0;save=getenv("TVC_PERFSTAT_SAVE")!=0;if(n>0){wall=malloc(n*8);cpu=malloc(n*8);sv=malloc(n*8);QueryPerformanceFrequency(&qf);}}
+ if(n<=0||ld32(0x80478594u)!=2)return;
+ LARGE_INTEGER q;QueryPerformanceCounter(&q);uint64_t cy;QueryThreadCycleTime(GetCurrentThread(),&cy);uint64_t t=__rdtsc();
+ if(fm==120){qs=q.QuadPart;ts=t;}
+ if(fm>120&&k<n){wall[k]=(q.QuadPart-q0)*1000.0/qf.QuadPart;cpu[k]=(double)(cy-c0);sv[k]=0;k++;}   /* frame cost, save excluded */
+ fm++;
+ if(save){uint64_t a=__rdtsc();state_save();uint64_t b=__rdtsc();if(fm>121&&k>0)sv[k-1]=(double)(b-a);}
+ if(k==n){double tscms=(double)(t-ts)/((q.QuadPart-qs)*1000.0/qf.QuadPart);for(int i=0;i<n;i++){cpu[i]/=tscms;sv[i]/=tscms;}
+  FILE*o=fopen("perfstat.txt","w");if(o){fprintf(o,"fight frames %d (after 120 warmup), tsc %.0f MHz\n",n,tscms/1000);perf_report("wall",wall,n,o);perf_report("cpu",cpu,n,o);if(save)perf_report("save",sv,n,o);fclose(o);}
+  _flushall();TerminateProcess(GetCurrentProcess(),0);}
+ QueryPerformanceCounter(&q);QueryThreadCycleTime(GetCurrentThread(),&cy);q0=q.QuadPart;c0=cy;(void)t0;}
 void synctest_frame_top(Ctx*c);
 void state_frame_top(Ctx*c){(void)c;
+ perf_frame();
  synctest_frame_top(c);
  static int on=-1,N,K;if(on<0){const char*st=getenv("TVC_STATETEST");on=st?(atoi(st)==2?3:1):getenv("TVC_STATEPROF")?2:0;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):30;if(K>=STATE_SLOTS)K=STATE_SLOTS-2;}
  if(!on||ld32(0x80478594u)!=2){if(on==3)g_resim=0;return;}
