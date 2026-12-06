@@ -1,4 +1,5 @@
 #include "ppc.h"
+#include "region.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>
@@ -59,7 +60,7 @@ static uint32_t load_dol(const char*path){FILE*f=fopen(path,"rb");if(!f)fatal("c
 uint32_t e=be(d+224);free(d);return e;}
 Ctx*g_mainc;extern uint32_t g_dec_sets,g_dec_fires;extern uint32_t g_wgp_bytes,g_frames,g_draws;extern Ctx*g_curc;extern int g_curfi;uint32_t hw_intsr(void);uint32_t g_ipc_ctrl_dbg(void);
 static DWORD WINAPI wd(LPVOID p){(void)p;static uint32_t ka[4096],kn[4096];for(;;){memset(ka,0,sizeof ka);memset(kn,0,sizeof kn);
- for(int t=0;t<2000;t++){Sleep(1);uint32_t f=(getenv("WD_LR")&&g_curc)?g_curc->lr:g_lastfn,h=(f*2654435761u)>>20;for(int j=0;j<4096;j++){uint32_t k=(h+j)&4095;if(ka[k]==f||!ka[k]){ka[k]=f;kn[k]++;break;}}}
+ for(int t=0;t<2000;t++){Sleep(1);{static int ml=-1;static uint32_t lm=~0u,ls=~0u;if(ml<0)ml=getenv("TVC_MODELOG")!=0;if(ml&&g_frames){uint32_t m=ld32(g_region->mode+0x14),s=ld32(g_region->mode+0x18);if(m!=lm||s!=ls){lm=m;ls=s;fprintf(stderr,"[mode] %u/%u frames=%u\n",m,s,g_frames);}}}uint32_t f=(getenv("WD_LR")&&g_curc)?g_curc->lr:g_lastfn,h=(f*2654435761u)>>20;for(int j=0;j<4096;j++){uint32_t k=(h+j)&4095;if(ka[k]==f||!ka[k]){ka[k]=f;kn[k]++;break;}}}
  {extern HANDLE g_cpu_th;static ULONGLONG lc;static DWORD lw;ULONG64 cy;FILETIME a1,a2,k,u;GetThreadTimes(g_cpu_th,&a1,&a2,&k,&u);ULONGLONG c=((ULONGLONG)u.dwHighDateTime<<32|u.dwLowDateTime)+((ULONGLONG)k.dwHighDateTime<<32|k.dwLowDateTime);DWORD w=GetTickCount();if(lw){static ULONGLONG lp;FILETIME b1,b2,pk,pu;GetProcessTimes(GetCurrentProcess(),&b1,&b2,&pk,&pu);ULONGLONG pc=((ULONGLONG)pu.dwHighDateTime<<32|pu.dwLowDateTime)+((ULONGLONG)pk.dwHighDateTime<<32|pk.dwLowDateTime);fprintf(stderr,"[cpu] busy %.0f%% process %.0f%%\n",(c-lc)/100.0/(double)(w-lw),(pc-lp)/100.0/(double)(w-lw));lp=pc;}lc=c;lw=w;(void)cy;}{void ipc_dump(void);ipc_dump();void os_dec_dump(void);if(getenv("TVC_DECLOG"))os_dec_dump();}fprintf(stderr,"[wd] fiber %d lr=%08X intsr=%X ipc=%X gx=%uKB frames=%u draws=%u dec=%u/%u top:",g_curfi,g_curc?g_curc->lr:0,hw_intsr(),g_ipc_ctrl_dbg(),g_wgp_bytes>>10,g_frames,g_draws,g_dec_sets,g_dec_fires);
  {static int nt=-1;if(nt<0){const char*e=getenv("WD_TOP");nt=e?atoi(e):6;}for(int r=0;r<nt;r++){int bi=0;for(int k=1;k<4096;k++)if(kn[k]>kn[bi])bi=k;if(!kn[bi])break;fprintf(stderr," %08X:%u",ka[bi],kn[bi]);kn[bi]=0;}}fprintf(stderr,"\n");if(getenv("TVC_DUMP")){void os_dump(void);os_dump();extern Ctx*g_curc;if(g_curc){Ctx*q=g_curc;fprintf(stderr,"r3=%08X r4=%08X r5=%08X r30=%08X r31=%08X lr=%08X\n",q->r[3],q->r[4],q->r[5],q->r[30],q->r[31],q->lr);}}}}
 static uint32_t load_file(const char*dir,const char*name,uint32_t addr){char p[1024];snprintf(p,sizeof p,"%s/%s",dir,name);FILE*f=fopen(p,"rb");if(!f)fatal(name,0);
@@ -73,7 +74,7 @@ static void setup_lowmem(const char*sys){
   {0x80003120,0x93600000},{0x80003124,0x90000800},{0x80003128,0x935E0000},{0x80003130,0x935E0000},{0x80003134,0x93600000},{0x80003138,0x11},
   {0x80003140,0x00371F07},{0x80003144,0x00062507},{0x80003158,0x0000FF16},{0x8000315C,0x80000000},{0x80003188,0x00371F07}};
  for(unsigned i=0;i<sizeof kv/sizeof kv[0];i++)st32(kv[i][0],kv[i][1]);
- st32(0x80000038,fst);st32(0x8000003C,fsz);memcpy(MP(0x80003180u),MP(0x80000000u),4);}
+ st32(0x80000038,fst);st32(0x8000003C,fsz);memcpy(MP(0x80003180u),MP(0x80000000u),4);region_init();st32(0x800000CC,g_region->tv_format);}
 /* scheduling: the guest CPU and GX threads join MMCSS "Games" and the process runs above normal, so background apps
    (browser, animated wallpaper) do not push frames past the VI. TVC_NOPRIO disables. */
 void rt_game_prio(int proc){if(getenv("TVC_NOPRIO"))return;if(proc)SetPriorityClass(GetCurrentProcess(),ABOVE_NORMAL_PRIORITY_CLASS);

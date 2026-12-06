@@ -1,6 +1,7 @@
 void rt_wake(void);
 /* OS-level HLE: guest threads as Win32 fibers, interrupt/decrementer delivery, timers. */
 #include "ppc.h"
+#include "region.h"
 #include <stdio.h>
 #include <windows.h>
 volatile int g_irq;
@@ -61,7 +62,7 @@ void rt_poll(Ctx*c){if(g_det)det_events();if(in_irq||!(c->msr&0x8000u))return;g_
  if(dec_armed&&rt_gtb()>=dec_deadline){dec_armed=0;g_dec_fires++;deliver(c,8);}
  if(hw_pending()){uint64_t t0=rt_tb();deliver(c,4);uint64_t d=rt_tb()-t0;g_irq_tb+=d;if(d>g_irq_max)g_irq_max=d;}}
 void hw_tick_ms(void);volatile uint64_t g_vi_period=60750000/60;volatile LONG g_vi_req;volatile uint64_t g_vi_tb;volatile uint32_t g_vi_cnt;volatile int g_vi_ext;
-volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){return f==0x80247330u||f==0x80242FB4u||f==0x80247328u||f==0x8024B3FCu||f==0x801F97E0u||f==0x80242F58u||f==0x80247344u||f==0x80242714u||f==0x802426E8u;}
+volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){for(int i=0;i<9;i++)if(f==g_region->idle[i])return 1;return 0;}
 static DWORD WINAPI timer_thread(LPVOID p){(void)p;timeBeginPeriod(1);uint64_t next=rt_tb(),ms=rt_tb();for(;;){Sleep(1);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;if(!g_det)hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}if(!g_det){g_irq=1;rt_wake();}
  uint64_t t=rt_tb();if(g_det){}else if(g_vi_ext){if(InterlockedExchange(&g_vi_req,0)){g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}next=t+g_vi_period;}else if(t>=next){g_vi_tb=next;g_vi_cnt++;next+=g_vi_period;if(t>next+g_vi_period)next=t;hw_vi_tick();}}}
 void os_init(void){g_det=getenv("TVC_DET")!=0;if(g_det)fprintf(stderr,"[det] deterministic mode\n");th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;CreateThread(0,0,timer_thread,0,0,0);}

@@ -70,7 +70,8 @@ static DWORD WINAPI read_reply(void*a){(void)a;char l[128];while(fgets(l,sizeof 
   if(rdcode(l,&ip,&pt)){punch_to.sin_family=AF_INET;punch_to.sin_port=htons(pt);punch_to.sin_addr.s_addr=htonl(ip);InterlockedExchange(&punch_ok,1);printf("[online] Conectando con tu rival...\n");}
   else printf("[online] Ese codigo no es valido, revisalo y vuelve a escribirlo:\n");}return 0;}
 /* ---- save files ---- */
-static const char*SF[2]={"title/00010000/53544b50/data/backup.bin","title/00010000/53544b50/data/banner.bin"};
+/* the disc's NAND title directory (region game ID, see ios.c) */
+static char SF[2][64];static void sf_init(void){const char*ios_title_dir(void);const char*d=ios_title_dir()+1;snprintf(SF[0],64,"%s/backup.bin",d);snprintf(SF[1],64,"%s/banner.bin",d);}
 static int rdf(const char*root,const char*sub,const char*rel,uint8_t**b){char p[1024];snprintf(p,1024,"%s/../%s/%s",root,sub,rel);FILE*f=fopen(p,"rb");if(!f)return 0;fseek(f,0,SEEK_END);long n=ftell(f);fseek(f,0,SEEK_SET);*b=malloc(n>0?n:1);fread(*b,1,n,f);fclose(f);return (int)n;}
 static void wrf(const char*root,const char*rel,const uint8_t*b,int n){char p[1024];snprintf(p,1024,"%s/../nand_online/%s",root,rel);for(char*q=p+3;*q;q++)if(*q=='/'||*q=='\\'){char c=*q;*q=0;CreateDirectoryA(p,0);*q=c;}
  FILE*f=fopen(p,"wb");if(f){fwrite(b,1,n,f);fclose(f);}}
@@ -86,7 +87,7 @@ static void fail(const char*m){fprintf(stdout,"\n[online] %s\n",m);fflush(stdout
 /* called from main() before the machine starts; returns 1 if a netplay session was set up */
 int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
  for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--host")){mode=1;if(i+1<argc&&argv[i+1][0]!='-')arg=argv[++i];}else if(!strcmp(argv[i],"--join")&&i+1<argc){mode=2;arg=argv[++i];}else if(!strcmp(argv[i],"--delay")&&i+1<argc)delay=atoi(argv[++i]);}
- if(!mode)return 0;if(delay<1)delay=1;if(delay>8)delay=8;
+ if(!mode)return 0;sf_init();if(delay<1)delay=1;if(delay>8)delay=8;
  WSADATA w;WSAStartup(MAKEWORD(2,2),&w);sk=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);uint64_t eh=exe_hash(root)^(uint64_t)NET_VER*0x9E3779B97F4A7C15ull;setvbuf(stdout,0,_IONBF,0);
  if(mode==1){uint16_t port=(uint16_t)(arg?atoi(arg):7777);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);if(bind(sk,(struct sockaddr*)&a,sizeof a))fail("No se pudo abrir el puerto UDP (¿ya hay otra partida abierta?).");
   printf("[online] Abriendo el puerto %u en el router (UPnP)...\n",port);UPA u={port,0,0};HANDLE t=CreateThread(0,0,upnp_th,&u,0,0);WaitForSingleObject(t,8000);
