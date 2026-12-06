@@ -1,6 +1,136 @@
 # TvC Stars
 
-> **Fork (FRaccie/TvC-Stars):** folder and script names are in English (`game`, `Play.bat`, ...). See [docs/FORK.md](docs/FORK.md).
+**English** | [Español](#español)
+
+> **Fork (FRaccie/TvC-Stars):** folder, script and UI names are in English (`game`, `Play.bat`, ...).
+> See [docs/FORK.md](docs/FORK.md). Upstream: [kensaiken/TvC-Stars](https://github.com/kensaiken/TvC-Stars).
+
+Native PC (Windows) port of **Tatsunoko vs. Capcom: Ultimate All-Stars** (Wii) through static recompilation.
+The game's PowerPC code is translated to C and compiled into a Windows `.exe` that runs natively, with its own
+runtime (Vulkan / DirectX 11 / OpenGL graphics, audio, controllers, saves). It is not an emulator.
+
+> **This repository contains no game files.** You need your own copy of the disc
+> (PAL version, `STKP08`). The game code is generated on your PC from your disc at build time.
+
+## Features
+
+- Stable 60 fps and smooth pacing (on 144/165 Hz displays it switches to 120 Hz while you play).
+- Three renderers: **Vulkan** (default), **DirectX 11** and **OpenGL**, selectable in the F1 menu.
+- Configurable internal resolution (up to 4x or more), MSAA antialiasing, anisotropic filtering.
+- Sharpen filter (CAS) or CRT filter; adjustable character outline.
+- 16:9 widescreen or 4:3.
+- Intro and gallery videos with audio and bicubic scaling.
+- Native controllers: **Xbox (XInput), DualSense/DualShock 4 and Switch Pro**, without DS4Windows or Steam.
+- Menu icons follow the connected controller (PlayStation, Xbox or Switch).
+- Default layout: □ light, △ medium, ○ heavy, ✕ partner.
+- Keyboard for two players, buttons remappable in `tvc.ini`.
+- In-game options menu (**F1**), screenshots (**F12**, `screenshots` folder).
+- Dolphin-format HD texture packs (`textures` folder) and texture dumping.
+- Normal save data (`game\nand` folder; older installs keep using `juego\nand`).
+- Low CPU use: the game thread sleeps when it has no work.
+
+## Requirements
+
+- 64-bit Windows 10/11 and a GPU with Vulkan 1.3, DirectX 11 or OpenGL 4.3.
+- Your Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** disc dumped to ISO/WBFS/RVZ.
+- With the installer nothing else is needed. To build by hand:
+  - [Python 3](https://www.python.org/)
+  - [CMake](https://cmake.org/) 3.20+ and [Ninja](https://ninja-build.org/)
+  - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (clang for Windows, `ucrt-x86_64` build), on the `PATH`
+
+## Installation (recommended)
+
+Download `TvC_Stars_Installer_<version>.exe` from the fork's [Releases](https://github.com/FRaccie/TvC-Stars/releases),
+open it, choose your copy of the game (ISO, RVZ or WBFS) and the folder, and press **INSTALL**. It carries everything it
+needs (compiler, Python, DolphinTool): it extracts the disc, translates the code and compiles on your PC (10-25 minutes).
+It creates shortcuts, and the same installer can **update** (downloads the latest fork release) or **uninstall**.
+
+## Building by hand
+
+1. **Extract the disc's data partition.** In Dolphin: right-click the game → *Properties* →
+   *Filesystem* → right-click the data partition → *Extract Entire Partition*.
+   You should end up with a folder (for example `C:\Games\TvC\DATA`) with `sys\main.dol` and `files\` inside.
+   `wit extract` works too.
+2. **Build:**
+   ```
+   build.bat "C:\Games\TvC\DATA"
+   ```
+   The script checks that `main.dol` is the supported version, generates the game's C code (`gen\`),
+   compiles `tvc.exe` and assembles the ready-to-play folder in `build\TvC_Stars` (it also copies the game data).
+3. **Play:** `build\TvC_Stars\Play.bat`. You can move that folder anywhere.
+
+The Vulkan and DirectX 11 renderers need these dependencies in `third_party/` (without them it builds with OpenGL only):
+```
+git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers third_party/Vulkan-Headers
+git clone --depth 1 https://github.com/KhronosGroup/glslang third_party/glslang
+git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIRV-Cross
+```
+The installer is built with `tools/pack_installer.sh <tools folder> <output.exe>` (stub: `tools/installer.cpp`).
+
+## Controls
+
+| Action | PlayStation | Xbox | Switch Pro | Keyboard P1 |
+|---|---|---|---|---|
+| Light attack | □ | X | Y | A |
+| Medium attack | △ | Y | X | S |
+| Heavy attack (OK) | ○ | B | A | D |
+| Partner / switch (Back) | ✕ | A | B | F |
+| L+M+H | R1 | RB | R | Q |
+| Start | Options | Menu | + | Enter |
+| Options menu | Create | View | − | F1 |
+
+Player 2 uses the second controller or the numeric keypad. Everything can be changed in `tvc.ini`.
+
+## Settings (`tvc.ini`)
+
+| Key | Values |
+|---|---|
+| `scale` | Internal resolution (1 = Wii, 2, 3, 4…) |
+| `msaa` | Antialiasing: 0, 2, 4, 8 |
+| `aniso` | Anisotropic filtering: 1–16 |
+| `filter` / `sharpness` | 0 none, 1 sharpen, 2 CRT / strength 0–100 |
+| `outline` | Outline thickness (100 = like on the Wii) |
+| `widescreen` | 1 = 16:9, 0 = 4:3 |
+| `language` | 1 English, 3 German, 4 French, 5 Spanish, 6 Italian |
+| `refresh` | 1 = switch 144/165 Hz displays to 120 Hz while playing |
+| `pads` | `auto`, `ps`, `xbox`, `switch` (menu icons) |
+| `hires` / `dumptex` | Load HD textures / dump the game's textures |
+
+## Status
+
+Version 0.1.0: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving).
+If you notice slowdowns, play with `Play_Diagnostics.bat` and attach the `diag.txt` to an *issue*.
+
+## How it works
+
+- `tools/emit.py` translates every PowerPC function of `main.dol` to C (`gen/rc_*.c`); `tools/postpatch.py` applies the hand-made patches.
+- `runtime/` implements the Wii hardware and system at a high level: GX (`gx.c`, `render.c`, `tex.c`) with shared shaders (`gx_shaders.c`) and the `rb_vk.c` (Vulkan 1.3), `rb_dx.c` (DirectX 11) and `rb_gl.c` (OpenGL 4.3) back ends,
+  DSP/AX audio (`ax.c`), SI controllers (`si.c`), IOS/NAND/disc (`ios.c`), OS threads and timers (`os.c`), menu (`menu.cpp`).
+- `symbols.txt`, `funcs.txt` and `hle.txt` only contain function addresses and names.
+
+## Support the project
+
+- Twitch: [ilesraider](https://www.twitch.tv/ilesraider)
+- Patreon: [ilesraider](https://www.patreon.com/cw/ilesraider/membership)
+
+## Legal notice
+
+Non-profit fan project, not affiliated with Capcom, Tatsunoko Production or Nintendo.
+Tatsunoko vs. Capcom and all its characters are trademarks of their respective owners.
+No code, image, sound or other game data is distributed: you need your own legal copy.
+
+---
+
+## Español
+
+[English](#tvc-stars) | **Español**
+
+> El texto en español de esta sección es el del README original del proyecto
+> ([kensaiken/TvC-Stars](https://github.com/kensaiken/TvC-Stars)), con los nombres de carpetas y scripts actualizados.
+> Las partes nuevas de este fork, marcadas con †, se han traducido con un servicio de traducción (IA).
+
+> † **Fork (FRaccie/TvC-Stars):** los nombres de carpetas, scripts y de la interfaz están en inglés (`game`, `Play.bat`, ...).
+> Más información (en inglés) en [docs/FORK.md](docs/FORK.md).
 
 Port nativo para PC (Windows) de **Tatsunoko vs. Capcom: Ultimate All-Stars** (Wii) mediante recompilación estática.
 El código PowerPC del juego se traduce a C y se compila como un `.exe` de Windows que corre de forma nativa,
@@ -9,10 +139,7 @@ con un runtime propio (gráficos Vulkan / DirectX 11 / OpenGL, audio, mandos, gu
 > **Este repositorio no contiene ningún archivo del juego.** Necesitas tu propia copia del disco
 > (versión PAL, `STKP08`). El código del juego se genera en tu PC a partir de tu disco durante la compilación.
 
-*Native Windows port of Tatsunoko vs. Capcom: Ultimate All-Stars via static recompilation. No game files are included:
-you need your own PAL (STKP08) disc; the game code is generated locally from it at build time.*
-
-## Características
+### Características
 
 - 60 fps estables y ritmo suave (en pantallas de 144/165 Hz pone 120 Hz mientras juegas).
 - Tres motores gráficos: **Vulkan** (por defecto), **DirectX 11** y **OpenGL**, elegibles en el menú F1.
@@ -26,10 +153,10 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
 - Teclado para dos jugadores, botones reasignables en `tvc.ini`.
 - Menú de opciones en el juego (**F1**), capturas de pantalla (**F12**, carpeta `screenshots`).
 - Packs de texturas HD en formato Dolphin (carpeta `textures`) y volcado de texturas.
-- Partidas guardadas normales (carpeta `game\nand`; las instalaciones anteriores siguen usando `juego\nand`).
+- Partidas guardadas normales (carpeta `game\nand`; † las instalaciones anteriores siguen usando `juego\nand`).
 - Bajo consumo de CPU: el hilo del juego duerme cuando no tiene trabajo.
 
-## Requisitos
+### Requisitos
 
 - Windows 10/11 de 64 bits y una GPU con Vulkan 1.3, DirectX 11 u OpenGL 4.3.
 - Tu disco de Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** volcado a ISO/WBFS/RVZ.
@@ -38,14 +165,14 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
   - [CMake](https://cmake.org/) 3.20+ y [Ninja](https://ninja-build.org/)
   - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (clang para Windows, versión `ucrt-x86_64`), en el `PATH`
 
-## Instalación (recomendada)
+### Instalación (recomendada)
 
-Descarga `TvC_Stars_Instalador_vX.exe` de [Releases](https://github.com/kensaiken/TvC-Stars/releases), ábrelo, elige tu
-copia del juego (ISO, RVZ o WBFS) y la carpeta, y pulsa **Instalar**. Lleva dentro todo lo necesario (compilador, Python,
-DolphinTool): extrae el disco, traduce el código y compila en tu PC (10-25 minutos). Crea accesos directos y desde el mismo
-instalador se puede **actualizar** (descarga la última release) o **desinstalar**.
+† Descarga `TvC_Stars_Installer_<versión>.exe` de las [Releases](https://github.com/FRaccie/TvC-Stars/releases) del fork,
+ábrelo, elige tu copia del juego (ISO, RVZ o WBFS) y la carpeta, y pulsa **INSTALL**. Lleva dentro todo lo necesario
+(compilador, Python, DolphinTool): extrae el disco, traduce el código y compila en tu PC (10-25 minutos). Crea accesos
+directos y desde el mismo instalador se puede **actualizar** (descarga la última release del fork) o **desinstalar**.
 
-## Compilar a mano
+### Compilar a mano
 
 1. **Extrae la partición de datos del disco.** Con Dolphin: clic derecho en el juego → *Propiedades* →
    *Sistema de archivos* → clic derecho en la partición de datos → *Extraer toda la partición*.
@@ -67,7 +194,7 @@ git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIR
 ```
 El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe>` (stub: `tools/installer.cpp`).
 
-## Controles
+### Controles
 
 | Acción | PlayStation | Xbox | Switch Pro | Teclado J1 |
 |---|---|---|---|---|
@@ -81,7 +208,7 @@ El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe
 
 El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar en `tvc.ini`.
 
-## Configuración (`tvc.ini`)
+### Configuración (`tvc.ini`)
 
 | Clave | Valores |
 |---|---|
@@ -96,24 +223,24 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 | `pads` | `auto`, `ps`, `xbox`, `switch` (iconos de los menús) |
 | `hires` / `dumptex` | Cargar texturas HD / volcar texturas del juego |
 
-## Estado
+### Estado
 
 Versión 0.1.0: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
 Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un *issue*.
 
-## Cómo funciona
+### Cómo funciona
 
 - `tools/emit.py` traduce cada función PowerPC de `main.dol` a C (`gen/rc_*.c`); `tools/postpatch.py` aplica los parches a mano.
 - `runtime/` implementa el hardware y el sistema de la Wii a alto nivel: GX (`gx.c`, `render.c`, `tex.c`) con shaders comunes (`gx_shaders.c`) y motores `rb_vk.c` (Vulkan 1.3), `rb_dx.c` (DirectX 11) y `rb_gl.c` (OpenGL 4.3),
   audio DSP/AX (`ax.c`), mandos SI (`si.c`), IOS/NAND/disco (`ios.c`), hilos y temporizadores del SO (`os.c`), menú (`menu.cpp`).
 - `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones.
 
-## Apoya el proyecto
+### Apoya el proyecto
 
 - Twitch: [ilesraider](https://www.twitch.tv/ilesraider)
 - Patreon: [ilesraider](https://www.patreon.com/cw/ilesraider/membership)
 
-## Aviso legal
+### Aviso legal
 
 Proyecto de fans sin ánimo de lucro, sin relación con Capcom, Tatsunoko Production ni Nintendo.
 Tatsunoko vs. Capcom y todos sus personajes son marcas de sus respectivos propietarios.
