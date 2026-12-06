@@ -1,4 +1,11 @@
-/* Online (delay-based) netplay. Both sides run the deterministic mode (TVC_DET) from boot; every game frame (pad read)
+/* Online netplay with rollback (GGPO model): the local pad is used DELAY (default 1) frames later and sent at once; the
+   remote pad for a frame not received yet is predicted (= its last known value) and the frame runs anyway. When the real
+   remote input arrives and differs from the prediction, the state is restored from the snapshot of that frame (st_load) and
+   the frames up to the present are run again without being shown (g_noshow). A snapshot is taken every frame (st_save).
+   At most MAXPRED frames are run ahead of the last confirmed remote input; beyond that this side waits. Each side reports its
+   frame advantage and the one that is ahead slows down a little (os_pace_delay), so neither keeps rolling back. TVC_NORB=1
+   (on both machines) = old delay-only mode. Previous description:
+   Online (delay-based) netplay. Both sides run the deterministic mode (TVC_DET) from boot; every game frame (pad read)
    the local pad is sent for frame f+DELAY and the remote pad for frame f is awaited, so both machines feed the game the
    same inputs and compute the same match. Host = player 1, guest = player 2.
    Lobby:  tvc.exe <data> --host [port]     prints a room code (copied to the clipboard), maps the UDP port with UPnP
@@ -15,18 +22,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ppc.h"
-#define NET_VER 1
-#define DELAY_DEF 3
+#define NET_VER 2
+#define DELAY_DEF 1
+#define MAXPRED 8
 enum{P_HELLO=1,P_WELCOME,P_FILE,P_FILEACK,P_GO,P_INPUT,P_BYE,P_PUNCH};
 int g_net;            /* 0 off, 1 host, 2 guest */
 const char*g_nand="nand";
 static SOCKET sk=INVALID_SOCKET;static struct sockaddr_in peer;static int delay=DELAY_DEF,peer_ok;
 static uint64_t loc[1<<16],rem[1<<16];static uint8_t haverem[1<<16];static uint32_t remmax;  /* ring by frame */
+static uint32_t peer_ack,conf,checked;static int32_t peer_adv,my_adv;
 static uint64_t hl[64],hr[64];static uint32_t hlf[64],hrf[64];static volatile int desync;
 /* identity = game executable (main.dol) + protocol version; builds made with other compilers are accepted (the periodic hash catches any real difference) */
 static uint64_t exe_hash(const char*root){char p[MAX_PATH];snprintf(p,MAX_PATH,"%s/sys/main.dol",root);FILE*f=fopen(p,"rb");uint64_t h=1469598103934665603ull;if(!f)return 0;
  static uint8_t b[1<<16];size_t n;while((n=fread(b,1,sizeof b,f))>0)for(size_t i=0;i<n;i++){h^=b[i];h*=1099511628211ull;}fclose(f);return h;}
-static int sendp(const void*b,int n){return sendto(sk,(const char*)b,n,0,(struct sockaddr*)&peer,sizeof peer);}
+static int sendp_(const void*b,int n){return sendto(sk,(const char*)b,n,0,(struct sockaddr*)&peer,sizeof peer);}
+/* test aid: TVC_NETLAG=ms one-way delay (+-25% jitter), TVC_NETLOSS=percent dropped */
+typedef struct{DWORD due;int n;uint8_t b[200];}LQ;static LQ lq[1024];static uint32_t lq_w,lq_r;static int lag=-1,loss;
+static void lag_flush(void){DWORD now=GetTickCount();while(lq_r!=lq_w&&(int)(now-lq[lq_r&1023].due)>=0){sendp_(lq[lq_r&1023].b,lq[lq_r&1023].n);lq_r++;}}
+static int sendp(const void*b,int n){if(lag<0){const char*e=getenv("TVC_NETLAG");lag=e?atoi(e):0;e=getenv("TVC_NETLOSS");loss=e?atoi(e):0;}
+ if(loss&&rand()%100<loss)return n;if(!lag||n>200||lq_w-lq_r>=1024)return sendp_(b,n);
+ DWORD d=(DWORD)(lag+(rand()%(lag/2+1))-lag/4);DWORD due=GetTickCount()+d;if(lq_w!=lq_r&&(int)(due-lq[(lq_w-1)&1023].due)<0)due=lq[(lq_w-1)&1023].due;   /* keep order */
+ LQ*q=&lq[lq_w&1023];q->due=due;q->n=n;memcpy(q->b,b,n);lq_w++;lag_flush();return n;}
 static int recvp(void*b,int n,int ms,struct sockaddr_in*from){fd_set s;FD_ZERO(&s);FD_SET(sk,&s);struct timeval tv={ms/1000,(ms%1000)*1000};if(select(0,&s,0,0,&tv)<=0)return 0;
  struct sockaddr_in a;int al=sizeof a;int r=recvfrom(sk,(char*)b,n,0,(struct sockaddr*)&a,&al);if(r>0&&from)*from=a;return r;}
 /* ---- room code: IPv4 + port, 48 bits, base32 (no 0/O/1/I), XOR-scrambled; it hides the address from casual view only ---- */
@@ -79,7 +95,7 @@ static void clip(const char*s){if(!OpenClipboard(0))return;EmptyClipboard();size
 typedef struct{uint8_t t,ver;uint64_t exe;}PHello;
 typedef struct{uint8_t t,ver,delay,lang,wide;uint32_t sz[2];}PWelcome;
 typedef struct{uint8_t t,file;uint32_t off;uint16_t n;uint8_t d[1024];}PFile;
-typedef struct{uint8_t t;uint32_t frame;uint8_t n;uint64_t in[8];uint32_t hf;uint64_t h;}PInput;   /* inputs for frames frame-n+1..frame */
+typedef struct{uint8_t t;uint32_t frame;uint8_t n;uint64_t in[16];uint32_t hf;uint64_t h;uint32_t ack;int32_t adv;}PInput;   /* inputs for frames frame-n+1..frame; ack = last remote frame confirmed here; adv = frame advantage */
 #pragma pack(pop)
 extern int cfg_lang,cfg_widescreen,cfg_p2;
 static void fail(const char*m){fprintf(stdout,"\n[online] %s\n",m);fflush(stdout);MessageBoxA(0,m,"TvC online",MB_ICONERROR);ExitProcess(3);}
@@ -124,24 +140,49 @@ int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
  g_net=mode;peer_ok=1;g_nand="nand_online";cfg_p2=1;_putenv("TVC_DET=1");
  u_long nb=1;ioctlsocket(sk,FIONBIO,&nb);printf("[online] Conectado. Retardo %d fotogramas. Eres el jugador %d.\n",delay,mode);return 1;}
 /* ---- per-frame exchange (CPU thread, at the game's read of pad 0) ---- */
-static void pump(void){uint8_t b[1500];for(;;){struct sockaddr_in f;int al=sizeof f;int n=recvfrom(sk,(char*)b,sizeof b,0,(struct sockaddr*)&f,&al);if(n<=0)break;
- if(b[0]==P_INPUT&&n>=(int)sizeof(PInput)){PInput*p=(PInput*)b;for(int i=0;i<p->n&&i<8;i++){uint32_t fr=p->frame-i;if(fr>p->frame)break;rem[fr&0xFFFF]=p->in[i];haverem[fr&0xFFFF]=1;if(fr>remmax)remmax=fr;}
+static void pump(void){lag_flush();uint8_t b[1500];for(;;){struct sockaddr_in f;int al=sizeof f;int n=recvfrom(sk,(char*)b,sizeof b,0,(struct sockaddr*)&f,&al);if(n<=0)break;
+ if(b[0]==P_INPUT&&n>=(int)sizeof(PInput)){PInput*p=(PInput*)b;for(int i=0;i<p->n&&i<16;i++){uint32_t fr=p->frame-i;if(fr>p->frame)break;rem[fr&0xFFFF]=p->in[i];haverem[fr&0xFFFF]=1;if(fr>remmax)remmax=fr;}
+  if(p->ack>peer_ack)peer_ack=p->ack;peer_adv=p->adv;
   if(p->hf){hr[(p->hf/120)&63]=p->h;hrf[(p->hf/120)&63]=p->hf;}}
  else if(b[0]==P_BYE){MessageBoxA(0,"El rival ha salido de la partida.","TvC online",MB_ICONINFORMATION);ExitProcess(0);}}}
 static uint32_t lastsent;static uint32_t hf_last;static uint64_t h_last;
-static void send_inputs(uint32_t upto){PInput p={P_INPUT,upto,8};for(int i=0;i<8;i++){uint32_t fr=upto-i;p.in[i]=(fr<=upto)?loc[fr&0xFFFF]:0;}p.hf=hf_last;p.h=h_last;sendp(&p,sizeof p);}
+static uint64_t pred[1<<16];static int rb_off=-1;static uint32_t resim_to,n_rb,n_rbf,n_stall;
+static void send_inputs(uint32_t upto){PInput p={P_INPUT,upto,0};uint32_t from=peer_ack+1;if(upto-from>=16||from>upto)from=upto-15;int n=0;
+ for(uint32_t fr=upto;n<16;fr--,n++){if(fr<from||fr>upto)break;p.in[n]=loc[fr&0xFFFF];}p.n=(uint8_t)n;p.hf=hf_last;p.h=h_last;p.ack=conf;p.adv=my_adv;sendp(&p,sizeof p);}
+static uint64_t mem_hash(void){const uint64_t*m=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=m[i];h*=1099511628211ull;}return h;}
+static void advance_conf(void){while(haverem[(conf+1)&0xFFFF]&&conf+1<=remmax)conf++;}
 /* f = game frame; local = this machine's pad (h<<32|l); returns pads for P1/P2 */
 void net_frame(uint32_t f,uint64_t local,uint64_t*p1,uint64_t*p2){
- /* local input captured now is used at frame f+delay; frames < delay use neutral input */
- if(f==1)for(int i=1;i<=delay;i++){loc[i&0xFFFF]=0;}
- loc[(f+delay)&0xFFFF]=local;lastsent=f+delay;send_inputs(lastsent);
- if(f%120==0){const uint64_t*m=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=m[i];h*=1099511628211ull;}hl[(f/120)&63]=h;hlf[(f/120)&63]=f;hf_last=f;h_last=h;}
- uint32_t t0=GetTickCount();int k=0;
- while(f>delay&&!(haverem[f&0xFFFF]&&remmax>=f)){pump();if(haverem[f&0xFFFF]&&remmax>=f)break;if(++k%50==0)send_inputs(lastsent);Sleep(0);
-  if(GetTickCount()-t0>10000){MessageBoxA(0,"Se ha perdido la conexion con el rival.","TvC online",MB_ICONERROR);ExitProcess(0);}}
- {static uint32_t wt,wn,w5;uint32_t d=GetTickCount()-t0;wt+=d;if(d>=5)w5++;if(++wn%600==0){fprintf(stderr,"[online] f=%u wait avg %.2fms >=5ms:%u\n",f,wt/600.0,w5);wt=0;w5=0;}}
- pump();uint64_t r=f>delay?rem[f&0xFFFF]:0,l=loc[f&0xFFFF];haverem[(f-delay*4)&0xFFFF]=0;
- {uint32_t s=(f/120)&63;if(hlf[s]==hrf[s]&&hlf[s]&&hl[s]!=hr[s]&&!desync){desync=1;fprintf(stderr,"[online] DESYNC at frame %u\n",hlf[s]);}}
+ extern volatile int g_noshow;int st_save(uint32_t);void st_load(uint32_t);int st_have(uint32_t);void os_pace_delay(uint64_t);
+ if(rb_off<0){rb_off=getenv("TVC_NORB")!=0;if(!conf)conf=(uint32_t)delay;}   /* frames 1..delay: neutral on both sides */
+ if(f==1)for(int i=1;i<=delay;i++){loc[i&0xFFFF]=0;rem[i&0xFFFF]=0;haverem[i&0xFFFF]=1;}
+ /* new frame (not a resimulation): its local input goes out now */
+ if(f+delay>lastsent){loc[(f+delay)&0xFFFF]=local;lastsent=f+delay;}
+ send_inputs(lastsent);pump();advance_conf();
+ if(rb_off){   /* delay-only: wait for the real remote input of this frame */
+  uint32_t t0=GetTickCount();int k=0;while(conf<f){pump();advance_conf();if(conf>=f)break;if(++k%50==0)send_inputs(lastsent);Sleep(0);
+   if(GetTickCount()-t0>10000){MessageBoxA(0,"Se ha perdido la conexion con el rival.","TvC online",MB_ICONERROR);ExitProcess(0);}}}
+ else{
+  /* a prediction proved wrong: go back to the first wrong frame and run again up to here */
+  if(f>resim_to){uint32_t top=conf<f-1?conf:f-1,bad=0;for(uint32_t fr=checked+1;fr<=top;fr++)if(pred[fr&0xFFFF]!=rem[fr&0xFFFF]){bad=fr;break;}
+   if(bad){if(st_have(bad)){checked=bad-1;resim_to=f;n_rb++;n_rbf+=f-bad;g_noshow=1;st_load(bad);}   /* does not return */
+    else{fprintf(stderr,"[online] rollback to %u impossible (snapshot gone)\n",bad);desync=1;}}
+   checked=top>checked?top:checked;}
+  /* too far ahead of the confirmed input: wait (the other side is late or packets are lost) */
+  if(f>conf+MAXPRED){uint32_t t0=GetTickCount();int k=0;n_stall++;while(f>conf+MAXPRED){pump();advance_conf();if(f<=conf+MAXPRED)break;if(++k%50==0)send_inputs(lastsent);Sleep(1);
+    if(GetTickCount()-t0>10000){MessageBoxA(0,"Se ha perdido la conexion con el rival.","TvC online",MB_ICONERROR);ExitProcess(0);}}}
+  st_save(f);   /* returns 1 when a rollback comes back here: the loop below then uses the corrected inputs */
+  if(f>=resim_to)g_noshow=0;}
+ /* remote input for this frame: real if known, else predicted = last known */
+ uint64_t r;if(haverem[f&0xFFFF]&&f<=remmax)r=rem[f&0xFFFF];else{uint32_t lk=conf;r=rem[lk&0xFFFF];}pred[f&0xFFFF]=r;
+ uint64_t l=loc[f&0xFFFF];haverem[(f+32768)&0xFFFF]=0;
+ /* desync check on confirmed frames only (state at the start of frame F depends on inputs < F) */
+ if(f%120==0&&f<=conf+1&&!g_noshow){uint64_t h=mem_hash();hl[(f/120)&63]=h;hlf[(f/120)&63]=f;hf_last=f;h_last=h;}
+ {uint32_t s2=(f/120)&63;if(hlf[s2]==hrf[s2]&&hlf[s2]&&hl[s2]!=hr[s2]&&!desync){desync=1;fprintf(stderr,"[online] DESYNC at frame %u\n",hlf[s2]);}}
+ /* time sync: frame advantage = remote frame (estimated) - local frame; the side that is ahead slows down */
+ if(!g_noshow){my_adv=(int32_t)(remmax-delay)-(int32_t)f;static int32_t acc;static uint32_t na;acc+=peer_adv-my_adv;
+  if(++na==60){float d=acc/120.f;acc=0;na=0;if(d>=1.f){if(d>4.f)d=4.f;os_pace_delay((uint64_t)(d*1013000.0));}   /* ~1 frame of timebase per frame of advantage */
+   static uint32_t lg;if(f-lg>=600){lg=f;fprintf(stderr,"[online] f=%u conf=%u rollbacks %u (%u frames) stalls %u adv %.1f\n",f,conf,n_rb,n_rbf,n_stall,d);n_rb=n_rbf=n_stall=0;}}}
  if(g_net==1){*p1=l;*p2=r;}else{*p1=r;*p2=l;}}
 int net_desync(void){return desync;}
 void net_quit(void){if(g_net&&sk!=INVALID_SOCKET){uint8_t by=P_BYE;for(int i=0;i<3;i++)sendp(&by,1);}}
