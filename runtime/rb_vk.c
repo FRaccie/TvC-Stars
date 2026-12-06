@@ -64,7 +64,12 @@ static VkSemaphore acq_sem[NF],ren_sem[8];static int acquired,acq_waited;static 
 typedef struct{int kind;uint64_t serial;VkImage img;VkImageView view;AL al;VkPipeline p;VkBuffer b;VkDeviceMemory m;}GB;static GB*gb;static int ngb,gbcap;
 static void garbage(GB g){g.serial=cur_serial;if(ngb==gbcap){gbcap=gbcap?gbcap*2:256;gb=realloc(gb,gbcap*sizeof(GB));}gb[ngb++]=g;}
 static void collect(void){int j=0;for(int i=0;i<ngb;i++){GB*g=&gb[i];if(g->serial<=done_serial){if(g->view)vkDestroyImageView(dev,g->view,0);if(g->img)vkDestroyImage(dev,g->img,0);if(g->al.s)blk_free(g->al);}else gb[j++]=*g;}ngb=j;}
-static int vk_nerr;static void vk_err(const char*w,VkResult r){if(vk_nerr++<8){fprintf(stderr,"[vk] %s failed: %d%s\n",w,(int)r,r==VK_ERROR_DEVICE_LOST?" (device lost: driver reset the GPU)":"");fflush(stderr);}}
+static int vk_ckp;static PFN_vkCmdSetCheckpointNV pSetCkp;static PFN_vkGetQueueCheckpointDataNV pGetCkp;
+typedef struct{uint32_t id,ni,fr;uint64_t p,vo;}CkI;static CkI cki[4096];static uint32_t ck_n;   /* per-draw info for the GPU checkpoints */
+static int vk_nerr;static void vk_err(const char*w,VkResult r){if(vk_nerr++<8){fprintf(stderr,"[vk] %s failed: %d%s\n",w,(int)r,r==VK_ERROR_DEVICE_LOST?" (device lost: driver reset the GPU)":"");
+  if(r==VK_ERROR_DEVICE_LOST&&vk_ckp&&vk_nerr==1){uint32_t n=0;pGetCkp(q,&n,0);VkCheckpointDataNV cd[16];for(uint32_t i=0;i<16;i++)cd[i]=(VkCheckpointDataNV){VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV};if(n>16)n=16;pGetCkp(q,&n,cd);
+   for(uint32_t i=0;i<n;i++){uint32_t id=(uint32_t)(uintptr_t)cd[i].pCheckpointMarker;CkI*c=&cki[id&4095];fprintf(stderr,"[vk] checkpoint stage %X draw %u (last %u): %s ni %u pipe %llX vo %llu frame %u\n",(unsigned)cd[i].stage,id,ck_n,c->id==id?"":"(stale)",c->ni,(unsigned long long)c->p,(unsigned long long)c->vo,c->fr);}}
+  fflush(stderr);}}
 static void wait_slot(int s){if(fr[s].serial>done_serial){VkResult e=vkWaitForFences(dev,1,&fr[s].f,VK_TRUE,5000000000ull);if(e)vk_err("fence wait",e);if(fr[s].serial>done_serial)done_serial=fr[s].serial;}}
 static void wait_serial(uint64_t s){for(int i=0;i<NF;i++)if(fr[i].serial&&fr[i].serial<=s)wait_slot(i);if(done_serial<s)done_serial=s;}
 static void cb_begin(void){VkCommandBufferBeginInfo bi={VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};vkResetCommandBuffer(cb,0);vkBeginCommandBuffer(cb,&bi);}
@@ -234,11 +239,14 @@ static int vk_init(HWND h,int s,int msaa){hwnd=h;scale=s;EW=640*s;EH=528*s;if(ge
  VkPhysicalDeviceVulkan13Features f13={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};VkPhysicalDeviceFeatures2 f2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&f13};vkGetPhysicalDeviceFeatures2(pd,&f2);
  if(!f13.dynamicRendering||!f13.synchronization2){fprintf(stderr,"[vk] missing dynamic rendering/sync2\n");return 0;}
  VkPhysicalDeviceVulkan13Features e13={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};e13.dynamicRendering=1;e13.synchronization2=1;
- VkPhysicalDeviceFeatures2 e2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&e13};e2.features.samplerAnisotropy=f2.features.samplerAnisotropy;e2.features.shaderSampledImageArrayDynamicIndexing=f2.features.shaderSampledImageArrayDynamicIndexing;
- float pri=1;VkDeviceQueueCreateInfo qci={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,0,0,qf,1,&pri};const char*dext[2]={"VK_KHR_swapchain","VK_KHR_push_descriptor"};
- VkDeviceCreateInfo dci={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&e2,0,1,&qci,0,0,2,dext,0};CHK(vkCreateDevice(pd,&dci,0,&dev));
+ VkPhysicalDeviceFeatures2 e2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&e13};e2.features.samplerAnisotropy=f2.features.samplerAnisotropy;e2.features.robustBufferAccess=f2.features.robustBufferAccess;e13.robustImageAccess=f13.robustImageAccess;   /* out-of-range reads return 0 instead of faulting the GPU */
+ e2.features.shaderSampledImageArrayDynamicIndexing=f2.features.shaderSampledImageArrayDynamicIndexing;
+ float pri=1;VkDeviceQueueCreateInfo qci={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,0,0,qf,1,&pri};const char*dext[3]={"VK_KHR_swapchain","VK_KHR_push_descriptor","VK_NV_device_diagnostic_checkpoints"};
+ {uint32_t ne=0;vkEnumerateDeviceExtensionProperties(pd,0,&ne,0);VkExtensionProperties*ep=malloc(ne*sizeof*ep);vkEnumerateDeviceExtensionProperties(pd,0,&ne,ep);for(uint32_t k=0;k<ne;k++)if(!strcmp(ep[k].extensionName,dext[2]))vk_ckp=1;free(ep);}
+ VkDeviceCreateInfo dci={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&e2,0,1,&qci,0,0,2+vk_ckp,dext,0};CHK(vkCreateDevice(pd,&dci,0,&dev));
 #define LD(n) n=(PFN_##n)(void*)vkGetDeviceProcAddr(dev,#n);if(!n){fprintf(stderr,"[vk] missing %s\n",#n);return 0;}
- VK_DFUNCS(LD);vkGetDeviceQueue(dev,qf,0,&q);
+ VK_DFUNCS(LD);vkGetDeviceQueue(dev,qf,0,&q);if(vk_ckp){pSetCkp=(PFN_vkCmdSetCheckpointNV)(void*)vkGetDeviceProcAddr(dev,"vkCmdSetCheckpointNV");pGetCkp=(PFN_vkGetQueueCheckpointDataNV)(void*)vkGetDeviceProcAddr(dev,"vkGetQueueCheckpointDataNV");if(!pSetCkp||!pGetCkp)vk_ckp=0;}
+ fprintf(stderr,"[vk] robust buffers %d images %d checkpoints %d\n",(int)f2.features.robustBufferAccess,(int)f13.robustImageAccess,vk_ckp);
  snprintf(gpu_s,sizeof gpu_s,"%s / Vulkan %u.%u.%u",props.deviceName,VK_API_VERSION_MAJOR(props.apiVersion),VK_API_VERSION_MINOR(props.apiVersion),VK_API_VERSION_PATCH(props.apiVersion));
  max_aniso=f2.features.samplerAnisotropy?props.limits.maxSamplerAnisotropy:1;ub_al=props.limits.minUniformBufferOffsetAlignment;sb_al=props.limits.minStorageBufferOffsetAlignment;if(ub_al<16)ub_al=16;if(sb_al<16)sb_al=16;
  {VkSampleCountFlags ok=props.limits.framebufferColorSampleCounts&props.limits.framebufferDepthSampleCounts;int m=msaa<1?1:msaa;while(m>1&&!(ok&(VkSampleCountFlags)m))m>>=1;ms=(VkSampleCountFlagBits)m;}
@@ -351,7 +359,9 @@ static void vk_draw(const RDraw*d){VkPipeline p=main_pipe(d);if(!p)return;
  if(s->zen!=d_zen){vkCmdSetDepthTestEnable(cb,s->zen);d_zen=s->zen;}if(s->zwrite!=d_zw){vkCmdSetDepthWriteEnable(cb,s->zwrite);d_zw=s->zwrite;}
  if(s->zfunc!=d_zf){vkCmdSetDepthCompareOp(cb,(VkCompareOp)s->zfunc);d_zf=s->zfunc;}   /* GX compare order = Vulkan order */
  if(s->bconst!=d_bc){float bc[4]={0,0,0,s->bconst};vkCmdSetBlendConstants(cb,bc);d_bc=s->bconst;}
- vkCmdBindVertexBuffers(cb,0,1,&rv.b,&vo);vkCmdBindIndexBuffer(cb,ri.b,io,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(cb,d->ni,1,0,0,0);}
+ vkCmdBindVertexBuffers(cb,0,1,&rv.b,&vo);vkCmdBindIndexBuffer(cb,ri.b,io,VK_INDEX_TYPE_UINT32);
+ if(vk_ckp){uint32_t id=++ck_n;CkI*c=&cki[id&4095];c->id=id;c->ni=d->ni;c->p=(uint64_t)(uintptr_t)p;c->vo=(uint64_t)vo;extern uint32_t g_frames;c->fr=g_frames;pSetCkp(cb,(void*)(uintptr_t)id);}
+ vkCmdDrawIndexed(cb,d->ni,1,0,0,0);}
 static void vk_clear(uint32_t rgb,uint32_t a,float z){begin_rp();efb_dirty=1;VkClearAttachment ca[2]={{VK_IMAGE_ASPECT_COLOR_BIT,0},{VK_IMAGE_ASPECT_DEPTH_BIT,0}};
  ca[0].clearValue.color.float32[0]=(rgb&255)/255.f;ca[0].clearValue.color.float32[1]=((rgb>>8)&255)/255.f;ca[0].clearValue.color.float32[2]=((rgb>>16)&255)/255.f;ca[0].clearValue.color.float32[3]=a/255.f;
  ca[1].clearValue.depthStencil.depth=z;VkClearRect cr={{{0,0},{(uint32_t)EW,(uint32_t)EH}},0,1};vkCmdClearAttachments(cb,2,ca,1,&cr);}
