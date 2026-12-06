@@ -46,8 +46,14 @@ A separate commit after the rename translates the text the player sees to Englis
 - `echo` / prompt lines of `Play_Online.bat`, `Enhance_Videos.bat` and `build.bat`.
 - `dist/README.txt`, `dist/textures/README.txt`, `package/README.txt`.
 
-Left in Spanish: `README.md` prose (only its path names were changed) and stderr log lines such as
-`[gpu] preferencia ...`.
+Left in Spanish: stderr log lines such as `[gpu] preferencia ...`.
+
+## README
+
+`README.md` is bilingual: English first, then the full Spanish text with a language link at the top of each part.
+The Spanish part is upstream's own README text with the new names. Sentences the fork added in Spanish are marked
+with † and a note at the top of that part says they were translated with a translation service. When upstream changes
+its README, apply the change to the Spanish part and translate it into the English part.
 
 ## Compatibility with installs that use the old names
 
@@ -72,8 +78,16 @@ The runtime never names the game folder: it gets `<folder>\DATA\sys` on the comm
 To move an old install to the new layout by hand: close the game and rename `TvC_Stars\juego` to `TvC_Stars\game`
 (back up `juego\nand` first if you want a copy).
 
-Known limit: the updater still checks upstream releases. An upstream installer run as an update over a fork install
-that uses `game\` cannot find `juego\DATA` and stops with an error, without touching the save.
+## Updater
+
+The installer's updater and its GitHub link point at the fork (`GH_REPO` / `URL_GH` in `tools/installer.cpp`):
+`https://api.github.com/repos/FRaccie/TvC-Stars/releases/latest`.
+
+- A 404 (no release published yet) counts as "You have the latest version", not as an error.
+- The download uses the release asset `TvC_Stars_Installer_<ver>.exe` (or `TvC_Stars_Installer_v<ver>.exe`) and falls
+  back to the first `.exe` of the release. Name fork release assets that way, with a `v<ver>` tag.
+- A fork installer never updates from upstream's releases. To take upstream changes, merge `origin/main`
+  (see below) and publish a fork release.
 
 ## Syncing upstream
 
@@ -109,7 +123,7 @@ Upstream changes to these files touch the renamed names or lines next to them:
 | `tools/pack_installer.sh`, `tools/pack_src.sh` | payload folder names. |
 | `build.bat` | the last two lines. |
 | `runtime/render.c` | the F12 screenshot line (`screenshots` instead of `capturas`). It is one long line, so any upstream change to the screenshot code conflicts. |
-| `README.md` | lines that name `juego\nand`, `Jugar.bat`, `Jugar_diagnostico.bat`, the screenshot folder and `pack_installer.sh`. |
+| `README.md` | the file is bilingual in the fork (English part + upstream's Spanish text). Upstream README changes always conflict: apply them to the Spanish part and translate them into the English part. |
 | `.gitignore` | `game/` and `screenshots/` lines. |
 | `runtime/menu.cpp` | (UI commit) the label / help / value string tables and key hints. A new upstream option adds a row to `label_of()` and `help_of()`: translate it. |
 | `runtime/net.c` | (UI commit) the `printf` / `fail()` / `MessageBoxA` lines; most are long one-liners, so any upstream change to the online code there conflicts. |
