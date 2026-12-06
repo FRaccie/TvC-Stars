@@ -6,7 +6,8 @@ void rt_wake(void);
 volatile int g_irq;
 uint32_t hw_pending(void);             /* hw.c: PI INTSR & mask */
 void hw_vi_tick(void);
-typedef struct{uint32_t ctx;void*fiber;Ctx*c;}Th;
+/* guest threads run on our own stack switching (not Win32 fibers) so their stacks can be saved and restored (rollback) */
+typedef struct{uint32_t ctx;void*sp;uint8_t*lo,*hi;Ctx*c;}Th;
 static Th th[64];static int nth;static int cur=-1;
 static struct{uint32_t ctx;int fi;}mp[512];static int nmp;
 static int find(uint32_t ctx){for(int i=0;i<nmp;i++)if(mp[i].ctx==ctx)return mp[i].fi;return -1;}
@@ -16,17 +17,29 @@ static void bind_cur(uint32_t ctx){ctxbind(ctx,cur);}
 static void load_ctx(Ctx*c,uint32_t x){for(int i=0;i<32;i++){c->r[i]=ld32(x+4*i);c->f[i].ps0=ldf64(x+0x90+8*i);c->f[i].ps1=ldf64(x+0x1C8+8*i);}
  cr_set(c,ld32(x+0x80),0xFF);c->lr=ld32(x+0x84);c->ctr=ld32(x+0x88);xer_set(c,ld32(x+0x8C));c->fpscr=ld32(x+0x194);c->msr=ld32(x+0x19C);
  for(int i=0;i<8;i++)c->gqr[i]=ld32(x+0x1A4+4*i);}
-static void WINAPI fiber_main(void*p){Th*t=p;uint32_t pc=ld32(t->ctx+0x198);rt_call(t->c,pc);rt_call(t->c,t->c->lr);
+/* fib_switch(save,new): saves callee-saved GPRs + xmm6-15 on this stack, *save=rsp, rsp=new, restores, ret (Win64 ABI) */
+__asm__(".globl fib_switch\nfib_switch:\n push %rbx\n push %rbp\n push %rdi\n push %rsi\n push %r12\n push %r13\n push %r14\n push %r15\n sub $168,%rsp\n"
+ " movups %xmm6,0(%rsp)\n movups %xmm7,16(%rsp)\n movups %xmm8,32(%rsp)\n movups %xmm9,48(%rsp)\n movups %xmm10,64(%rsp)\n movups %xmm11,80(%rsp)\n movups %xmm12,96(%rsp)\n movups %xmm13,112(%rsp)\n movups %xmm14,128(%rsp)\n movups %xmm15,144(%rsp)\n"
+ " mov %rsp,(%rcx)\n mov %rdx,%rsp\n"
+ " movups 0(%rsp),%xmm6\n movups 16(%rsp),%xmm7\n movups 32(%rsp),%xmm8\n movups 48(%rsp),%xmm9\n movups 64(%rsp),%xmm10\n movups 80(%rsp),%xmm11\n movups 96(%rsp),%xmm12\n movups 112(%rsp),%xmm13\n movups 128(%rsp),%xmm14\n movups 144(%rsp),%xmm15\n"
+ " add $168,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rsi\n pop %rdi\n pop %rbp\n pop %rbx\n ret\n"
+ ".globl fib_start\nfib_start:\n mov %rbx,%rcx\n sub $32,%rsp\n call fiber_main\n ud2\n");
+void fib_switch(void**save,void*sp);void fib_start(void);
+static void teb_stack(uint8_t*lo,uint8_t*hi){NT_TIB*t=(NT_TIB*)NtCurrentTeb();t->StackBase=hi;t->StackLimit=lo;}
+static void fib_new(Th*t,size_t size){uint8_t*m=VirtualAlloc(0,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);if(!m){fprintf(stderr,"fiber stack\n");ExitProcess(4);}
+ t->lo=m;t->hi=m+size;uint64_t*sp=(uint64_t*)(t->hi-256);memset(sp,0,256);sp[232/8]=(uint64_t)(void*)fib_start;sp[224/8]=(uint64_t)t;t->sp=sp;}
+void fiber_main(void*p);
+void fiber_main(void*p){Th*t=p;uint32_t pc=ld32(t->ctx+0x198);rt_call(t->c,pc);rt_call(t->c,t->c->lr);
  fprintf(stderr,"thread fiber returned past exit\n");ExitProcess(3);}
 Ctx*g_curc;int g_curfi;
-static void switch_to(int i){if(i==cur)return;cur=i;g_curc=th[i].c;g_curfi=i;SwitchToFiber(th[i].fiber);}
+static void switch_to(int i){if(i==cur)return;int o=cur;cur=i;g_curc=th[i].c;g_curfi=i;teb_stack(th[i].lo,th[i].hi);fib_switch(&th[o].sp,th[i].sp);}
 /* ---- HLE entry points ---- */
 void hle_OSSaveContext(Ctx*c){uint32_t x=c->r[3];bind_cur(x);st32(x+4,c->r[1]);st32(x+8,c->r[2]);st32(x+0x34,c->r[13]);st32(x+0x84,c->lr);c->r[3]=0;}
 void hle_OSLoadContext(Ctx*c){uint32_t x=c->r[3];st16(x+0x1A2,ld16(x+0x1A2)&~2u);int i=find(x);
  if(i==cur)return;
  if(i<0){if(nth==64){fprintf(stderr,"too many threads\n");ExitProcess(4);}
   fprintf(stderr,"[os] new fiber ctx=%08X pc=%08X sp=%08X cur=%d curctx=%08X\n",x,ld32(x+0x198),ld32(x+4),cur,th[cur].ctx);i=nth++;th[i].ctx=x;ctxbind(x,i);th[i].c=_aligned_malloc(sizeof(Ctx),64);memset(th[i].c,0,sizeof(Ctx));load_ctx(th[i].c,x);
-  th[i].fiber=CreateFiberEx(64<<10,8<<20,0,fiber_main,&th[i]);}
+  fib_new(&th[i],2u<<20);}
  switch_to(i);}
 void hook_OSCreateThread(Ctx*c){if(find(c->r[3])!=cur)unbind(c->r[3]);}
 /* ---- interrupts ---- */
@@ -64,7 +77,7 @@ void hw_tick_ms(void);volatile uint64_t g_vi_period=60750000/60;volatile LONG g_
 volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){return f==0x80247330u||f==0x80242FB4u||f==0x80247328u||f==0x8024B3FCu||f==0x801F97E0u||f==0x80242F58u||f==0x80247344u||f==0x80242714u||f==0x802426E8u;}
 static DWORD WINAPI timer_thread(LPVOID p){(void)p;timeBeginPeriod(1);uint64_t next=rt_tb(),ms=rt_tb();for(;;){Sleep(1);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;if(!g_det)hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}if(!g_det){g_irq=1;rt_wake();}
  uint64_t t=rt_tb();if(g_det){}else if(g_vi_ext){if(InterlockedExchange(&g_vi_req,0)){g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}next=t+g_vi_period;}else if(t>=next){g_vi_tb=next;g_vi_cnt++;next+=g_vi_period;if(t>next+g_vi_period)next=t;hw_vi_tick();}}}
-void os_init(void){g_det=getenv("TVC_DET")!=0;if(g_det)fprintf(stderr,"[det] deterministic mode\n");th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;CreateThread(0,0,timer_thread,0,0,0);}
+void os_init(void){g_det=getenv("TVC_DET")!=0;if(g_det)fprintf(stderr,"[det] deterministic mode\n");{NT_TIB*t=(NT_TIB*)NtCurrentTeb();th[0].lo=t->StackLimit;th[0].hi=t->StackBase;}th[0].c=0;nth=1;cur=0;CreateThread(0,0,timer_thread,0,0,0);}
 void os_set_main_ctx(Ctx*c){th[0].c=c;g_curc=c;}
 /* DSP: no microcode execution; report tasks as booted immediately (audio is replaced natively later). */
 void hle_DSPAddTask(Ctx*c){uint32_t t=c->r[3],cb=ld32(t+0x28);fprintf(stderr,"[dsp] AddTask %08X init_cb=%08X\n",t,cb);
