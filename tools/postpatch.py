@@ -9,7 +9,7 @@ A=lambda a:'%08X'%region.addr(RG,int(a,16))
 STUB=[A(a) for a in ['801C4DC0','801CF244','80242440','80242608']]           # hardware init / busy-wait loops not needed on PC
 HLE={A(a):h for a,h in {'80242FC0':'hle_OSSaveContext','80243040':'hle_OSLoadContext'}.items()}
 IDLE=A('8024A520')                                                             # OS idle loop (no runnable thread)
-def body_re(a):return re.compile(r'void f_%s\(Ctx\*c\)\{g_lastfn=0x%su;\n.*?\nrt_fallthrough\(c,0x[0-9A-F]+u\);return;\n\}'%(a,a),re.S)
+def body_re(a):return re.compile(r'void f_%s\(Ctx\*RC_RESTRICT c\)\{MEMBASE;g_lastfn=0x%su;\n.*?\nrt_fallthrough\(c,0x[0-9A-F]+u\);return;\n\}'%(a,a),re.S)
 done=set()
 for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
     s=open(fn).read();o=s

@@ -13,3 +13,5 @@ screenshots/
 capturas/
 diag.txt
 third_party/
+pgo/
+*.profraw

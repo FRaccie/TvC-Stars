@@ -17,8 +17,18 @@ if(e->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION&&GetCurrentThre
 extern const FnEntry g_fn_table[];extern const unsigned g_fn_count;
 static uint32_t g_spr[1024];
 static void fatal(const char*m,uint32_t a){fprintf(stderr,"FATAL: %s %08X\n",m,a);fflush(stderr);exit(1);}
-Fn rt_lookup(uint32_t a){unsigned lo=0,hi=g_fn_count;while(lo<hi){unsigned m=(lo+hi)/2;if(g_fn_table[m].addr<a)lo=m+1;else hi=m;}
+static Fn rt_lookup_bs(uint32_t a){unsigned lo=0,hi=g_fn_count;while(lo<hi){unsigned m=(lo+hi)/2;if(g_fn_table[m].addr<a)lo=m+1;else hi=m;}
  return (lo<g_fn_count&&g_fn_table[lo].addr==a)?g_fn_table[lo].fn:0;}
+/* indirect calls (bctrl/blrl: virtual calls, task callbacks) resolve through a direct-mapped table, one slot per code word
+   between the first and the last function start (~8 MB reserved, only touched pages get committed) */
+static Fn*fn_map;static uint32_t fn_lo,fn_n;
+static void fn_map_init(void){fn_lo=g_fn_table[0].addr;fn_n=((g_fn_table[g_fn_count-1].addr-fn_lo)>>2)+1;fn_map=calloc(fn_n,sizeof(Fn));
+ if(!fn_map){fn_n=0;return;}for(unsigned i=0;i<g_fn_count;i++)fn_map[(g_fn_table[i].addr-fn_lo)>>2]=g_fn_table[i].fn;}
+Fn rt_lookup(uint32_t a){
+#ifndef RT_LOOKUP_BSEARCH
+ if(__builtin_expect(!fn_map,0))fn_map_init();uint32_t d=a-fn_lo;if(!(d&3)&&(d>>2)<fn_n)return fn_map[d>>2];
+#endif
+ return rt_lookup_bs(a);}
 void rt_call(Ctx*c,uint32_t a){Fn f=rt_lookup(a);if(!f){fprintf(stderr,"in f_%08X lr=%08X ",g_lastfn,c->lr);fatal("call to unknown address",a);}f(c);}
 void rt_callx(Ctx*c,uint32_t a,uint32_t site){Fn f=rt_lookup(a);if(!f){fprintf(stderr,"site %08X r13=%08X r3=%08X ",site,c->r[13],c->r[3]);fatal("indirect call to unknown address",a);}f(c);}
 void rt_fallthrough(Ctx*c,uint32_t a){rt_call(c,a);}
@@ -83,6 +93,11 @@ static void setup_lowmem(const char*sys){
 void rt_game_prio(int proc){if(getenv("TVC_NOPRIO"))return;if(proc)SetPriorityClass(GetCurrentProcess(),ABOVE_NORMAL_PRIORITY_CLASS);
  typedef HANDLE(WINAPI*AV)(const char*,DWORD*);static AV av;static int ld;if(!ld){ld=1;HMODULE m=LoadLibraryA("avrt.dll");if(m)av=(AV)GetProcAddress(m,"AvSetMmThreadCharacteristicsA");}
  DWORD ix=0;if(av)av("Games",&ix);}
+/* Windows 11 power throttling: opt out of timer-resolution throttling (a minimized or covered window would lose timeBeginPeriod(1))
+   and of EcoQoS execution-speed throttling, so the 1 ms tick, the VI and the present pacer keep their rate. TVC_OLDPACE disables. */
+static void rt_no_throttle(void){if(getenv("TVC_OLDPACE"))return;typedef BOOL(WINAPI*SPI)(HANDLE,int,LPVOID,DWORD);
+ SPI spi=(SPI)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SetProcessInformation");
+ if(spi){struct{ULONG ver,ctl,state;}s={1,1/*EXECUTION_SPEED*/|4/*IGNORE_TIMER_RESOLUTION*/,0};spi(GetCurrentProcess(),4/*ProcessPowerThrottling*/,&s,sizeof s);}}
 /* ask hybrid-GPU systems for the dedicated GPU (NVIDIA Optimus / AMD switchable) */
 __declspec(dllexport) DWORD NvOptimusEnablement=1;__declspec(dllexport) int AmdPowerXpressRequestHighPerformance=1;
 /* Windows per-app graphics preference = high performance; relaunch once if it was just set */
@@ -93,7 +108,17 @@ static void gpu_pref(void){if(getenv("TVC_NOGPUPREF")||getenv("TVC_GPUREL"))retu
  fprintf(stderr,"[gpu] preferencia de alto rendimiento guardada, reiniciando\n");SetEnvironmentVariableA("TVC_GPUREL","1");
  STARTUPINFOW si={sizeof si};si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE);si.hStdError=GetStdHandle(STD_ERROR_HANDLE);
  PROCESS_INFORMATION pi;if(!CreateProcessW(exe,GetCommandLineW(),0,0,TRUE,0,0,0,&si,&pi))return;WaitForSingleObject(pi.hProcess,INFINITE);DWORD rc=0;GetExitCodeProcess(pi.hProcess,&rc);ExitProcess(rc);}
-HANDLE g_cpu_th;int main(int argc,char**argv){gpu_pref();g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
+#ifdef TVC_PGO_GEN
+/* instrumented build (cmake -DTVC_PGO=gen): the game ends with ExitProcess/TerminateProcess, which skip the atexit profile
+   writer, so tvc-<pid>.profraw is rewritten with the counters so far every 5 s (merge them with llvm-profdata) */
+void __llvm_profile_set_filename(const char*);int __llvm_profile_write_file(void);
+static DWORD WINAPI pgo_writer(LPVOID p){(void)p;for(;;){Sleep(5000);__llvm_profile_write_file();}}
+#endif
+HANDLE g_cpu_th;int main(int argc,char**argv){
+#ifdef TVC_PGO_GEN
+ __llvm_profile_set_filename("tvc-%p.profraw");CreateThread(0,0,pgo_writer,0,0,0);
+#endif
+gpu_pref();rt_no_throttle();g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
  void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}{int net_init(int,char**,const char*);net_init(argc,argv,root);}ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
  static Ctx c;memset(&c,0,sizeof c);os_set_main_ctx(&c);g_mainc=&c;printf("entry %08X, %u functions\n",e,g_fn_count);rt_call(&c,e);printf("returned from entry\n");return 0;}
 

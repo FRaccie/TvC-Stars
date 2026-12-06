@@ -84,6 +84,39 @@ The installer is built with `tools/pack_installer.sh <tools folder> <output.exe>
   NTSC-U and Japanese addresses for the hand patches and runtime hooks are in `tools/region.py` and `runtime/region.c`,
   and `tools/regionmap.py` derives them by pairing functions between the executables.
 
+## Optimized build (optional: PGO, LTO, -march)
+
+`CMakeLists.txt` has three options; without them the build is the usual one (neither `build.bat` nor the installer uses them):
+
+| Option | Values |
+|---|---|
+| `TVC_PGO` | `OFF` (default), `gen` (instrumented exe that records a profile) or the path of a `.profdata` |
+| `TVC_LTO` | `OFF` (default), `thin` or `full` |
+| `TVC_MARCH` | empty (default, generic x86-64) or a `-march` value, e.g. `x86-64-v3` (does not start on older CPUs) |
+
+**Online:** both players have to use exes built with the same `TVC_MARCH` (simplest: both without it).
+With another `-march` the compiler uses other instructions and floating-point results can differ:
+the online match desyncs even though the connection accepts both players.
+
+The repository ships no PGO profile: it depends on the code generated from your disc (region and version of
+`tools/emit.py`) and on the compiler. To record one, after generating `gen\` (`tools\emit.py` + `tools\postpatch.py`):
+1. Build the instrumented exe:
+   ```
+   cmake -S . -B build-pgogen -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTVC_PGO=gen
+   cmake --build build-pgogen
+   ```
+2. Copy `build-pgogen\tvc.exe` to a game folder and play: boot → menus → Versus → character select →
+   a fight of a couple of minutes. The instrumented exe rewrites `tvc-<pid>.profraw` next to the exe every 5 s. Scripted
+   input with `TVC_INPUT` / `TVC_INPUT2` works too (format `presses:keys,...`, see `runtime/si.c`).
+3. Merge the profiles (`llvm-profdata` comes with llvm-mingw): `llvm-profdata merge -o pgo\tvc.profdata tvc-*.profraw`
+4. Build with the profile (in PowerShell the `-D` argument needs the quotes):
+   ```
+   cmake -S . -B build-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "-DTVC_PGO=pgo/tvc.profdata" -DTVC_LTO=thin
+   cmake --build build-pgo
+   ```
+Record the profile again when you change region, compiler or port version (otherwise clang warns that it does not
+match and makes little use of it). `pgo/` and the `.profraw` files are in `.gitignore`.
+
 ## Controls
 
 | Action | PlayStation | Xbox | Switch Pro | Keyboard P1 |
@@ -228,6 +261,39 @@ El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe
 - Las tres regiones se compilan con las mismas fuentes; la región se detecta por `main.dol` (SHA-1). PAL es la referencia:
   las direcciones NTSC-U y japonesas de los parches a mano y de los ganchos del runtime están en `tools/region.py` y `runtime/region.c`,
   y `tools/regionmap.py` las obtiene emparejando las funciones de los ejecutables.
+
+### † Compilación optimizada (opcional: PGO, LTO, -march)
+
+`CMakeLists.txt` tiene tres opciones; sin ellas la compilación es la de siempre (ni `build.bat` ni el instalador las usan):
+
+| Opción | Valores |
+|---|---|
+| `TVC_PGO` | `OFF` (por defecto), `gen` (exe instrumentado que graba un perfil) o la ruta de un `.profdata` |
+| `TVC_LTO` | `OFF` (por defecto), `thin` o `full` |
+| `TVC_MARCH` | vacío (por defecto, x86-64 genérico) o un valor de `-march`, p. ej. `x86-64-v3` (no arranca en CPUs más antiguas) |
+
+**Online:** los dos jugadores tienen que usar exes compilados con el mismo `TVC_MARCH` (lo más sencillo: los dos sin él).
+Con otro `-march` el compilador usa otras instrucciones y los cálculos de coma flotante pueden dar resultados distintos:
+la partida online se desincroniza aunque la conexión acepte a los dos jugadores.
+
+El repositorio no incluye ningún perfil PGO: depende del código generado a partir de tu disco (región y versión de
+`tools/emit.py`) y del compilador. Para grabar uno, tras generar `gen\` (`tools\emit.py` + `tools\postpatch.py`):
+1. Compila el exe instrumentado:
+   ```
+   cmake -S . -B build-pgogen -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTVC_PGO=gen
+   cmake --build build-pgogen
+   ```
+2. Copia `build-pgogen\tvc.exe` a una carpeta de juego y juega: arranque → menús → Versus → selección de personajes →
+   un combate de un par de minutos. El exe instrumentado reescribe `tvc-<pid>.profraw` cada 5 s junto al exe. También
+   sirve la entrada automática con `TVC_INPUT` / `TVC_INPUT2` (formato `pulsaciones:teclas,...`, ver `runtime/si.c`).
+3. Une los perfiles (`llvm-profdata` viene con llvm-mingw): `llvm-profdata merge -o pgo\tvc.profdata tvc-*.profraw`
+4. Compila con el perfil (en PowerShell el argumento `-D` necesita las comillas):
+   ```
+   cmake -S . -B build-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "-DTVC_PGO=pgo/tvc.profdata" -DTVC_LTO=thin
+   cmake --build build-pgo
+   ```
+Vuelve a grabar el perfil si cambias de región, de compilador o de versión del port (si no, clang avisa de que no
+coincide y lo aprovecha poco). `pgo/` y los `.profraw` están en `.gitignore`.
 
 ### Controles
 

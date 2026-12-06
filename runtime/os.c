@@ -51,10 +51,16 @@ static void deliver(Ctx*c,int type){uint32_t x=ld32(0x800000D4);bind_cur(x);Ctx*
  if(h)rt_call(c,h);in_irq--;*c=*save;st16(x+0x1A2,ld16(x+0x1A2)&~2u);}
 uint64_t g_irq_tb,g_irq_max;
 void hw_tick_ms(void);void hw_vi_tick(void);extern volatile uint64_t g_vi_period;extern volatile uint64_t g_vi_tb;extern volatile uint32_t g_vi_cnt;
+/* 1 ms waits on a high-resolution waitable timer (Windows 10 1803+). Sleep(1) only sleeps ~1 ms while timeBeginPeriod(1) is
+   honoured, and Windows 11 can stop honouring it for a minimized or fully covered window (power throttling): the 1 ms tick and
+   the VI then drift towards the 15.6 ms system tick. TVC_OLDPACE: plain Sleep(1) as before. */
+void rt_sleep1(void){static int old=-1;static __thread HANDLE tm;static __thread int ok;if(old<0)old=getenv("TVC_OLDPACE")!=0;
+ if(!ok){tm=old?0:CreateWaitableTimerExW(0,0,0x2/*HIGH_RESOLUTION*/,0x1F0003);ok=tm?1:-1;}
+ if(ok>0){LARGE_INTEGER d;d.QuadPart=-10000;if(SetWaitableTimer(tm,&d,0,0,0,0)){WaitForSingleObject(tm,INFINITE);return;}}Sleep(1);}
 static void det_events(void){if(!rt0){rt0=rt_tb();vt_vi=g_vt+g_vi_period;vt_ms=g_vt+60750;}
  while(g_vt>=vt_ms){vt_ms+=60750;hw_tick_ms();}
  if(g_vt>=vt_vi){vt_vi+=g_vi_period;vt_nvi++;uint64_t due=rt0+(uint64_t)vt_nvi*g_vi_period,t=rt_tb();   /* pace: one VI per real 1/60 s */
-  if(t+2*g_vi_period<due)due=t;while((t=rt_tb())<due){if(due-t>121500)Sleep(1);else YieldProcessor();}if(t>due+6*g_vi_period)rt0+=t-due;   /* fell far behind (load): don't race to catch up */
+  if(t+2*g_vi_period<due)due=t;while((t=rt_tb())<due){if(due-t>121500)rt_sleep1();else YieldProcessor();}if(t>due+6*g_vi_period)rt0+=t-due;   /* fell far behind (load): don't race to catch up */
   g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}
  vt_resched();}
 void rt_det_idle(void){if(g_vt<g_vt_evt)g_vt=g_vt_evt;g_irq=1;}
@@ -63,7 +69,7 @@ void rt_poll(Ctx*c){if(g_det)det_events();if(in_irq||!(c->msr&0x8000u))return;g_
  if(hw_pending()){uint64_t t0=rt_tb();deliver(c,4);uint64_t d=rt_tb()-t0;g_irq_tb+=d;if(d>g_irq_max)g_irq_max=d;}}
 void hw_tick_ms(void);volatile uint64_t g_vi_period=60750000/60;volatile LONG g_vi_req;volatile uint64_t g_vi_tb;volatile uint32_t g_vi_cnt;volatile int g_vi_ext;
 volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){for(int i=0;i<9;i++)if(f==g_region->idle[i])return 1;return 0;}
-static DWORD WINAPI timer_thread(LPVOID p){(void)p;timeBeginPeriod(1);uint64_t next=rt_tb(),ms=rt_tb();for(;;){Sleep(1);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;if(!g_det)hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}if(!g_det){g_irq=1;rt_wake();}
+static DWORD WINAPI timer_thread(LPVOID p){(void)p;timeBeginPeriod(1);uint64_t next=rt_tb(),ms=rt_tb();for(;;){rt_sleep1();{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;if(!g_det)hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}if(!g_det){g_irq=1;rt_wake();}
  uint64_t t=rt_tb();if(g_det){}else if(g_vi_ext){if(InterlockedExchange(&g_vi_req,0)){g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}next=t+g_vi_period;}else if(t>=next){g_vi_tb=next;g_vi_cnt++;next+=g_vi_period;if(t>next+g_vi_period)next=t;hw_vi_tick();}}}
 void os_init(void){g_det=getenv("TVC_DET")!=0;if(g_det)fprintf(stderr,"[det] deterministic mode\n");th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;CreateThread(0,0,timer_thread,0,0,0);}
 void os_set_main_ctx(Ctx*c){th[0].c=c;g_curc=c;}
