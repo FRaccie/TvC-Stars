@@ -70,8 +70,8 @@ static void probe_iso() {
     size_t o = 0; if (!memcmp(b, "RVZ\x01", 4) || !memcmp(b, "WIA\x01", 4)) o = 0x58; else if (!memcmp(b, "WBFS", 4)) o = 0x200;
     if (n < o + 0x60 || b[o + 0x18] != 0x5D || b[o + 0x19] != 0x1C || b[o + 0x1A] != 0x9E || b[o + 0x1B] != 0xA3) { iso_info = L"No es un disco de Wii (usa una ISO, RVZ o WBFS)."; return; }
     char id[7] = {}; memcpy(id, b + o, 6); wchar_t t[160];
-    if (!strcmp(id, "STKP08")) { iso_ok = 1; swprintf(t, 160, L"Tatsunoko vs. Capcom: Ultimate All-Stars · Europa · %.1f GB", gb); }
-    else if (!strncmp(id, "STK", 3)) swprintf(t, 160, L"Versión %hs: de momento solo es compatible la europea (STKP08).", id);
+    if (!strcmp(id, "STKP08") || !strcmp(id, "STKE08")) { iso_ok = 1; swprintf(t, 160, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls · %.1f GB", id[3] == 'E' ? L"EE. UU." : L"Europa", gb); }
+    else if (!strncmp(id, "STK", 3)) swprintf(t, 160, L"Versión %hs: de momento son compatibles la europea (STKP08) y la americana (STKE08).", id);
     else swprintf(t, 160, L"Este disco (%hs) no es Tatsunoko vs. Capcom.", id);
     iso_info = t;
 }
@@ -117,6 +117,7 @@ static bool extract_payload() {
     DeleteFileW(zip.c_str()); if (rc != 0) return step_fail(L"No se pudieron extraer los archivos (¿espacio libre?).");
     return true;
 }
+static std::string game_id(const wstring& data) { char id[7] = {}; FILE* f = _wfopen((data + L"\\sys\\boot.bin").c_str(), L"rb"); if (f) { fread(id, 1, 6, f); fclose(f); } return id; }
 static bool build(bool update) {
     wstring HT = dest + L"\\herramientas", TC = HT + L"\\toolchain", PY = L"\"" + TC + L"\\python\\python.exe\"", SRC = dest + L"\\fuente", WK = dest + L"\\trabajo", GO = dest + L"\\TvC_Stars";
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); wstring path = TC + L"\\bin;" + sys + L";" + wstring(sys).substr(0, wcslen(sys) - 9); SetEnvironmentVariableW(L"PATH", path.c_str());
@@ -128,7 +129,7 @@ static bool build(bool update) {
         if (exists(WK + L"\\disco\\DATA\\sys\\main.dol")) data = WK + L"\\disco\\DATA"; else if (exists(WK + L"\\disco\\sys\\main.dol")) data = WK + L"\\disco"; else return step_fail(L"El archivo no parece un disco de Wii válido.");
     }
     CreateDirectoryW(WK.c_str(), 0); set_status(L"Comprobando el juego…", L"", 0.14f);
-    if (run0(PY + L" tools\\checkdol.py \"" + data + L"\\sys\\main.dol\"", SRC) != 0) return step_fail(L"Este no es el juego correcto: hace falta la versión europea (STKP08).");
+    if (run0(PY + L" tools\\checkdol.py \"" + data + L"\\sys\\main.dol\"", SRC) != 0) return step_fail(L"Este no es el juego correcto: hace falta la versión europea (STKP08) o la americana (STKE08).");
     set_status(L"Traduciendo el código del juego a C…", L"Unos minutos; el progreso avanza a saltos.", -1);
     rmtree(SRC + L"\\gen"); if (run0(PY + L" tools\\emit.py \"" + data + L"\\sys\\main.dol\" gen", SRC) != 0 || run0(PY + L" tools\\postpatch.py gen", SRC) != 0) return step_fail(L"Falló la traducción del código.");
     set_status(L"Compilando la versión para PC…", L"Puede tardar 10-20 minutos; es normal.", 0.22f);
@@ -142,6 +143,8 @@ static bool build(bool update) {
     if (!copytree(SRC + L"\\dist", GO)) return step_fail(L"No se pudieron copiar los archivos del juego.");
     if (had) CopyFileW(keep.c_str(), ini.c_str(), FALSE);
     if (!CopyFileW((WK + L"\\build\\tvc.exe").c_str(), (GO + L"\\tvc.exe").c_str(), FALSE)) return step_fail(L"No se pudo copiar tvc.exe (¿está el juego abierto?).");
+    // tvc.exe only runs the disc it was built from: a juego\DATA of the other region is replaced (saves in juego\nand are kept)
+    if (exists(dol) && game_id(data) != game_id(GO + L"\\juego\\DATA")) rmtree(GO + L"\\juego\\DATA");
     if (!exists(dol)) { CreateDirectoryW((GO + L"\\juego").c_str(), 0); if (!MoveFileExW(data.c_str(), (GO + L"\\juego\\DATA").c_str(), MOVEFILE_COPY_ALLOWED)) return step_fail(L"No se pudieron mover los datos del juego."); }
     rmtree(WK); return true;
 }
@@ -293,7 +296,7 @@ static void paint(HDC dc) {
     for (int id : {B_MIN, B_CLOSE}) { RectF r = bt[id].r; if (hot == id) { SolidBrush hb(id == B_CLOSE ? C(0xE81123) : C(0xFFFFFF, 40)); fill_rr(g, r, 6, hb); }
         Pen pn(C(0xFFFFFF), 1.4f); float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2; if (id == B_MIN) g.DrawLine(&pn, cx - 6, cy, cx + 6, cy); else { g.DrawLine(&pn, cx - 5, cy - 5, cx + 5, cy + 5); g.DrawLine(&pn, cx - 5, cy + 5, cx + 5, cy - 5); } }
     if (mode == IDLE) {
-        card(g, 250, L"TU JUEGO", iso.empty() ? L"Elige tu copia o arrástrala a esta ventana" : iso, iso.empty() ? L"ISO, RVZ o WBFS de la versión europea (STKP08). No se incluye el juego." : (iso_ok == 1 ? L"✓  " : L"✕  ") + iso_info,
+        card(g, 250, L"TU JUEGO", iso.empty() ? L"Elige tu copia o arrástrala a esta ventana" : iso, iso.empty() ? L"ISO, RVZ o WBFS (Europa STKP08 o EE. UU. STKE08). No se incluye el juego." : (iso_ok == 1 ? L"✓  " : L"✕  ") + iso_info,
              iso.empty() ? 0x8D93B8 : iso_ok == 1 ? 0x4ADE80 : 0xFF6B6B);
         wstring dsub = inst_dir.empty() ? L"Hacen falta unos 4 GB libres." : L"Instalado: versión " + inst_ver + L" en " + inst_dir;
         card(g, 342, L"CARPETA DE INSTALACIÓN", dest, dsub, 0x8D93B8);
