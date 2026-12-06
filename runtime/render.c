@@ -38,7 +38,7 @@ static void pace_init(void){int hz=cur_hz();
    if(m.dmPelsWidth==c.dmPelsWidth&&m.dmPelsHeight==c.dmPelsHeight&&m.dmBitsPerPel==c.dmBitsPerPel&&(int)m.dmDisplayFrequency==want[w]){
     m.dmFields=DM_PELSWIDTH|DM_PELSHEIGHT|DM_BITSPERPEL|DM_DISPLAYFREQUENCY;if(ChangeDisplaySettingsExA(0,&m,0,CDS_FULLSCREEN,0)==DISP_CHANGE_SUCCESSFUL){done=1;fprintf(stderr,"[pace] display %d Hz -> %d Hz\n",hz,want[w]);hz=want[w];}}}}
  if(hz_ok(hz)){vs_k=(hz+30)/60;if(vs_k<1)vs_k=1;g_vi_period=(uint64_t)(60750000.0*vs_k/(hz%60==59?(hz+1)*1000.0/1001.0:(double)hz));}
- else{vs_k=0;}}
+ else{vs_k=0;}fprintf(stderr,"[pace] display %d Hz: %s\n",hz,vs_k?"VI locked to vblank":"internal timer");}
 extern volatile LONG g_vi_req;extern volatile int g_vi_ext;
 static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAdapter;LUID luid;UINT src;}OAH;typedef struct{UINT hAdapter;UINT hDevice;UINT src;}WVB;
  typedef LONG(APIENTRY*FO)(OAH*);typedef LONG(APIENTRY*FW)(WVB*);HMODULE m=GetModuleHandleA("gdi32.dll");FO fo=(FO)GetProcAddress(m,"D3DKMTOpenAdapterFromHdc");FW fw=(FW)GetProcAddress(m,"D3DKMTWaitForVerticalBlankEvent");

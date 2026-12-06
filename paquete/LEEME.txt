@@ -9,11 +9,12 @@ Este paquete NO incluye el juego. Necesitas tu propia copia original
    a la ventana) y la carpeta, y pulsa INSTALAR. Tarda 10-25 minutos:
    extrae el juego, lo traduce y lo compila en tu PC.
    No hace falta instalar ningun programa: todo va incluido.
-   "Actualizar" y "Desinstalar" estan en el mismo instalador y en
-   Inicio -> TvC Stars -> "Actualizar o desinstalar TvC Stars".
+   "Actualizar" y "Desinstalar" estan en el launcher del juego.
 
 2. JUGAR
-   Acceso "TvC Stars" del escritorio (o carpeta TvC_Stars -> Jugar.bat).
+   El acceso "TvC Stars" del escritorio abre el launcher: JUGAR,
+   Actualizar (avisa si hay version nueva), Desinstalar y enlaces.
+   Para entrar sin launcher: carpeta TvC_Stars -> Jugar.bat.
    F1 = menu de opciones, F11 = pantalla completa, F12 = captura.
 
 3. JUGAR ONLINE CON ROLLBACK (contra un amigo)
