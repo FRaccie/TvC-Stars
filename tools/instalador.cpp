@@ -40,7 +40,7 @@ static HWND hwnd; static float S = 1;
 static wstring iso, iso_info, dest, inst_dir, inst_ver, me;
 static int iso_ok = -1;                 // -1 none, 0 not supported, 1 ok
 static uint64_t pay_off; static uint32_t pay_files;
-enum { IDLE, WORK, DONE, FAIL } mode = IDLE;
+enum { IDLE, WORK, DONE, FAIL } mode = IDLE; static bool want_hd = true;
 static std::mutex mu; static wstring st_title, st_detail; static float prog = -1;   // -1 = indeterminate
 static std::atomic<HANDLE> child{0}; static std::atomic<bool> cancel{false};
 static wstring logpath; static FILE* glog;
@@ -245,7 +245,6 @@ static void text(Graphics& g, const wstring& s, Font* f, Color c, RectF r, Strin
     StringFormat sf; sf.SetAlignment(ha); sf.SetLineAlignment(va); sf.SetTrimming(StringTrimmingEllipsisPath); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(c); g.DrawString(s.c_str(), -1, f, r, &sf, &b); }
 
 enum { B_MIN, B_CLOSE, B_ISO, B_DIR, B_INSTALL, B_UPDATE, B_UNINST, B_GH, B_TW, B_PT, B_LOG, B_FOLDER, B_BACK, B_VIDEO, B_HD, B_N };
-static bool want_hd = true;
 struct Btn { RectF r; bool on; };
 static Btn bt[B_N];
 static void layout() {
