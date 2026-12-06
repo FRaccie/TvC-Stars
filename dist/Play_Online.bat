@@ -1,6 +1,8 @@
 @echo off
 cd /d "%~dp0"
 title TvC - Online
+set "GD=game"
+if not exist "game\DATA\sys\main.dol" if exist "juego\DATA\sys\main.dol" set "GD=juego"
 netsh advfirewall firewall show rule name="TvC Stars online" >nul 2>&1
 if not errorlevel 1 goto menu
 echo.
@@ -23,11 +25,11 @@ goto :eof
 :host
 echo.
 echo   Pasale a tu rival el codigo de sala que aparecera abajo.
-tvc.exe "juego\DATA\sys" --host 2>online_log.txt
+tvc.exe "%GD%\DATA\sys" --host 2>online_log.txt
 goto fin
 :join
 echo.
 set /p code="  Escribe el codigo de sala: "
-tvc.exe "juego\DATA\sys" --join %code% 2>online_log.txt
+tvc.exe "%GD%\DATA\sys" --join %code% 2>online_log.txt
 :fin
 pause

@@ -1,7 +1,7 @@
 // TvC Stars installer: one exe = this stub + appended zip (tools + source) + 16-byte trailer {u64 offset, u32 files, u32 'TVCS'}.
 // Asks only for the user's game disc (ISO/RVZ/WBFS) and a folder; builds the native PC version there with the bundled toolchain.
 // Also: update (GitHub releases, or this installer's newer payload), uninstall, links. Uses only what Windows ships (tar.exe, WinHTTP).
-// No game files are included. Build: clang++ -O2 -municode -mwindows instalador.cpp -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -static
+// No game files are included. Build: clang++ -O2 -municode -mwindows installer.cpp -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -static
 #define UNICODE
 #define _WIN32_WINNT 0x0A00
 #define WINVER 0x0A00
@@ -110,22 +110,27 @@ static bool extract_payload() {
     _fseeki64(f, 0, SEEK_END); int64_t end = _ftelli64(f) - 16, left = end - (int64_t)pay_off; _fseeki64(f, (int64_t)pay_off, SEEK_SET); static char buf[1 << 20]; int64_t tot = left;
     while (left > 0) { size_t c = fread(buf, 1, left > (int64_t)sizeof buf ? sizeof buf : (size_t)left, f); if (!c || fwrite(buf, 1, c, o) != c) break; left -= c; set_prog(0.03f * (1 - (float)left / tot)); }
     fclose(f); fclose(o); if (left) { DeleteFileW(zip.c_str()); return step_fail(L"No hay espacio suficiente en el disco."); }
-    rmtree(dest + L"\\fuente");   // stale sources from an older version
+    rmtree(dest + L"\\source"); rmtree(dest + L"\\fuente");   // stale sources from an older version ("fuente" = pre-rename name)
+    if (exists(dest + L"\\herramientas") && !exists(dest + L"\\tools")) MoveFileExW((dest + L"\\herramientas").c_str(), (dest + L"\\tools").c_str(), 0);   // pre-rename tools folder: reuse it
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); uint32_t n = 0;
     int rc = run(L"\"" + wstring(sys) + L"\\tar.exe\" -xvf \"" + zip + L"\" -C \"" + dest + L"\" --strip-components=1", L"", [&](const std::string& l) {
         if (l.size() > 2 && l[0] == 'x' && l[1] == ' ') { n++; if ((n & 63) == 0) { set_prog(0.03f + 0.09f * std::min(1.f, (float)n / std::max(1u, pay_files))); set_detail(u2w(l.substr(2))); } } });
     DeleteFileW(zip.c_str()); if (rc != 0) return step_fail(L"No se pudieron extraer los archivos (¿espacio libre?).");
+    rmtree(dest + L"\\herramientas"); for (const wchar_t* old : {L"LEEME.txt", L"Mejorar_videos.bat"}) DeleteFileW((dest + L"\\" + old).c_str());   // pre-rename names
     return true;
 }
 static bool build(bool update) {
-    wstring HT = dest + L"\\herramientas", TC = HT + L"\\toolchain", PY = L"\"" + TC + L"\\python\\python.exe\"", SRC = dest + L"\\fuente", WK = dest + L"\\trabajo", GO = dest + L"\\TvC_Stars";
+    wstring HT = dest + L"\\tools", TC = HT + L"\\toolchain", PY = L"\"" + TC + L"\\python\\python.exe\"", SRC = dest + L"\\source", WK = dest + L"\\work", GO = dest + L"\\TvC_Stars";
+    rmtree(dest + L"\\trabajo");   // pre-rename work folder
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); wstring path = TC + L"\\bin;" + sys + L";" + wstring(sys).substr(0, wcslen(sys) - 9); SetEnvironmentVariableW(L"PATH", path.c_str());
-    wstring data, dol = GO + L"\\juego\\DATA\\sys\\main.dol";
-    if (update && exists(dol)) data = GO + L"\\juego\\DATA";
+    // game data + save live in "game"; installs made before the rename keep using "juego" in place (Play*.bat fall back to it)
+    wstring GD = GO + (!exists(GO + L"\\game\\DATA\\sys\\main.dol") && exists(GO + L"\\juego\\DATA\\sys\\main.dol") ? L"\\juego" : L"\\game");
+    wstring data, dol = GD + L"\\DATA\\sys\\main.dol";
+    if (update && exists(dol)) data = GD + L"\\DATA";
     else {
         set_status(L"Leyendo tu copia del juego…", iso, -1); rmtree(WK); CreateDirectoryW(WK.c_str(), 0);
-        if (run0(L"\"" + HT + L"\\dolphin\\DolphinTool.exe\" extract -i \"" + iso + L"\" -o \"" + WK + L"\\disco\" -q", L"") != 0) return step_fail(L"No se pudo leer el disco del juego.");
-        if (exists(WK + L"\\disco\\DATA\\sys\\main.dol")) data = WK + L"\\disco\\DATA"; else if (exists(WK + L"\\disco\\sys\\main.dol")) data = WK + L"\\disco"; else return step_fail(L"El archivo no parece un disco de Wii válido.");
+        if (run0(L"\"" + HT + L"\\dolphin\\DolphinTool.exe\" extract -i \"" + iso + L"\" -o \"" + WK + L"\\disc\" -q", L"") != 0) return step_fail(L"No se pudo leer el disco del juego.");
+        if (exists(WK + L"\\disc\\DATA\\sys\\main.dol")) data = WK + L"\\disc\\DATA"; else if (exists(WK + L"\\disc\\sys\\main.dol")) data = WK + L"\\disc"; else return step_fail(L"El archivo no parece un disco de Wii válido.");
     }
     CreateDirectoryW(WK.c_str(), 0); set_status(L"Comprobando el juego…", L"", 0.14f);
     if (run0(PY + L" tools\\checkdol.py \"" + data + L"\\sys\\main.dol\"", SRC) != 0) return step_fail(L"Este no es el juego correcto: hace falta la versión europea (STKP08).");
@@ -141,8 +146,9 @@ static bool build(bool update) {
     CreateDirectoryW(GO.c_str(), 0); wstring ini = GO + L"\\tvc.ini", keep = WK + L"\\tvc.ini.keep"; bool had = exists(ini); if (had) CopyFileW(ini.c_str(), keep.c_str(), FALSE);
     if (!copytree(SRC + L"\\dist", GO)) return step_fail(L"No se pudieron copiar los archivos del juego.");
     if (had) CopyFileW(keep.c_str(), ini.c_str(), FALSE);
+    for (const wchar_t* old : {L"Jugar.bat", L"Jugar_online.bat", L"Jugar_diagnostico.bat", L"LEEME.txt", L"textures\\LEEME.txt"}) DeleteFileW((GO + L"\\" + old).c_str());   // pre-rename names
     if (!CopyFileW((WK + L"\\build\\tvc.exe").c_str(), (GO + L"\\tvc.exe").c_str(), FALSE)) return step_fail(L"No se pudo copiar tvc.exe (¿está el juego abierto?).");
-    if (!exists(dol)) { CreateDirectoryW((GO + L"\\juego").c_str(), 0); if (!MoveFileExW(data.c_str(), (GO + L"\\juego\\DATA").c_str(), MOVEFILE_COPY_ALLOWED)) return step_fail(L"No se pudieron mover los datos del juego."); }
+    if (!exists(dol)) { CreateDirectoryW(GD.c_str(), 0); if (!MoveFileExW(data.c_str(), (GD + L"\\DATA").c_str(), MOVEFILE_COPY_ALLOWED)) return step_fail(L"No se pudieron mover los datos del juego."); }
     rmtree(WK); return true;
 }
 static void finish_install() {
@@ -156,15 +162,15 @@ static void finish_install() {
         DWORD one = 1; RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (BYTE*)&one, 4); RegSetValueExW(k, L"NoRepair", 0, REG_DWORD, (BYTE*)&one, 4); RegCloseKey(k); }
     wstring desk = known(FOLDERID_Desktop), sm = known(FOLDERID_Programs) + L"\\TvC Stars", out = dest + L"\\TvC_Stars", ico = out + L"\\tvc.exe";
     for (const wchar_t* old : {L"TvC Stars - Preparar.lnk", L"TvC Stars - Jugar.lnk", L"TvC Stars - Online.lnk"}) DeleteFileW((desk + L"\\" + old).c_str());
-    CreateDirectoryW(sm.c_str(), 0);
-    shortcut(desk + L"\\TvC Stars.lnk", out + L"\\Jugar.bat", out, L"", ico); shortcut(desk + L"\\TvC Stars Online.lnk", out + L"\\Jugar_online.bat", out, L"", ico);
-    shortcut(sm + L"\\TvC Stars.lnk", out + L"\\Jugar.bat", out, L"", ico); shortcut(sm + L"\\TvC Stars Online.lnk", out + L"\\Jugar_online.bat", out, L"", ico);
-    shortcut(sm + L"\\Actualizar o desinstalar TvC Stars.lnk", stub, dest, L"", stub);
+    CreateDirectoryW(sm.c_str(), 0); DeleteFileW((sm + L"\\Actualizar o desinstalar TvC Stars.lnk").c_str());   // pre-rename name
+    shortcut(desk + L"\\TvC Stars.lnk", out + L"\\Play.bat", out, L"", ico); shortcut(desk + L"\\TvC Stars Online.lnk", out + L"\\Play_Online.bat", out, L"", ico);
+    shortcut(sm + L"\\TvC Stars.lnk", out + L"\\Play.bat", out, L"", ico); shortcut(sm + L"\\TvC Stars Online.lnk", out + L"\\Play_Online.bat", out, L"", ico);
+    shortcut(sm + L"\\Update or uninstall TvC Stars.lnk", stub, dest, L"", stub);
     inst_dir = dest; inst_ver = VER;
 }
 static DWORD WINAPI worker(LPVOID p) {
     bool update = p != 0; CoInitializeEx(0, COINIT_APARTMENTTHREADED);
-    SHCreateDirectoryExW(0, dest.c_str(), 0); logpath = dest + L"\\instalacion.log"; glog = _wfopen(logpath.c_str(), L"w");
+    SHCreateDirectoryExW(0, dest.c_str(), 0); logpath = dest + L"\\install.log"; glog = _wfopen(logpath.c_str(), L"w");
     bool ok = (!pay_off || extract_payload()) && build(update); if (ok) finish_install();
     if (glog) { fclose(glog); glog = 0; }
     if (ok) { set_status(update ? L"¡Actualizado!" : L"¡Listo para jugar!", L"Accesos directos «TvC Stars» y «TvC Stars Online» en el escritorio.", 1); mode = DONE; }
@@ -209,7 +215,7 @@ static DWORD WINAPI updater(LPVOID) {
     std::string url; for (size_t p = 0; (p = j.find("\"browser_download_url\"", p)) != std::string::npos; p++) { std::string u = json_str(j, "browser_download_url", p); if (u.size() > 4 && !_stricmp(u.c_str() + u.size() - 4, ".exe")) { url = u; break; } }
     wstring have = inst_ver.empty() ? VER : inst_ver;
     if (!tag.empty() && vcmp(tag, have) > 0 && vcmp(tag, VER) > 0 && !url.empty()) {
-        wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); wstring file = wstring(tmp) + L"TvC_Stars_Instalador_" + tag + L".exe"; size_t h = url.find("://"), sl = url.find('/', h + 3);
+        wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); wstring file = wstring(tmp) + L"TvC_Stars_Installer_" + tag + L".exe"; size_t h = url.find("://"), sl = url.find('/', h + 3);
         set_status(L"Descargando la versión " + tag + L"…", u2w(url), 0); dl_prog = 0;
         std::atomic<bool> fin{false}; HANDLE t = CreateThread(0, 0, [](LPVOID a) -> DWORD { auto* f = (std::atomic<bool>*)a; while (!*f) { set_prog(dl_prog * 0.99f); Sleep(100); } return 0; }, &fin, 0, 0);
         std::string ok = http_get(u2w(url.substr(h + 3, sl - h - 3)).c_str(), u2w(url.substr(sl)), file.c_str(), &dl_prog); fin = true; WaitForSingleObject(t, INFINITE); CloseHandle(t);
@@ -332,7 +338,7 @@ static void click(int id) {
     case B_ISO: { wstring p; if (pick(false, p)) set_iso(p); break; }
     case B_DIR: { wstring p; if (pick(true, p)) { dest = p; size_t n = dest.size(); if (n < 10 || _wcsicmp(dest.c_str() + n - 9, L"TvC Stars")) dest += (dest.back() == L'\\' ? L"" : L"\\") + wstring(L"TvC Stars"); } break; }
     case B_INSTALL:
-        if (mode == DONE) { wstring o = inst_dir + L"\\TvC_Stars"; ShellExecuteW(0, L"open", (o + L"\\Jugar.bat").c_str(), 0, o.c_str(), SW_SHOWNORMAL); PostMessageW(hwnd, WM_CLOSE, 0, 0); }
+        if (mode == DONE) { wstring o = inst_dir + L"\\TvC_Stars"; ShellExecuteW(0, L"open", (o + L"\\Play.bat").c_str(), 0, o.c_str(), SW_SHOWNORMAL); PostMessageW(hwnd, WM_CLOSE, 0, 0); }
         else if (mode == FAIL && !can_install()) update(); else start(false); break;
     case B_UPDATE: update(); break;
     case B_UNINST: uninstall(); break;
@@ -369,7 +375,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); CoInitializeEx(0, COINIT_APARTMENTTHREADED);
     wchar_t mp[MAX_PATH * 2]; GetModuleFileNameW(0, mp, MAX_PATH * 2); me = mp;
     { FILE* f = _wfopen(me.c_str(), L"rb"); if (f) { struct { uint64_t off; uint32_t n, magic; } tr = {}; _fseeki64(f, -16, SEEK_END); if (fread(&tr, 16, 1, f) == 1 && tr.magic == 0x53435654u) { pay_off = tr.off; pay_files = tr.n; } fclose(f); } }
-    load_install(); dest = !inst_dir.empty() ? inst_dir : known(FOLDERID_Profile) + L"\\Juegos\\TvC Stars";
+    load_install(); dest = !inst_dir.empty() ? inst_dir : known(FOLDERID_Profile) + L"\\Games\\TvC Stars";
     int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc); bool want_un = false;
     for (int i = 1; i < argc; i++) { if (!_wcsicmp(argv[i], L"/uninstall")) want_un = true; else if (!_wcsicmp(argv[i], L"/install") && i + 2 < argc) { iso = argv[++i]; dest = argv[++i]; probe_iso(); auto_install = true; } else if (!_wcsicmp(argv[i], L"/update") && i + 1 < argc) { dest = inst_dir = argv[++i]; auto_update = true; } }
     GdiplusStartupInput gi; ULONG_PTR tok; GdiplusStartup(&tok, &gi, 0);

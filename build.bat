@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0"
 if "%~1"=="" (
-  echo Uso: build.bat "C:\Juegos\TvC\DATA"
+  echo Uso: build.bat "C:\Games\TvC\DATA"
   echo   La carpeta DATA es la particion de datos extraida de tu disco: debe contener sys\main.dol y files  exit /b 1
 )
 set "DATA=%~f1"
@@ -17,6 +17,6 @@ cmake --build build || exit /b 1
 echo [3/3] Montando build\TvC_Stars ...
 xcopy /e /i /y /q dist build\TvC_Stars >nul
 copy /y build\tvc.exe build\TvC_Stars\ >nul
-if not exist build\TvC_Stars\juego\DATA ( echo Copiando datos del juego... & xcopy /e /i /y /q "%DATA%" build\TvC_Stars\juego\DATA >nul )
+if not exist build\TvC_Stars\game\DATA if not exist build\TvC_Stars\juego\DATA ( echo Copiando datos del juego... & xcopy /e /i /y /q "%DATA%" build\TvC_Stars\game\DATA >nul )
 echo.
-echo Listo. Ejecuta build\TvC_Stars\Jugar.bat
+echo Listo. Ejecuta build\TvC_Stars\Play.bat

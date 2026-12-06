@@ -1,19 +1,19 @@
 #!/bin/sh
-# Builds the one-file installer: stub (tools/instalador.cpp) + zip {herramientas, fuente, LEEME, Mejorar_videos} + trailer.
-# usage: tools/pack_installer.sh <herramientas_dir> <out.exe>      (run from the repo root; needs clang++ and python)
+# Builds the one-file installer: stub (tools/installer.cpp) + zip {tools, source, README, Enhance_Videos} + trailer.
+# usage: tools/pack_installer.sh <tools_dir> <out.exe>      (run from the repo root; needs clang++ and python)
 set -e
-HT="$1"; OUTEXE="$2"; [ -d "$HT" ] && [ -n "$OUTEXE" ] || { echo "usage: $0 <herramientas_dir> <out.exe>"; exit 1; }
+HT="$1"; OUTEXE="$2"; [ -d "$HT" ] && [ -n "$OUTEXE" ] || { echo "usage: $0 <tools_dir> <out.exe>"; exit 1; }
 TMP=$(mktemp -d); R="$TMP/TvC Stars"; mkdir -p "$R"
-sh tools/pack_src.sh "$R/fuente" >/dev/null
-cp paquete/LEEME.txt paquete/Mejorar_videos.bat "$R/"
+sh tools/pack_src.sh "$R/source" >/dev/null
+cp package/README.txt package/Enhance_Videos.bat "$R/"
 windres res/tvc.rc -O coff -o "$TMP/icon.o"
-clang++ -std=c++17 -O2 -municode -mwindows tools/instalador.cpp "$TMP/icon.o" -o "$TMP/stub.exe" -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -lshcore -static
+clang++ -std=c++17 -O2 -municode -mwindows tools/installer.cpp "$TMP/icon.o" -o "$TMP/stub.exe" -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -lshcore -static
 python - "$TMP" "$HT" "$OUTEXE" <<'PY'
 import os,sys,zipfile,struct,shutil
 tmp,ht,out=sys.argv[1:4];root=os.path.join(tmp,'TvC Stars');n=0
 z=os.path.join(tmp,'p.zip')
 with zipfile.ZipFile(z,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as f:
-    for base,arc in((root,'TvC Stars'),(ht,'TvC Stars/herramientas')):
+    for base,arc in((root,'TvC Stars'),(ht,'TvC Stars/tools')):
         for d,_,fs in os.walk(base):
             for x in fs:
                 p=os.path.join(d,x);f.write(p,arc+'/'+os.path.relpath(p,base).replace(os.sep,'/'));n+=1

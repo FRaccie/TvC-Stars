@@ -2,7 +2,7 @@
 ==========================================
 
 JUGAR
-  Doble clic en Jugar.bat.
+  Doble clic en Play.bat.
 
 MANDOS
   DualSense / DualShock 4, Xbox y Switch Pro funcionan directamente (sin programas extra).
@@ -23,7 +23,7 @@ MENU DE OPCIONES
   antialiasing, filtros, idioma, etc. El juego se pausa mientras esta abierto.
 
 CAPTURAS
-  F12 guarda una captura en la carpeta capturas.
+  F12 guarda una captura en la carpeta screenshots.
 
 TEXTURAS HD
   Packs de Dolphin en la carpeta textures.
@@ -33,9 +33,10 @@ PANTALLAS DE 144/165 Hz
   Si tu Windows ya esta a 60/120/240 Hz no se cambia nada.
 
 PROBLEMAS DE FLUIDEZ
-  Juega con Jugar_diagnostico.bat; se crea diag.txt con informacion de rendimiento.
+  Juega con Play_Diagnostics.bat; se crea diag.txt con informacion de rendimiento.
 
 ARCHIVOS
   tvc.ini       configuracion (se puede editar con el Bloc de notas)
-  juego\DATA    datos del juego
-  juego\nand    partida guardada
+  game\DATA     datos del juego
+  game\nand     partida guardada
+  (las instalaciones anteriores usan la carpeta juego; se sigue usando si no hay game)

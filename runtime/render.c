@@ -217,7 +217,7 @@ static void efb_to_tex(void){g_ncopy++;uint32_t s=g_bp[0x49],d=g_bp[0x4A],dst=(g
  int mode=(tf==0||tf==1||tf==8)?1:(tf==2||tf==3)?2:tf==7?3:tf==9?4:tf==10?5:tf==11?6:tf==12?7:0;
  e->tex=rb->efb_copy(e->tex,x,y,w,h,mode,intens,noalpha);e->addr=dst;e->stamp=++ec_stamp;st32(dst|0x80000000u,e->stamp);}
 static void shot(int f12,int fr){int W=winw,H=winh;if(W<=0||H<=0)return;uint8_t*px=malloc((size_t)W*H*3);if(!rb->readback(W,H,px)){free(px);return;}char nm[96];
- if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("capturas",0);snprintf(nm,96,"capturas\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);
+ if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("screenshots",0);snprintf(nm,96,"screenshots\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);
  FILE*f=fopen(nm,"wb");if(f){uint32_t rs=(W*3+3)&~3u,sz=54+rs*H;uint8_t hd[54]={'B','M'};memcpy(hd+2,&sz,4);hd[10]=54;hd[14]=40;memcpy(hd+18,&W,4);memcpy(hd+22,&H,4);hd[26]=1;hd[28]=24;
   fwrite(hd,1,54,f);uint8_t pad[4]={0};for(int y=0;y<H;y++){fwrite(px+(size_t)y*W*3,1,W*3,f);fwrite(pad,1,rs-W*3,f);}fclose(f);}free(px);}
 static void present(int x,int y,int w,int h){float ar=cfg_widescreen?16.f/9.f:4.f/3.f;int dw=winw,dh=(int)(winw/ar);if(dh>winh){dh=winh;dw=(int)(winh*ar);}

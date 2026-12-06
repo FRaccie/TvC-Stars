@@ -22,9 +22,9 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
 - Los iconos de los menús se adaptan al mando conectado (PlayStation, Xbox o Switch).
 - Disposición por defecto: □ flojo, △ medio, ○ fuerte, ✕ ayudante.
 - Teclado para dos jugadores, botones reasignables en `tvc.ini`.
-- Menú de opciones en el juego (**F1**), capturas de pantalla (**F12**).
+- Menú de opciones en el juego (**F1**), capturas de pantalla (**F12**, carpeta `screenshots`).
 - Packs de texturas HD en formato Dolphin (carpeta `textures`) y volcado de texturas.
-- Partidas guardadas normales (carpeta `juego\nand`).
+- Partidas guardadas normales (carpeta `game\nand`; las instalaciones anteriores siguen usando `juego\nand`).
 - Bajo consumo de CPU: el hilo del juego duerme cuando no tiene trabajo.
 
 ## Requisitos
@@ -47,15 +47,15 @@ instalador se puede **actualizar** (descarga la última release) o **desinstalar
 
 1. **Extrae la partición de datos del disco.** Con Dolphin: clic derecho en el juego → *Propiedades* →
    *Sistema de archivos* → clic derecho en la partición de datos → *Extraer toda la partición*.
-   Debe quedar una carpeta (por ejemplo `C:\Juegos\TvC\DATA`) con `sys\main.dol` y `files\` dentro.
+   Debe quedar una carpeta (por ejemplo `C:\Games\TvC\DATA`) con `sys\main.dol` y `files\` dentro.
    También sirve `wit extract`.
 2. **Compila:**
    ```
-   build.bat "C:\Juegos\TvC\DATA"
+   build.bat "C:\Games\TvC\DATA"
    ```
    El script comprueba que `main.dol` es la versión soportada, genera el código C del juego (`gen\`),
    compila `tvc.exe` y monta la carpeta lista para jugar en `build\TvC_Stars` (copia también los datos del juego).
-3. **Juega:** `build\TvC_Stars\Jugar.bat`. Puedes mover esa carpeta donde quieras.
+3. **Juega:** `build\TvC_Stars\Play.bat`. Puedes mover esa carpeta donde quieras.
 
 Los motores Vulkan y DirectX 11 necesitan estas dependencias en `third_party/` (sin ellas se compila solo con OpenGL):
 ```
@@ -63,7 +63,7 @@ git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers third_party/V
 git clone --depth 1 https://github.com/KhronosGroup/glslang third_party/glslang
 git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIRV-Cross
 ```
-El instalador se genera con `tools/pack_installer.sh <carpeta herramientas> <salida.exe>`.
+El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe>` (stub: `tools/installer.cpp`).
 
 ## Controles
 
@@ -97,7 +97,7 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 ## Estado
 
 Versión 0.1.0: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
-Si notas bajones, juega con `Jugar_diagnostico.bat` y adjunta el `diag.txt` en un *issue*.
+Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un *issue*.
 
 ## Cómo funciona
 
