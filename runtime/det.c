@@ -2,11 +2,12 @@
    Virtual time: guest-visible time (mftb, decrementer) comes from a counter that only moves on the CPU thread:
    +1 tick every TVC_DETK POLLs (back-edges), +1 per mftb read, and jumps to the next event when the OS idles.
    Events (VI retrace at 60 Hz, 1 ms AI/DSP tick) are processed on the CPU thread at POLL/idle points, so interrupts
-   are raised and delivered at the same guest instruction on every run. GX runs synchronously (TVC_SYNCGX is forced),
-   so PE finish/token interrupts are raised at the FIFO write that causes them. */
+   are raised and delivered at the same guest instruction on every run. The GX FIFO is parsed on the CPU thread (gx.c split GX;
+   TVC_DETSYNCGX=1: also render there), so PE finish/token interrupts are raised at the FIFO write that causes them. */
 #include "ppc.h"
 #include "det.h"
 #include "quickvs.h"
+#include "hrtime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>
@@ -34,13 +35,34 @@ static int frozen;static uint32_t idle_frozen;
 uint64_t det_mftb(void){if(GetCurrentThreadId()==cpu_tid&&!frozen)vt++;return vt;}
 void det_mark_dirty(void){dirty=1;}
 int det_dirty_take(void){int d=dirty;dirty=0;return d;}
-static LARGE_INTEGER pf,pbase;static uint32_t pn;
-void det_pace_reset(void){pf.QuadPart=0;}    /* rebase the 60 Hz pacer (after a netplay wait/stall: do not sprint to catch up) */
-static void pace(void){LARGE_INTEGER now;QueryPerformanceCounter(&now);
- if(!pf.QuadPart){QueryPerformanceFrequency(&pf);pbase=now;pn=0;return;}pn++;
- int64_t tgt=pbase.QuadPart+(int64_t)((double)pn*pf.QuadPart/60.0);
- if(now.QuadPart>tgt+pf.QuadPart/15){pbase=now;pn=0;return;}            /* fell >4 frames behind: rebase, don't sprint */
- while(now.QuadPart<tgt){int64_t left=(tgt-now.QuadPart)*1000/pf.QuadPart;if(left>2)Sleep(1);else YieldProcessor();QueryPerformanceCounter(&now);}}
+static double pbase;static int pinit;static uint32_t pn;
+void det_pace_reset(void){pinit=0;}
+void det_pace_slow(double ms){if(pinit)pbase+=ms;}   /* netplay time sync: push every later frame target back by ms */    /* rebase the 60 Hz pacer (after a netplay wait/stall: do not sprint to catch up) */
+/* ---- frame-time stats (TVC_FTSTAT=1 -> ftstat.txt, one line per 600 live VIs + a running total):
+   interval = wall time between consecutive live (non-resim) VIs, work = interval minus the time pace() waited,
+   late = how far past its target pace() returned, gx/swap = sync GX parse+render time and present time per VI ---- */
+static int fton=-1;static FILE*ftf;static double ftq,ft_last,ft_wait;
+typedef struct{uint32_t h[1001];double sum,max,wsum,wmax,lsum,lmax;uint64_t n;}FtWin;static FtWin ftw[3];   /* [0] window, [1] whole run, [2] fight (scene mode 2) only */
+extern uint64_t g_gx_tb,g_swap_tb,g_gx_drain_tb,g_gxb;static uint64_t ft_rb0;static double ft_rt;extern uint32_t g_gx_drains;static uint64_t ft_gx0,ft_sw0,ft_dr0;static uint32_t ft_dn0;
+static double ft_now(void){LARGE_INTEGER q;QueryPerformanceCounter(&q);if(!ftq){LARGE_INTEGER f;QueryPerformanceFrequency(&f);ftq=1000.0/f.QuadPart;}return q.QuadPart*ftq;}
+static int ft_pct(const FtWin*w,int p){uint64_t a=0;for(int i=0;i<=1000;i++){a+=w->h[i];if(a*100>=w->n*(uint64_t)p)return i;}return 1000;}
+static double ft_dr,ft_dn;static void ft_line(const char*tag,const FtWin*w,double gx,double sw){if(!w->n)return;
+ fprintf(ftf,"%s n=%llu avg %.2f p50 %.1f p95 %.1f p99 %.1f max %.1f ms fps %.2f | work avg %.2f max %.1f | late avg %.2f max %.2f | gx %.2f swap %.2f drain %.2f (%.1fx) render %.2f ms/vi\n",tag,(unsigned long long)w->n,
+  w->sum/w->n,ft_pct(w,50)/10.0,ft_pct(w,95)/10.0,ft_pct(w,99)/10.0,w->max,1000.0*w->n/w->sum,w->wsum/w->n,w->wmax,w->lsum/w->n,w->lmax,gx,sw,gx?ft_dr:0,gx?ft_dn:0,gx?ft_rt:0);}
+static void ft_vi(void){if(fton<0){fton=getenv("TVC_FTSTAT")!=0;if(fton)ftf=fopen("ftstat.txt","w");if(!ftf)fton=0;}if(!fton)return;
+ double t=ft_now();if(ft_last>0){double d=t-ft_last,wk=d-ft_wait;int b=(int)(d*10);if(b>1000)b=1000;if(b<0)b=0;
+  for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;FtWin*w=&ftw[k];w->h[b]++;w->n++;w->sum+=d;if(d>w->max)w->max=d;w->wsum+=wk;if(wk>w->wmax)w->wmax=wk;}
+  if(ftw[0].n>=600){double gx=(g_gx_tb-ft_gx0)/60750.0/ftw[0].n,sw=(g_swap_tb-ft_sw0)/60750.0/ftw[0].n;ft_rt=(g_gxb-ft_rb0)/60750.0/ftw[0].n;ft_rb0=g_gxb;ft_dr=(g_gx_drain_tb-ft_dr0)/60750.0/ftw[0].n;ft_dn=(double)(g_gx_drains-ft_dn0)/ftw[0].n;ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;ft_dr0=g_gx_drain_tb;ft_dn0=g_gx_drains;
+   ft_line("win",&ftw[0],gx,sw);ft_line("all",&ftw[1],0,0);ft_line("fight",&ftw[2],0,0);fflush(ftf);memset(&ftw[0],0,sizeof ftw[0]);}}
+ else{ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;}
+ ft_last=t;ft_wait=0;}
+static void ft_late(double late){if(fton<=0)return;for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;ftw[k].lsum+=late;if(late>ftw[k].lmax)ftw[k].lmax=late;}}
+static void pace(void){double now=hr_now_ms(),tw0=now;
+ if(!pinit){pinit=1;pbase=now;pn=0;return;}pn++;
+ double tgt=pbase+pn*(1000.0/60.0);
+ if(now>tgt+1000.0/15){pbase=now;pn=0;return;}            /* fell >4 frames behind: rebase, don't sprint */
+ hr_wait_until(tgt);                                      /* high-resolution timer + spin: no 15.6 ms oversleep in the background */
+ if(fton>0){now=hr_now_ms();ft_wait+=now-tw0;ft_late(now-tgt);}}
 /* ---- scripted input as a pure function of the virtual VI number (rollback-safe): TVC_DETINPUT / TVC_DETINPUT2,
    same syntax as si.c TVC_INPUT ("frames:keys,..." keys LRDUZ AXYBS, '*' = pulse 5 of every 20 frames) but counted in VIs ---- */
 static uint64_t vi_no;                                 /* virtual VI counter (part of det state) */
@@ -55,7 +77,7 @@ int det_script_hi(int p,uint32_t*hi){if(p<0||p>1||!scripted[p])return 0;uint32_t
 static void script_input(void){if(!g_det_script_direct)return;for(int p=0;p<2;p++){uint32_t hi;if(det_script_hi(p,&hi))det_set_input(p,hi,0);}}
 static void events(void){
  while(vt>=next_ms){next_ms+=MS_TICKS;hw_tick_ms_det();}
- while(vt>=next_vi){next_vi+=VI_TICKS;vi_no++;g_vi_cnt++;if(!fast){g_vi_tb=rt_tb();if(!g_resim)pace();}script_input();hw_vi_tick();}
+ while(vt>=next_vi){next_vi+=VI_TICKS;vi_no++;g_vi_cnt++;g_vi_tb=vt;if(!fast&&!g_resim)pace();   /* g_vi_tb is saved with the state: virtual, not host time (the render pacer is off in det mode) */if(!g_resim)ft_vi();script_input();hw_vi_tick();}
  dirty=1;g_irq=1;}
 static inline uint64_t next_event(void){return next_ms<next_vi?next_ms:next_vi;}
 void det_poll(void){polls++;if(frozen)return;if(++acc>=(uint32_t)detk){acc=0;vt++;}if(vt>=next_event())events();}
@@ -112,12 +134,15 @@ void rt_frame_top(struct Ctx*c){frame++;
    resource bookkeeping (LRU order / use stamps of display-list/texture buffers, e.g. 80A7E8E4.., 804E850C, 8053DA2C,
    805614C0) and sometimes the 802Dxxxx cloth/secondary-motion solver (fed by draw-computed matrices), which converge or
    stay confined. TVC_RESIMDRAW=1: resim frames still run the guest draw code (frozen clock, seed restore) but the
-   renderer is a no-op (render.c r_draw/r_flush/r_copy): guest RAM is then bit-identical to normal frames, at ~5x the cost. */
+   renderer is a no-op (render.c r_draw/r_flush/r_copy; split GX forwards nothing): guest RAM is then bit-identical to normal
+   frames. This is the default in netplay (TVC_RESIMDRAW=0 turns it off): the skipped draws leave lasting RAM differences that
+   show up as netplay checksum mismatches after the first rollback (also with the old fully synchronous GX). With split GX a
+   resim frame with draws costs ~5 ms on the test PC (vs ~3.4 ms skipping them). */
 #define SEED_RAND 0x805604B8u
 #define SEED_SND  0x80561510u
 static uint32_t seed_sv[2];uint32_t g_draw_rand_used;   /* stats: sections in which the draw changed the rand seed */
 static int resimdraw=-1;
-int rt_draw_begin(void){if(!g_det)return 0;if(resimdraw<0){const char*e=getenv("TVC_RESIMDRAW");resimdraw=e&&*e!='0';}if(g_resim&&!resimdraw)return 1;
+int rt_draw_begin(void){if(!g_det)return 0;if(resimdraw<0){const char*e=getenv("TVC_RESIMDRAW");resimdraw=e?*e&&*e!='0':g_net;}   /* netplay: draw in resim (bit-identical RAM) */if(g_resim&&!resimdraw)return 1;
  if(!frozen){frozen=1;seed_sv[0]=ld32(SEED_RAND);seed_sv[1]=ld32(SEED_SND);}return 0;}
 void rt_draw_end(void){if(!frozen)return;frozen=0;
  if(ld32(SEED_RAND)!=seed_sv[0]){g_draw_rand_used++;st32(SEED_RAND,seed_sv[0]);}

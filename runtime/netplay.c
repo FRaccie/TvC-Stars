@@ -12,6 +12,7 @@
 #include "det.h"
 #include "state.h"
 #include "netplay.h"
+#include "hrtime.h"
 
 int g_net;
 #define MODE_ADDR 0x80478594u
@@ -41,7 +42,7 @@ static void envs(const char*n,char*d,size_t sz){const char*e=getenv(n);if(e&&*e)
 static FILE*lf;
 static void nlog(const char*fmt,...){char b[1024];va_list a;va_start(a,fmt);vsnprintf(b,sizeof b,fmt,a);va_end(a);fprintf(stderr,"[net] %s\n",b);if(lf){fprintf(lf,"%s\n",b);fflush(lf);}}
 static double qpf;static double now_ms(void){LARGE_INTEGER q;QueryPerformanceCounter(&q);if(!qpf){LARGE_INTEGER f;QueryPerformanceFrequency(&f);qpf=(double)f.QuadPart/1000.0;}return q.QuadPart/qpf;}
-static void sleep_until(double t){double n;while((n=now_ms())<t){if(t-n>1.5)Sleep(1);else YieldProcessor();}}
+static void sleep_until(double t){hr_wait_until(t);}   /* high-resolution timer + spin (hrtime.c): no 15.6 ms oversleep in the background */
 
 /* ---------------- wire format ---------------- */
 #define MAGIC 0x4E435654u              /* "TVCN" */
@@ -57,7 +58,7 @@ typedef struct{Hdr h;double t;}Ping;
 #pragma pack(pop)
 
 /* ---------------- socket + network thread ---------------- */
-static SOCKET sock=INVALID_SOCKET;static struct sockaddr_in peer;static CRITICAL_SECTION cs,qcs;
+static SOCKET sock=INVALID_SOCKET;static struct sockaddr_in peer;static CRITICAL_SECTION cs,qcs;static HANDLE in_ev;   /* set when remote input arrives */
 #define QMAX 2048
 typedef struct{double due;int len;uint8_t d[1400];}QP;static QP*q;static int qn;
 static uint32_t rng=0x12345678u;static uint32_t xr(void){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
@@ -89,7 +90,7 @@ static void on_packet(const uint8_t*d,int n){if(n<(int)sizeof(Hdr))return;const 
    if(m->ack>peer_ack)peer_ack=m->ack;
    if(m->frame>=peer_frame){peer_frame=m->frame;peer_frame_t=t;peer_ahead=m->ahead_milli/1000.0;}
    for(int i=0;i<m->count;i++){int f=m->start+i;if(f<=remote_last)continue;if(f!=remote_last+1)break;rin[f%RING]=in[i];remote_last=f;}
-   for(int i=0;i<m->nhash;i++)if(he[i].f>=0)rh[he[i].f%RING]=he[i];}}
+   for(int i=0;i<m->nhash;i++)if(he[i].f>=0)rh[he[i].f%RING]=he[i];SetEvent(in_ev);}}
  LeaveCriticalSection(&cs);}
 static DWORD WINAPI net_thread(LPVOID p){(void)p;SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);double next_ping=0;uint8_t b[2048];
  for(;;){fd_set rf;FD_ZERO(&rf);FD_SET(sock,&rf);struct timeval tv={0,1000};
@@ -122,7 +123,7 @@ void net_init(void){
  u_long nb=1;ioctlsocket(sock,FIONBIO,&nb);
  {DWORD x=0,br=0;WSAIoctl(sock,_WSAIOW(IOC_VENDOR,12)/*SIO_UDP_CONNRESET*/,&x,sizeof x,0,0,&br,0,0);}
  {int sz=1<<20;setsockopt(sock,SOL_SOCKET,SO_RCVBUF,(const char*)&sz,sizeof sz);}
- InitializeCriticalSection(&cs);InitializeCriticalSection(&qcs);q=calloc(QMAX,sizeof(QP));rng^=(uint32_t)(c_port*2654435761u)^(uint32_t)c_side;
+ InitializeCriticalSection(&cs);InitializeCriticalSection(&qcs);in_ev=CreateEventA(0,FALSE,FALSE,0);q=calloc(QMAX,sizeof(QP));rng^=(uint32_t)(c_port*2654435761u)^(uint32_t)c_side;
  timeBeginPeriod(1);
  extern int cfg_p2;cfg_p2=1;                    /* both pads connected on both sides */
  g_det_script_direct=0;                         /* TVC_DETINPUT becomes the local player's input */
@@ -149,7 +150,7 @@ static uint32_t last_mode=~0u;
 static double my_ahead,sync_avg;static int since_stall;
 /* stats */
 static uint64_t st_rb,st_rbfr,st_rbmax,st_rbfail,st_pred,st_wait,st_stall,st_stallfr,st_cmp,st_bad,st_fresh,st_save;
-static double st_waitms,st_rbms,st_rbms_max,st_savems,st_stallms,t_prev_top;
+static double st_waitms,st_rbms,st_rbms_max,st_savems,st_stallms,st_slowms,t_prev_top;static uint64_t st_slow;
 static uint32_t hist_all[101],hist_fight[101];static double ft_max_all,ft_max_fight,ft_sum_fight;static uint64_t ft_n_fight;
 static uint64_t win_rb,win_rbfr;static double win_ftmax;
 
@@ -188,11 +189,12 @@ static void rollback_to(int g){int s=g%nslot;
  if(tvc_np_slot_frame(s)!=g||!tvc_np_load(s)){const char*why=tvc_np_state_failure();
   nlog("cannot roll back to frame %d (%s; mode %d): accepting the misprediction, expect a desync",g,tvc_np_slot_frame(s)!=g?"no save of that frame":why?why:"?",(int)tvc_np_scene_mode());
   tvc_np_clear_failure();st_rbfail++;used[g%RING]=rin[g%RING];last_verified=g;return;}
- double t0=now_ms();int depth=cur-g;if(st_rb<200)nlog("rollback at %d to %d (depth %d, mode %d)",cur,g,depth,(int)tvc_np_scene_mode());st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
+ double t0=now_ms();int depth=cur-g;extern uint64_t g_gx_drain_tb;uint64_t dr0=g_gx_drain_tb;st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
  for(int f=g+1;f<=cur;f++)lh[f%RING].valid=0;
  last_verified=g-1;
  for(int f=g;f<cur;f++){if(f>g)save_frame(f);TvcNpFrameInputs in=inputs_for(f);tvc_np_advance(&in,TVC_NP_RESIM);}
- double d=now_ms()-t0;st_rbms+=d;if(d>st_rbms_max)st_rbms_max=d;}
+ double d=now_ms()-t0;st_rbms+=d;if(d>st_rbms_max)st_rbms_max=d;
+ if(st_rb<=200)nlog("rollback at %d to %d (depth %d, mode %d): resim %.1f ms (GX drain %.1f ms)",cur,g,depth,(int)tvc_np_scene_mode(),d,(g_gx_drain_tb-dr0)/60750.0);}
 
 static void finish(void){
  double t=now_ms()+1500;while(now_ms()<t){send_input();compare_hashes();Sleep(10);}   /* linger so the peer gets our last inputs */
@@ -202,8 +204,8 @@ static void finish(void){
  nlog("SUMMARY frames %llu | rollbacks %llu, resim frames %llu (avg %.2f, max %llu), failed %llu | predicted frames %llu | saves %llu avg %.3f ms",
   (unsigned long long)st_fresh,(unsigned long long)st_rb,(unsigned long long)st_rbfr,st_rb?(double)st_rbfr/st_rb:0.0,(unsigned long long)st_rbmax,(unsigned long long)st_rbfail,
   (unsigned long long)st_pred,(unsigned long long)st_save,st_save?st_savems/st_save:0.0);
- nlog("SUMMARY rollback cost (load+resim) avg %.2f ms max %.2f ms | waits %llu (%.0f ms) | time-sync stalls %llu (%llu frames, %.0f ms) | rtt avg %.1f min %.1f max %.1f ms",
-  st_rb?st_rbms/st_rb:0.0,st_rbms_max,(unsigned long long)st_wait,st_waitms,(unsigned long long)st_stall,(unsigned long long)st_stallfr,st_stallms,rtt,rtt_min,rtt_max);
+ nlog("SUMMARY rollback cost (load+resim) avg %.2f ms max %.2f ms | waits %llu (%.0f ms) | time-sync stalls %llu (%llu frames, %.0f ms), slowed frames %llu (%.0f ms) | rtt avg %.1f min %.1f max %.1f ms",
+  st_rb?st_rbms/st_rb:0.0,st_rbms_max,(unsigned long long)st_wait,st_waitms,(unsigned long long)st_stall,(unsigned long long)st_stallfr,st_stallms,(unsigned long long)st_slow,st_slowms,rtt,rtt_min,rtt_max);
  nlog("SUMMARY frame time all: p50 %d p99 %d max %.1f ms | fight (mode 2, %llu frames): avg %.2f p50 %d p99 %d max %.1f ms",
   PCT(hist_all,50),PCT(hist_all,99),ft_max_all,(unsigned long long)ft_n_fight,ft_n_fight?ft_sum_fight/ft_n_fight:0.0,PCT(hist_fight,50),PCT(hist_fight,99),ft_max_fight);
  nlog("SUMMARY checksums compared %llu, mismatched %llu, first desync frame %d | packets sent %llu (%llu KB) dropped(sim) %llu recv %llu",
@@ -228,9 +230,9 @@ static int handshake(void){
 
 static void stats_window(void){
  EnterCriticalSection(&cs);int rl=remote_last;double r=rtt;LeaveCriticalSection(&cs);
- nlog("f=%d mode=%d remote=%d rtt=%.1fms ahead=%.2f sync=%.2f | rb %llu (+%llu, %llu fr) maxdepth %llu fail %llu | waits %llu %.0fms stalls %llu | ft max %.1fms | hash cmp %llu bad %llu",
+ nlog("f=%d mode=%d remote=%d rtt=%.1fms ahead=%.2f sync=%.2f | rb %llu (+%llu, %llu fr) maxdepth %llu fail %llu | waits %llu %.0fms stalls %llu slowed %llu (%.0fms) | ft max %.1fms | hash cmp %llu bad %llu",
   cur,(int)tvc_np_scene_mode(),rl,r,my_ahead,sync_avg,(unsigned long long)st_rb,(unsigned long long)win_rb,(unsigned long long)win_rbfr,(unsigned long long)st_rbmax,(unsigned long long)st_rbfail,
-  (unsigned long long)st_wait,st_waitms,(unsigned long long)st_stall,win_ftmax,(unsigned long long)st_cmp,(unsigned long long)st_bad);
+  (unsigned long long)st_wait,st_waitms,(unsigned long long)st_stall,(unsigned long long)st_slow,st_slowms,win_ftmax,(unsigned long long)st_cmp,(unsigned long long)st_bad);
  win_rb=win_rbfr=0;win_ftmax=0;}
 
 /* peer gone: play on alone, remote pad neutral */
@@ -239,8 +241,12 @@ static void play_offline(const char*why){nlog("%s: peer gone, continuing offline
   if(c_exit>=0&&cur>=c_exit)finish();tvc_np_advance(&in,TVC_NP_LIVE);cur++;}}
 
 /* one outer frame: the guest is parked at the top of `cur` (fresh) */
+static double t_adv,pf_wait0,pf_rb0,pf_stall0,pf_save,pf_misc,pf_pre;static uint64_t adv_dr0,adv_gx0;extern uint64_t g_gx_drain_tb,g_gx_tb;static int n_slowlog;
 static void step(void){
- double t=now_ms();if(cur>0){double ft=t-t_prev_top;int b=ft<0?0:ft>100?100:(int)ft;hist_all[b]++;if(ft>ft_max_all)ft_max_all=ft;if(ft>win_ftmax)win_ftmax=ft;
+ double t=now_ms();if(cur>0){double ft=t-t_prev_top;
+  if(ft>50&&n_slowlog<300){n_slowlog++;nlog("slow frame %d (mode %d): %.1f ms = guest frame %.1f + session %.1f (wait %.1f, rollback %.1f, stall %.1f; before save %.1f, save %.1f, send+hash %.1f; guest: GX drain %.1f, GX parse %.1f)",cur-1,(int)tvc_np_scene_mode(),ft,t-t_adv,t_adv-t_prev_top,
+   st_waitms-pf_wait0,st_rbms-pf_rb0,st_stallms-pf_stall0,pf_pre,pf_save,pf_misc,(g_gx_drain_tb-adv_dr0)/60750.0,(g_gx_tb-adv_gx0)/60750.0);}   /* diagnostics: where a long frame went */
+  pf_wait0=st_waitms;pf_rb0=st_rbms;pf_stall0=st_stallms;int b=ft<0?0:ft>100?100:(int)ft;hist_all[b]++;if(ft>ft_max_all)ft_max_all=ft;if(ft>win_ftmax)win_ftmax=ft;
   if(tvc_np_scene_mode()==2){hist_fight[b]++;ft_sum_fight+=ft;ft_n_fight++;if(ft>ft_max_fight)ft_max_fight=ft;}}
  t_prev_top=t;st_fresh++;
  if(cur==0)for(int f=0;f<c_delay;f++){lin[f].hi=NEU_HI;lin[f].lo=NEU_LO;}
@@ -258,26 +264,29 @@ static void step(void){
   if(tn-last_send>=4){send_input();last_send=tn;}
   EnterCriticalSection(&cs);double lr=last_recv;LeaveCriticalSection(&cs);
   if(tn-lr>c_timeout*1000.0){st_waitms+=tn-tw0;play_offline("timeout");}
-  Sleep(1);}
+  hr_wait_event(in_ev,4.0);}   /* wake as soon as the remote input arrives (re-send every 4 ms meanwhile) */
  if(waited)st_waitms+=now_ms()-tw0;
- /* time sync (rollback frames only; lockstep syncs itself): estimate how far ahead of the peer we run and give back
-    half the difference (the peer does the same from its side) by holding this frame */
+ /* time sync: estimate how far ahead of the peer we run and give back half the difference (the peer does the same from
+    its side) */
  {EnterCriticalSection(&cs);int pf=peer_frame;double pft=peer_frame_t,pa=peer_ahead,r=rtt;LeaveCriticalSection(&cs);
   if(pf>=0&&r>=0){double est=pf+(now_ms()-pft+r/2)/FRAME_MS;my_ahead=cur-est;double d=(my_ahead-pa)/2;sync_avg=sync_avg*0.9+d*0.1;
-   if(loadable&&++since_stall>60&&sync_avg>=1.0){int n=(int)(sync_avg+0.5);if(n>4)n=4;double t0=now_ms();sleep_until(t0+n*FRAME_MS);
-    st_stall++;st_stallfr+=(uint64_t)n;st_stallms+=now_ms()-t0;since_stall=0;sync_avg=0;waited=1;}}}
+   /* GGPO-style: give the advantage back gradually by stretching frames a little (<= 2.5 ms each, invisible) through
+      the 60 Hz pacer; only a large advantage (a peer hitch) still holds whole frames, and at most 2 per second */
+   if(sync_avg>0.2){double ms=sync_avg*FRAME_MS*0.15;if(ms>2.5)ms=2.5;det_pace_slow(ms);st_slow++;st_slowms+=ms;}
+   if(loadable&&++since_stall>30&&sync_avg>=4.0){int n=(int)(sync_avg-1.5);if(n>4)n=4;double t0=now_ms();sleep_until(t0+n*FRAME_MS);
+    st_stall++;st_stallfr+=(uint64_t)n;st_stallms+=now_ms()-t0;since_stall=0;sync_avg-=n;waited=1;}}}
  {static int tf=-2;if(tf==-2){const char*e=getenv("TVC_NET_TESTDESYNC");tf=e?atoi(e):-1;}   /* test: corrupt one RAM byte here */
   if(cur==tf){uint32_t a=tvc_np_chunk_addr(tvc_np_chunk_of(cur))+0x80000u;*MP(a)^=0x5A;nlog("TEST: flipped RAM byte %08X at session frame %d",a,cur);}}
  {static int df=-2;static uint32_t da,dn;if(df==-2){const char*e=getenv("TVC_NET_DUMP");df=-1;if(e)sscanf(e,"%d:%x:%x",&df,&da,&dn);}   /* diag: frame:addr:len -> netdump_<frame>.bin */
   if(df>=0&&cur>=df&&cur<df+4){char nm[64];snprintf(nm,sizeof nm,"netdump_%d.bin",cur);FILE*f=fopen(nm,"wb");if(f){fwrite(MP(da),1,dn,f);fclose(f);}}}
- save_frame(cur);
+ double ts0=now_ms();save_frame(cur);double ts1=now_ms();
  TvcNpFrameInputs in=inputs_for(cur);
  send_input();
- compare_hashes();
+ compare_hashes();double ts2=now_ms();pf_save=ts1-ts0;pf_misc=ts2-ts1;pf_pre=ts0-t;
  if(waited)det_pace_reset();
  if(cur>0&&cur%600==0)stats_window();
  if(c_exit>=0&&cur>=c_exit)finish();
- tvc_np_advance(&in,TVC_NP_LIVE);tvc_np_after_frame();cur++;}
+ t_adv=now_ms();adv_dr0=g_gx_drain_tb;adv_gx0=g_gx_tb;tvc_np_advance(&in,TVC_NP_LIVE);tvc_np_after_frame();cur++;}
 
 static void session_main(void*u){(void)u;
  if(!handshake()){g_det_script_direct=1;det_clear_input(0);det_clear_input(1);tvc_np_detach();}

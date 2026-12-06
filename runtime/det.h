@@ -30,3 +30,4 @@ int det_nolive(void);                    /* TVC_DETNOLIVE: ignore real pads/keyb
 extern int g_det_script_direct;          /* 1 (default): TVC_DETINPUT/TVC_DETINPUT2 drive the pads directly; netplay sets 0 */
 int det_script_hi(int port,uint32_t*hi);  /* scripted pad word for the current virtual VI (0 if no script for that port) */
 void det_pace_reset(void);               /* rebase the 60 Hz pacer after a netplay wait/stall */
+void det_pace_slow(double ms);           /* netplay time sync: delay the next 60 Hz frame target by ms (small, gradual slowdowns) */
