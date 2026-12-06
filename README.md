@@ -5,10 +5,10 @@ El código PowerPC del juego se traduce a C y se compila como un `.exe` de Windo
 con un runtime propio (gráficos Vulkan / DirectX 11 / OpenGL, audio, mandos, guardado). No es un emulador.
 
 > **Este repositorio no contiene ningún archivo del juego.** Necesitas tu propia copia del disco
-> (versión PAL, `STKP08`). El código del juego se genera en tu PC a partir de tu disco durante la compilación.
+> (versión PAL `STKP08` o NTSC-U `STKE08`). El código del juego se genera en tu PC a partir de tu disco durante la compilación.
 
 *Native Windows port of Tatsunoko vs. Capcom: Ultimate All-Stars via static recompilation. No game files are included:
-you need your own PAL (STKP08) disc; the game code is generated locally from it at build time.*
+you need your own PAL (STKP08) or NTSC-U (STKE08) disc; the game code is generated locally from it at build time.*
 
 ## Características
 
@@ -30,7 +30,7 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
 ## Requisitos
 
 - Windows 10/11 de 64 bits y una GPU con Vulkan 1.3, DirectX 11 u OpenGL 4.3.
-- Tu disco de Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** volcado a ISO/WBFS/RVZ.
+- Tu disco de Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** o **NTSC-U (STKE08)** volcado a ISO/WBFS/RVZ.
 - Con el instalador no hace falta nada más. Para compilar a mano:
   - [Python 3](https://www.python.org/)
   - [CMake](https://cmake.org/) 3.20+ y [Ninja](https://ninja-build.org/)
@@ -53,7 +53,7 @@ instalador se puede **actualizar** (descarga la última release) o **desinstalar
    ```
    build.bat "C:\Juegos\TvC\DATA"
    ```
-   El script comprueba que `main.dol` es la versión soportada, genera el código C del juego (`gen\`),
+   El script comprueba que `main.dol` es una versión soportada (PAL o NTSC-U, se detecta sola), genera el código C del juego (`gen\`),
    compila `tvc.exe` y monta la carpeta lista para jugar en `build\TvC_Stars` (copia también los datos del juego).
 3. **Juega:** `build\TvC_Stars\Jugar.bat`. Puedes mover esa carpeta donde quieras.
 
@@ -64,6 +64,23 @@ git clone --depth 1 https://github.com/KhronosGroup/glslang third_party/glslang
 git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIRV-Cross
 ```
 El instalador se genera con `tools/pack_installer.sh <carpeta herramientas> <salida.exe>`.
+
+### Regiones
+
+| | PAL `STKP08` | NTSC-U `STKE08` |
+|---|---|---|
+| Partidas guardadas | `juego\nand\title\00010000\53544b50` | `juego\nand\title\00010000\53544b45` |
+| Consola virtual | PAL (60 Hz) | NTSC (60 Hz) |
+
+- El instalador y `build.bat` aceptan las dos versiones; la región se detecta sola.
+- `tvc.exe` solo funciona con el disco con el que se compiló. Para cambiar de región, vuelve a instalar o a ejecutar `build.bat`
+  con la otra copia: se sustituye `juego\DATA` y las partidas de cada región se conservan por separado.
+- Para jugar online los dos jugadores necesitan la misma región (se comprueba al conectar).
+- La opción `language` está pensada para la versión PAL (cinco idiomas); con NTSC-U el juego usa los idiomas de su disco.
+
+*Both regions build from the same sources; the region is detected from `main.dol` (SHA-1). PAL is the reference:
+NTSC-U addresses for the hand patches and runtime hooks are in `tools/region.py` and `runtime/region.c`,
+and `tools/regionmap.py` derives them by pairing functions between the two executables.*
 
 ## Controles
 
@@ -104,7 +121,8 @@ Si notas bajones, juega con `Jugar_diagnostico.bat` y adjunta el `diag.txt` en u
 - `tools/emit.py` traduce cada función PowerPC de `main.dol` a C (`gen/rc_*.c`); `tools/postpatch.py` aplica los parches a mano.
 - `runtime/` implementa el hardware y el sistema de la Wii a alto nivel: GX (`gx.c`, `render.c`, `tex.c`) con shaders comunes (`gx_shaders.c`) y motores `rb_vk.c` (Vulkan 1.3), `rb_dx.c` (DirectX 11) y `rb_gl.c` (OpenGL 4.3),
   audio DSP/AX (`ax.c`), mandos SI (`si.c`), IOS/NAND/disco (`ios.c`), hilos y temporizadores del SO (`os.c`), menú (`menu.cpp`).
-- `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones.
+- `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones (PAL; los de NTSC-U están en `regions/STKE08/`).
+- `tools/regionmap.py` empareja las funciones de otra región con las de PAL (firma de bytes sin reubicaciones) y traduce direcciones.
 
 ## Apoya el proyecto
 
