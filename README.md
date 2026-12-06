@@ -2,7 +2,7 @@
 
 Port nativo para PC (Windows) de **Tatsunoko vs. Capcom: Ultimate All-Stars** (Wii) mediante recompilación estática.
 El código PowerPC del juego se traduce a C y se compila como un `.exe` de Windows que corre de forma nativa,
-con un runtime propio (gráficos OpenGL, audio, mandos, guardado). No es un emulador.
+con un runtime propio (gráficos Vulkan / DirectX 11 / OpenGL, audio, mandos, guardado). No es un emulador.
 
 > **Este repositorio no contiene ningún archivo del juego.** Necesitas tu propia copia del disco
 > (versión PAL, `STKP08`). El código del juego se genera en tu PC a partir de tu disco durante la compilación.
@@ -13,6 +13,7 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
 ## Características
 
 - 60 fps estables y ritmo suave (en pantallas de 144/165 Hz pone 120 Hz mientras juegas).
+- Tres motores gráficos: **Vulkan** (por defecto), **DirectX 11** y **OpenGL**, elegibles en el menú F1.
 - Resolución interna configurable (hasta 4x o más), antialiasing MSAA, filtrado anisotrópico.
 - Filtro de nitidez (CAS) o filtro CRT; contorno de personajes ajustable.
 - Pantalla panorámica 16:9 o 4:3.
@@ -28,14 +29,21 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
 
 ## Requisitos
 
-- Windows 10/11 de 64 bits y una GPU con OpenGL 4.3.
+- Windows 10/11 de 64 bits y una GPU con Vulkan 1.3, DirectX 11 u OpenGL 4.3.
 - Tu disco de Tatsunoko vs. Capcom: Ultimate All-Stars **PAL (STKP08)** volcado a ISO/WBFS/RVZ.
-- Para compilar:
+- Con el instalador no hace falta nada más. Para compilar a mano:
   - [Python 3](https://www.python.org/)
   - [CMake](https://cmake.org/) 3.20+ y [Ninja](https://ninja-build.org/)
   - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases) (clang para Windows, versión `ucrt-x86_64`), en el `PATH`
 
-## Instalación
+## Instalación (recomendada)
+
+Descarga `TvC_Stars_Instalador_vX.exe` de [Releases](https://github.com/kensaiken/TvC-Stars/releases), ábrelo, elige tu
+copia del juego (ISO, RVZ o WBFS) y la carpeta, y pulsa **Instalar**. Lleva dentro todo lo necesario (compilador, Python,
+DolphinTool): extrae el disco, traduce el código y compila en tu PC (10-25 minutos). Crea accesos directos y desde el mismo
+instalador se puede **actualizar** (descarga la última release) o **desinstalar**.
+
+## Compilar a mano
 
 1. **Extrae la partición de datos del disco.** Con Dolphin: clic derecho en el juego → *Propiedades* →
    *Sistema de archivos* → clic derecho en la partición de datos → *Extraer toda la partición*.
@@ -48,6 +56,14 @@ you need your own PAL (STKP08) disc; the game code is generated locally from it 
    El script comprueba que `main.dol` es la versión soportada, genera el código C del juego (`gen\`),
    compila `tvc.exe` y monta la carpeta lista para jugar en `build\TvC_Stars` (copia también los datos del juego).
 3. **Juega:** `build\TvC_Stars\Jugar.bat`. Puedes mover esa carpeta donde quieras.
+
+Los motores Vulkan y DirectX 11 necesitan estas dependencias en `third_party/` (sin ellas se compila solo con OpenGL):
+```
+git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers third_party/Vulkan-Headers
+git clone --depth 1 https://github.com/KhronosGroup/glslang third_party/glslang
+git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIRV-Cross
+```
+El instalador se genera con `tools/pack_installer.sh <carpeta herramientas> <salida.exe>`.
 
 ## Controles
 
@@ -86,9 +102,14 @@ Si notas bajones, juega con `Jugar_diagnostico.bat` y adjunta el `diag.txt` en u
 ## Cómo funciona
 
 - `tools/emit.py` traduce cada función PowerPC de `main.dol` a C (`gen/rc_*.c`); `tools/postpatch.py` aplica los parches a mano.
-- `runtime/` implementa el hardware y el sistema de la Wii a alto nivel: GX → OpenGL 4.3 (`gx.c`, `render.c`, `tex.c`),
+- `runtime/` implementa el hardware y el sistema de la Wii a alto nivel: GX (`gx.c`, `render.c`, `tex.c`) con shaders comunes (`gx_shaders.c`) y motores `rb_vk.c` (Vulkan 1.3), `rb_dx.c` (DirectX 11) y `rb_gl.c` (OpenGL 4.3),
   audio DSP/AX (`ax.c`), mandos SI (`si.c`), IOS/NAND/disco (`ios.c`), hilos y temporizadores del SO (`os.c`), menú (`menu.cpp`).
 - `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones.
+
+## Apoya el proyecto
+
+- Twitch: [ilesraider](https://www.twitch.tv/ilesraider)
+- Patreon: [ilesraider](https://www.patreon.com/cw/ilesraider/membership)
 
 ## Aviso legal
 
