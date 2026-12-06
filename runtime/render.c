@@ -249,8 +249,10 @@ extern uint32_t g_frames;uint64_t g_pt[6];uint64_t rt_tb(void);
 static uint32_t bv,bi;
 static int r_iconic;   /* split det GX: skip all GL work (updated at each XFB copy): window minimized, or the render thread
    is 2+ frames behind the CPU (driver/GPU stall) and drops frames to catch up */
-static uint32_t g_xfb_done;uint32_t g_render_dropped;
-static int r_skip_now(void){extern volatile uint32_t g_xfb_fwd;g_xfb_done++;int behind=(int)(__atomic_load_n(&g_xfb_fwd,__ATOMIC_ACQUIRE)-g_xfb_done)>=2;
+static uint32_t g_xfb_done;uint32_t g_render_dropped;   /* XFB copies the render thread has reached: counted in r_copy, once per
+   copy. (It used to be counted per r_swap_deferred call, i.e. per parsed ring chunk: two copies in one chunk - a backlog
+   after any render stall - lost one count for good, and from an offset of 2 on every frame was "behind" and dropped.) */
+static int r_skip_now(void){extern volatile uint32_t g_xfb_fwd;int behind=(int)(__atomic_load_n(&g_xfb_fwd,__ATOMIC_ACQUIRE)-g_xfb_done)>=2;
  if(behind)g_render_dropped++;return IsIconic(hwnd)||behind;}
 void r_flush(void);
 uint32_t g_feat[16];
@@ -438,7 +440,7 @@ static void menu_draw(void){int w,h,x,y;const uint32_t*b=menu_frame(winw,winh,&w
  glViewport(x,winh-y-mn_h,mn_w,mn_h);glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);glDrawArrays(GL_TRIANGLES,0,3);glDisable(GL_BLEND);bound=0;}
 static int swap_pending;   /* split det GX: present deferred to r_swap_deferred */
 void efb_restamp(uint32_t dst,uint32_t st);static void ps_ev(int kind,double sw);static int r_shown;   /* presents since the last title update */
-void r_copy(uint32_t v){{extern uint32_t g_split_stamp;if(r_iconic){   /* split det GX, minimized/behind: no GL work at all */
+void r_copy(uint32_t v){{extern int g_gx_split;if((v&0x4000)&&g_gx_split)g_xfb_done++;}{extern uint32_t g_split_stamp;if(r_iconic){   /* split det GX, minimized/behind: no GL work at all */
   if(!(v&0x4000))efb_restamp((g_bp[0x4B]&0xFFFFFF)<<5,g_split_stamp);
   else{ps_ev(IsIconic(hwnd)?3:1,0);r_iconic=r_skip_now();MSG m;while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}}
   return;}}{extern int g_resim,g_gx_split;if(g_resim&&!g_gx_split){if(!(v&0x4000))efb_stamp_only();return;}}if(!hwnd)return;r_flush();if(dfbo!=efb_fbo){BFB(0x8CA8,ms_fbo);BFB(0x8CA9,efb_fbo);glDisable(GL_SCISSOR_TEST);glBlitFramebuffer(0,0,640*scale,528*scale,0,0,640*scale,528*scale,GL_COLOR_BUFFER_BIT,GL_NEAREST);}{static int fl=-1;if(fl<0)fl=getenv("TVC_FEAT")!=0;extern uint32_t g_frames;static uint32_t lf;if(fl&&g_frames%600==0&&g_frames!=lf){lf=g_frames;fprintf(stderr,"[feat] f=%u q=%u ?=%u tri=%u strip=%u fan=%u line=%u lstrip=%u pt=%u zloc_at=%u zfrz=%u logic=%u pf=%u dsta=%u\n",g_frames,g_feat[0],g_feat[1],g_feat[2],g_feat[3],g_feat[4],g_feat[5],g_feat[6],g_feat[7],g_feat[8],g_feat[9],g_feat[10],g_feat[11],g_feat[12]);memset(g_feat,0,sizeof g_feat);}}{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}if(on&&g_frames==(uint32_t)on)fprintf(stderr,"[cp] v=%06X pe=%06X src=%06X sz=%06X dst=%08X fmt=%d\n",v,g_bp[0x43],g_bp[0x49],g_bp[0x4A],(g_bp[0x4B]&0xFFFFFF)<<5,(int)(((v>>4)&7)|((v>>3)&1)<<3));}
@@ -452,7 +454,7 @@ void r_copy(uint32_t v){{extern uint32_t g_split_stamp;if(r_iconic){   /* split 
    BFB(0x8CA8,0);glReadPixels(0,0,W,H,0x80E0/*BGR*/,GL_UNSIGNED_BYTE,px);char nm[96];{extern uint32_t g_frames;if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("capturas",0);snprintf(nm,96,"capturas\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);}FILE*f=fopen(nm,"wb");
    uint32_t rs=(W*3+3)&~3u,sz=54+rs*H;uint8_t hd[54]={'B','M'};memcpy(hd+2,&sz,4);hd[10]=54;hd[14]=40;memcpy(hd+18,&W,4);memcpy(hd+22,&H,4);hd[26]=1;hd[28]=24;
    fwrite(hd,1,54,f);uint8_t pad[4]={0};for(int y=0;y<H;y++){fwrite(px+y*W*3,1,W*3,f);fwrite(pad,1,rs-W*3,f);}fclose(f);free(px);}}}
-  {uint64_t rt_tb(void);extern uint64_t g_swap_tb;{uint64_t tp0=rt_tb();{/* frame pacer: display not locked to 60 (144 Hz / VRR): present each frame right before the next emulated VI, so presents are evenly spaced */static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;{extern volatile int g_vi_ext;extern int g_det;if(!(g_vi_ext&&np)&&!g_det){extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per){void hr_wait_until(double);double hr_now_ms(void);hr_wait_until(hr_now_ms()+(double)(tgt-t)/60750.0);}}}/* det mode: det.c pace() is the 60 Hz cadence */}{static int pf=-1;if(pf<0)pf=getenv("TVC_PROF")!=0;static uint64_t lt,lb;extern uint64_t g_gxb;extern uint32_t g_texnew,g_texpx,g_ncopy;uint64_t t=rt_tb();if(pf&&lt){static double sb,mb;static int nf;extern uint32_t g_ndraw;static uint32_t ld,sd;double b=(g_gxb-lb)/60750.0;sb+=b;if(b>mb)mb=b;sd+=g_ndraw-ld;ld=g_ndraw;if(++nf==300){{extern uint32_t g_nfl,g_nubo,g_nvtx;extern uint32_t g_ncopy;static uint32_t lcp;fprintf(stderr,"[prof] copies/frame %u idx/frame %u avg gxbusy %.1fms max %.1fms draws/frame %u flush/frame %u ubo/frame %u\n",(g_ncopy-lcp)/nf,g_nvtx/nf,sb/nf,mb,sd/nf,g_nfl/nf,g_nubo/nf);g_nfl=g_nubo=g_nvtx=0;lcp=g_ncopy;}sb=mb=0;nf=0;sd=0;}}if(pf){extern volatile uint64_t g_vi_tb;static uint32_t hh[6];static int k2;double L=(double)(int64_t)(t-g_vi_tb)/60750.0;hh[L<8?0:L<12?1:L<14?2:L<15.5?3:L<16.6?4:5]++;if(++k2==600){fprintf(stderr,"[lat] <8:%u <12:%u <14:%u <15.5:%u <16.6:%u more:%u\n",hh[0],hh[1],hh[2],hh[3],hh[4],hh[5]);memset(hh,0,sizeof hh);k2=0;}}if(pf&&lt){extern uint64_t g_irq_tb,g_ax_tb,g_di_tb,g_swap_tb;extern volatile uint32_t g_vi_cnt;static uint64_t li,la,ld2,ls;static uint32_t lv;uint32_t dv=g_vi_cnt-lv;lv=g_vi_cnt;double busy=((g_gxb-lb)-(g_swap_tb-ls))/60750.0;extern volatile uint32_t g_busy_s,g_all_s;static uint32_t lbs,las;uint32_t bs=g_busy_s-lbs,as=g_all_s-las;lbs=g_busy_s;las=g_all_s;extern uint64_t g_gly_tb,g_spc_tb,g_tex_tb;static uint64_t lg_,ls_,lt_;double gly=(g_gly_tb-lg_)/60750.0,spc=(g_spc_tb-ls_)/60750.0,txt=(g_tex_tb-lt_)/60750.0;lg_=g_gly_tb;ls_=g_spc_tb;lt_=g_tex_tb;if(dv>1)fprintf(stderr,"[miss] tex %.1f glyph %.1f spec %.1f cpubusy %u/%ums vis=%u gxreal %.1fms texnew %u (%ukpx) draws %u irq %.1f ax %.1f disc %.1f\n",txt,gly,spc,bs,as,dv,busy,g_texnew,g_texpx/1000,g_ndraw,(g_irq_tb-li)/60750.0,(g_ax_tb-la)/60750.0,(g_di_tb-ld2)/60750.0);li=g_irq_tb;la=g_ax_tb;ld2=g_di_tb;ls=g_swap_tb;g_ndraw=0;}lt=t;lb=g_gxb;g_texnew=g_texpx=g_ncopy=0;}g_swap_tb+=rt_tb()-tp0;}uint64_t t0=rt_tb();{extern int g_gx_split;if(g_gx_split)swap_pending=1;else SwapBuffers(hdc);}g_swap_tb+=rt_tb()-t0;{extern int cfg_bfi;if(0&&cfg_bfi&&vs_k==2&&!menu_open()){uint64_t tb=t0+g_vi_period/2;while(rt_tb()+60750<tb)Sleep(1);while(rt_tb()<tb)YieldProcessor();
+  {uint64_t rt_tb(void);extern uint64_t g_swap_tb;{uint64_t tp0=rt_tb();{/* frame pacer: display not locked to 60 (144 Hz / VRR): present each frame right before the next emulated VI, so presents are evenly spaced */static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;{extern volatile int g_vi_ext;extern int g_det;if(!(g_vi_ext&&np)&&!g_det){extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per){void hr_wait_until(double);double hr_now_ms(void);hr_wait_until(hr_now_ms()+(double)(tgt-t)/60750.0);}}}/* det mode: det.c pace() is the 60 Hz cadence */}{static int pf=-1;if(pf<0)pf=getenv("TVC_PROF")!=0;static uint64_t lt,lb;extern uint64_t g_gxb;extern uint32_t g_texnew,g_texpx,g_ncopy;uint64_t t=rt_tb();if(pf&&lt){static double sb,mb;static int nf;extern uint32_t g_ndraw;static uint32_t ld,sd;double b=(g_gxb-lb)/60750.0;sb+=b;if(b>mb)mb=b;sd+=g_ndraw-ld;ld=g_ndraw;if(++nf==300){{extern uint32_t g_nfl,g_nubo,g_nvtx;extern uint32_t g_ncopy;static uint32_t lcp;fprintf(stderr,"[prof] copies/frame %u idx/frame %u avg gxbusy %.1fms max %.1fms draws/frame %u flush/frame %u ubo/frame %u\n",(g_ncopy-lcp)/nf,g_nvtx/nf,sb/nf,mb,sd/nf,g_nfl/nf,g_nubo/nf);g_nfl=g_nubo=g_nvtx=0;lcp=g_ncopy;}sb=mb=0;nf=0;sd=0;}}if(pf){extern volatile uint64_t g_vi_tb;static uint32_t hh[6];static int k2;double L=(double)(int64_t)(t-g_vi_tb)/60750.0;hh[L<8?0:L<12?1:L<14?2:L<15.5?3:L<16.6?4:5]++;if(++k2==600){fprintf(stderr,"[lat] <8:%u <12:%u <14:%u <15.5:%u <16.6:%u more:%u\n",hh[0],hh[1],hh[2],hh[3],hh[4],hh[5]);memset(hh,0,sizeof hh);k2=0;}}if(pf&&lt){extern uint64_t g_irq_tb,g_ax_tb,g_di_tb,g_swap_tb;extern volatile uint32_t g_vi_cnt;static uint64_t li,la,ld2,ls;static uint32_t lv;uint32_t dv=g_vi_cnt-lv;lv=g_vi_cnt;double busy=((g_gxb-lb)-(g_swap_tb-ls))/60750.0;extern volatile uint32_t g_busy_s,g_all_s;static uint32_t lbs,las;uint32_t bs=g_busy_s-lbs,as=g_all_s-las;lbs=g_busy_s;las=g_all_s;extern uint64_t g_gly_tb,g_spc_tb,g_tex_tb;static uint64_t lg_,ls_,lt_;double gly=(g_gly_tb-lg_)/60750.0,spc=(g_spc_tb-ls_)/60750.0,txt=(g_tex_tb-lt_)/60750.0;lg_=g_gly_tb;ls_=g_spc_tb;lt_=g_tex_tb;if(dv>1)fprintf(stderr,"[miss] tex %.1f glyph %.1f spec %.1f cpubusy %u/%ums vis=%u gxreal %.1fms texnew %u (%ukpx) draws %u irq %.1f ax %.1f disc %.1f\n",txt,gly,spc,bs,as,dv,busy,g_texnew,g_texpx/1000,g_ndraw,(g_irq_tb-li)/60750.0,(g_ax_tb-la)/60750.0,(g_di_tb-ld2)/60750.0);li=g_irq_tb;la=g_ax_tb;ld2=g_di_tb;ls=g_swap_tb;g_ndraw=0;}lt=t;lb=g_gxb;g_texnew=g_texpx=g_ncopy=0;}g_swap_tb+=rt_tb()-tp0;}uint64_t t0=rt_tb();{extern int g_gx_split;if(g_gx_split)swap_pending++;else SwapBuffers(hdc);}g_swap_tb+=rt_tb()-t0;{extern int cfg_bfi;if(0&&cfg_bfi&&vs_k==2&&!menu_open()){uint64_t tb=t0+g_vi_period/2;while(rt_tb()+60750<tb)Sleep(1);while(rt_tb()<tb)YieldProcessor();
  GLboolean sc=glIsEnabled(GL_SCISSOR_TEST);GLboolean cm[4];glGetBooleanv(GL_COLOR_WRITEMASK,cm);BFB(0x8D40,0);glDisable(GL_SCISSOR_TEST);glColorMask(1,1,1,1);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);SwapBuffers(hdc);
  glColorMask(cm[0],cm[1],cm[2],cm[3]);if(sc)glEnable(GL_SCISSOR_TEST);}}{static int pc=-1;if(pc<0)pc=getenv("TVC_PACE")!=0;if(pc){static uint64_t lt,h[8];static int n;uint64_t t=rt_tb();if(lt){double ms=(t-lt)/60750.0;int b=ms<12?0:ms<15?1:ms<16?2:ms<17.5?3:ms<20?4:ms<30?5:ms<40?6:7;h[b]++;}lt=t;if(++n%600==0){fprintf(stderr,"[pace] <12:%llu <15:%llu <16:%llu <17.5:%llu <20:%llu <30:%llu <40:%llu more:%llu\n",h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]);memset(h,0,sizeof h);}}}
    static DWORD lt;static int fc;{extern int g_gx_split;if(g_gx_split){fc+=r_shown;r_shown=0;}else fc++;}   /* title: frames actually presented */DWORD now=GetTickCount();if(now-lt>=1000){char tt[96];snprintf(tt,96,"TvC - %d fps",fc*1000/(int)(now-lt?now-lt:1));SetWindowTextA(hwnd,tt);if(getenv("TVC_FPS")){extern volatile uint32_t g_vi_cnt;static uint32_t lv;extern uint64_t g_si_max,g_si_tot;fprintf(stderr,"[fps] %d vi %u si %.2fms max %.2fms\n",fc,g_vi_cnt-lv,g_si_tot/60750.0,g_si_max/60750.0);g_si_max=0;g_si_tot=0;lv=g_vi_cnt;}fc=0;lt=now;}}
@@ -468,41 +470,45 @@ void r_copy(uint32_t v){{extern uint32_t g_split_stamp;if(r_iconic){   /* split 
 void apply_vsync_ext(int on){apply_vsync(on);}
 /* split det GX: the present of an XFB copy is deferred until gx_thread has published its read position (gx.c), so the
    CPU thread's draw-done wait never includes SwapBuffers. Presenting is cosmetic and must not hold the game: a minimized
-   window is not presented (and not rendered, r_iconic), and when SwapBuffers blocks (two GL windows on the test PC:
-   ~20 ms per present; driver/DWM limits for unfocused windows) presents are spaced by the period the limiter enforced,
-   so they stop blocking; the frames in between are rendered but not shown. (A second present thread with a shared
-   context was tried: the driver then serializes the render context behind the blocking swap, render time 5 -> 18 ms.) */
-static double swap_prev,swap_iv;uint32_t g_swaps_skipped;
+   window is not presented (and not rendered, r_iconic); all other rendered frames are presented. When the GPU is shared
+   (a second game window, other GPU clients) SwapBuffers blocks while the GPU is behind, which throttles the render thread
+   to what the GPU can show, and r_skip_now drops the frames it can no longer catch up on before any GL work is spent on
+   them. No time-based back-off: the old one (spacing presents by "time since the previous present", capped at 200 ms)
+   fed back on itself - the spacing became the next measurement, and frames rendered but never presented were never
+   flushed, so the next swap submitted all of them at once and blocked even longer - and settled at 3-5 presents/s.
+   Measured (test PC, two visible windows, Quick VS): 12.6 presents/s with the back-off, ~43 without; a fence- or
+   DXGI-waitable-gated non-blocking present was worse (~9/s: the GL work then queues up and the driver throttles it
+   elsewhere). (A second present thread with a shared context was tried: the driver then serializes the render context
+   behind the blocking swap, render time 5 -> 18 ms.) */
+static double swap_prev;uint32_t g_swaps_skipped;
 /* present-rate stats (TVC_FTSTAT=1: "present" lines in ftstat.txt, written here every 600 XFB frames): what the window
    really shows, as opposed to the game frame rate. frames = XFB copies reached by the renderer, shown = presents (each a
-   distinct frame), dropped = not shown because the renderer was 2+ frames behind (r_skip_now), spaced = rendered but not
-   presented (swap back-off), iconic = minimized; interval = end of one SwapBuffers to the end of the next, swap = time SwapBuffers
+   distinct frame), dropped = not shown because the renderer was 2+ frames behind (r_skip_now) or two copies arrived in one
+   parsed chunk, iconic = minimized; interval = end of one SwapBuffers to the end of the next, swap = time SwapBuffers
    blocked. win = last 600 frames, all = whole run, fight = scene mode 2 frames only. */
-typedef struct{uint32_t h[2001];uint64_t n,ni,frames,drop,spaced,icon;double max,swsum,swmax,t0,t1;}PsWin;static PsWin psw[3];static double ps_last;
+typedef struct{uint32_t h[2001];uint64_t n,ni,frames,drop,icon;double max,swsum,swmax,t0,t1;}PsWin;static PsWin psw[3];static double ps_last;
 FILE*det_ftstat_file(void);
 static int ps_pct(const PsWin*w,int p){uint64_t a=0;for(int i=0;i<=2000;i++){a+=w->h[i];if(a*100>=w->ni*(uint64_t)p)return i;}return 2000;}
 static void ps_line(FILE*f,const char*tag,const PsWin*w){if(!w->frames)return;double sec=(w->t1-w->t0)/1000.0;
- fprintf(f,"present %s frames=%llu shown=%llu (%.1f/s, %.1f%%) dropped %llu spaced %llu iconic %llu | interval p50 %.1f p95 %.1f p99 %.1f max %.1f ms | swap avg %.2f max %.1f ms\n",
-  tag,(unsigned long long)w->frames,(unsigned long long)w->n,sec>0?w->n/sec:0.0,100.0*w->n/w->frames,(unsigned long long)w->drop,(unsigned long long)w->spaced,(unsigned long long)w->icon,
+ fprintf(f,"present %s frames=%llu shown=%llu (%.1f/s, %.1f%%) dropped %llu iconic %llu | interval p50 %.1f p95 %.1f p99 %.1f max %.1f ms | swap avg %.2f max %.1f ms\n",
+  tag,(unsigned long long)w->frames,(unsigned long long)w->n,sec>0?w->n/sec:0.0,100.0*w->n/w->frames,(unsigned long long)w->drop,(unsigned long long)w->icon,
   ps_pct(w,50)/10.0,ps_pct(w,95)/10.0,ps_pct(w,99)/10.0,w->max,w->n?w->swsum/w->n:0.0,w->swmax);}
-/* kind 0 shown (sw = swap ms), 1 dropped, 2 spaced, 3 iconic */
+/* kind 0 shown (sw = swap ms), 1 dropped, 3 iconic */
 static void ps_ev(int kind,double sw){static int on=-1;if(on<0)on=getenv("TVC_FTSTAT")!=0;if(!on)return;
  double t=rt_tb()/60750.0,iv=-1;if(kind==0){if(ps_last>0)iv=t-ps_last;ps_last=t;}
  for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;PsWin*w=&psw[k];if(!w->frames)w->t0=t;w->t1=t;w->frames++;
-  if(kind==1)w->drop++;else if(kind==2)w->spaced++;else if(kind==3)w->icon++;
+  if(kind==1)w->drop++;else if(kind==3)w->icon++;
   else{w->n++;w->swsum+=sw;if(sw>w->swmax)w->swmax=sw;if(iv>=0){int b=(int)(iv*10);if(b>2000)b=2000;w->h[b]++;w->ni++;if(iv>w->max)w->max=iv;}}}
  if(psw[0].frames>=600){FILE*f=det_ftstat_file();if(f){if(gp_on>0){gp_poll();double nf=(double)psw[0].frames;
     fprintf(f,"gpuprof draws %.2f tex %.2f efbcopy %.2f window %.2f ms/frame\n",gp_ms[0]/nf,gp_ms[1]/nf,gp_ms[2]/nf,gp_ms[3]/nf);memset(gp_ms,0,sizeof gp_ms);}
    ps_line(f,"win",&psw[0]);ps_line(f,"all",&psw[1]);ps_line(f,"fight",&psw[2]);fflush(f);}memset(&psw[0],0,sizeof psw[0]);}}
-void r_swap_deferred(void){if(!swap_pending)return;swap_pending=0;
+void r_swap_deferred(void){if(!swap_pending)return;for(;swap_pending>1;swap_pending--)ps_ev(1,0);swap_pending=0;   /* several XFB copies in one parsed chunk: the last one is shown */
  {extern uint64_t g_gxb,g_spc_tb,g_tex_tb,g_gly_tb;extern uint32_t g_texnew;static uint64_t lb,ls,lt,lg,lw;static uint32_t ltn,lsn;static int nl;uint64_t w=rt_tb();   /* diagnostics: heavy render frames */
   double busy=(g_gxb-lb)/60750.0;if(lw&&busy>25&&nl<60){nl++;fprintf(stderr,"[rframe] render busy %.1f ms over %.1f ms: shader compile %.1f (%u new), texture %.1f (%u new), glyph %.1f\n",busy,(w-lw)/60750.0,(g_spc_tb-ls)/60750.0,sp_n-lsn,(g_tex_tb-lt)/60750.0,g_texnew-ltn,(g_gly_tb-lg)/60750.0);}
   lb=g_gxb;ls=g_spc_tb;lt=g_tex_tb;lg=g_gly_tb;lw=w;ltn=g_texnew;lsn=sp_n;}
- double now=rt_tb()/60750.0;uint32_t dr0=g_render_dropped;if((r_iconic=r_skip_now())){ps_ev(g_render_dropped!=dr0?1:3,0);g_swaps_skipped++;return;}
- if(swap_iv>0&&now-swap_prev<swap_iv){ps_ev(2,0);g_swaps_skipped++;return;}
+ uint32_t dr0=g_render_dropped;if((r_iconic=r_skip_now())){ps_ev(g_render_dropped!=dr0?1:3,0);g_swaps_skipped++;return;}
  extern uint64_t g_swap_tb;uint64_t t0=rt_tb();SwapBuffers(hdc);uint64_t t1=rt_tb();g_swap_tb+=t1-t0;
- double d=(t1-t0)/60750.0,per=t1/60750.0-swap_prev;swap_prev=t0/60750.0;ps_ev(0,d);r_shown++;{static int nl;if(d>12&&nl<80){nl++;fprintf(stderr,"[swap] %.1f ms (since previous present %.1f ms, iv %.1f)\n",d,per,swap_iv);}}
- if(d>4.0)swap_iv=per<200?per:200;else if((swap_iv*=0.95)<2.0)swap_iv=0;}
+ double d=(t1-t0)/60750.0,per=t1/60750.0-swap_prev;swap_prev=t0/60750.0;ps_ev(0,d);r_shown++;{static int nl;if(d>12&&nl<80){nl++;fprintf(stderr,"[swap] %.1f ms (since previous present %.1f ms)\n",d,per);}}}
 volatile int g_autolog;
 /* rollback (state.c): the EFB-copy stamp counter is written into guest RAM (st32 in efb_to_tex), so it is guest-visible state */
 void render_state_blobs(void(*cb)(void*,size_t)){cb(&ec_stamp,sizeof ec_stamp);}
