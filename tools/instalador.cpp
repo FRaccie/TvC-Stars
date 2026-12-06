@@ -26,7 +26,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 using std::wstring;
 
-static const wchar_t* VER = L"0.4.0";
+static const wchar_t* VER = L"0.4.1";
 static const wchar_t* APP = L"TvC Stars";
 static const wchar_t* URL_GH = L"https://github.com/kensaiken/TvC-Stars";
 static const wchar_t* URL_TW = L"https://www.twitch.tv/ilesraider";

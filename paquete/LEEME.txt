@@ -18,14 +18,17 @@ Este paquete NO incluye el juego. Necesitas tu propia copia original
 
 3. JUGAR ONLINE CON ROLLBACK (contra un amigo)
    En el menu principal del juego elige "ONLINE ROLLBACK".
-   - Uno elige "Crear partida": la ventana muestra sus IPs.
-   - El otro elige "Unirse por IP" y escribe esa IP (teclado o Ctrl+V).
+   - Uno elige "Crear partida": la ventana muestra codigos de sala.
+   - El otro elige "Unirse con codigo" y escribe uno (teclado o Ctrl+V).
+   - Si por internet no conecta, la pantalla del que se une muestra un
+     "codigo de respuesta": el que creo la partida pulsa OK y lo escribe.
+   - En "Nombre" puedes poner tu nick (lo vera tu rival).
    Al conectar, los dos juegos se reinician en modo online.
    Ambos necesitais haber instalado la misma version.
-   Para jugar por internet sin tocar el router, instalad los dos
-   Radmin VPN (gratis), entrad en la misma red y usad la IP 26.x.x.x
-   que muestra el juego. Tambien vale Hamachi o ZeroTier, o abrir el
-   puerto UDP 7777 en el router de quien crea la partida.
+   Si aun asi no conectais: instalad los dos Radmin VPN (gratis), entrad
+   en la misma red y usad el codigo marcado "(Radmin VPN)". Tambien vale
+   Hamachi o ZeroTier, o abrir el puerto UDP 7777 en el router de quien
+   crea la partida.
    La primera vez que crees una partida, Windows pedira permiso para el
    cortafuegos: aceptalo.
 
