@@ -7,7 +7,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
-#include <GL/gl.h>
+#include "rb.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -16,7 +16,7 @@
 typedef struct{uint8_t*y,*u,*v;int idx;}VF;
 static VF ring[RING];static int r_h,r_t;static CRITICAL_SECTION cs;static CONDITION_VARIABLE cv;static int cs_ok;
 static volatile LONG gen;static HANDLE th;static char cur[64],path[MAX_PATH];static int W,H,on,vlog=-1;
-static volatile LONG done;static GLuint tx[3];static int vframe=-1,shown=-1;static uint32_t yaddr;
+static volatile LONG done;static uint32_t tx[3];static int vframe=-1,shown=-1;static uint32_t yaddr;
 static DWORD WINAPI dec(void*a){LONG my=(LONG)(intptr_t)a;CoInitializeEx(0,COINIT_MULTITHREADED);MFStartup(MF_VERSION,0);
  IMFAttributes*at=0;MFCreateAttributes(&at,2);IMFAttributes_SetUINT32(at,&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,TRUE);
  WCHAR wp[MAX_PATH];MultiByteToWideChar(CP_ACP,0,path,-1,wp,MAX_PATH);IMFSourceReader*rd=0;
@@ -48,7 +48,7 @@ void vid_read(const char*p,uint64_t off){size_t n=strlen(p);if(n<4||_stricmp(p+n
 /* render.c (GX thread), for each I8 texture bound: returns a replacement texture or 0 */
 static uint32_t ybase[4],curbase;static int nyb;
 volatile int g_vid_off;  /* F9 toggles the HD video live (A/B comparison) */
-GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vlog=getenv("TVC_VIDLOG")!=0;int k;uint32_t base;
+uint32_t vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vlog=getenv("TVC_VIDLOG")!=0;int k;uint32_t base;
  /* the game's THP buffers: Y at base, U at base+640*480, V right after U; maps are bound U,V,Y so any fresh plane of a
     different buffer starts the next frame */
  if(w==640&&h==480){k=0;base=addr;int kn=0;for(int i=0;i<nyb;i++)if(ybase[i]==addr)kn=1;if(!kn){ybase[nyb%4]=addr;nyb++;}}
@@ -57,9 +57,8 @@ GLuint vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)vl
  (void)fresh;if(base!=curbase){curbase=base;vframe++;}  /* the game rotates its decode buffers every frame, also when two frames are identical */
  if(vframe<0)return 0;
  if(shown!=vframe){EnterCriticalSection(&cs);VF*f=0;while(r_t<r_h&&ring[r_t%RING].idx<vframe)r_t++;if(r_t<r_h&&ring[r_t%RING].idx==vframe)f=&ring[r_t%RING];
-  if(f){if(!tx[0]){glGenTextures(3,tx);}int dims[3][2]={{W,H},{W/2,H/2},{W/2,H/2}};uint8_t*pl[3]={f->y,f->u,f->v};
-   for(int i=0;i<3;i++){glBindTexture(GL_TEXTURE_2D,tx[i]);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glTexImage2D(GL_TEXTURE_2D,0,0x8229/*R8*/,dims[i][0],dims[i][1],0,0x1903/*RED*/,GL_UNSIGNED_BYTE,pl[i]);glPixelStorei(GL_UNPACK_ALIGNMENT,4);
-    GLint sw[4]={0x1903,0x1903,0x1903,0x1903};glTexParameteriv(GL_TEXTURE_2D,0x8E46/*SWIZZLE_RGBA*/,sw);glTexParameteri(GL_TEXTURE_2D,0x813D,0);}
+  if(f){int dims[3][2]={{W,H},{W/2,H/2},{W/2,H/2}};uint8_t*pl[3]={f->y,f->u,f->v};
+   for(int i=0;i<3;i++){tx[i]=rb->tex_alloc(tx[i],dims[i][0],dims[i][1],1,1);rb->tex_upload(tx[i],0,dims[i][0],dims[i][1],pl[i],0,0);}
    shown=vframe;r_t++;WakeAllConditionVariable(&cv);}
   LeaveCriticalSection(&cs);if(vlog&&(vframe<5||vframe%300==0))fprintf(stderr,"[vid] frame %d y=%08X %s\n",vframe,addr,f?"swapped":"not ready");}
  if(done&&shown<vframe&&r_t>=r_h)return 0;  /* MP4 shorter than the THP: show the original from here */

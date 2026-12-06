@@ -1,7 +1,7 @@
 /* HD texture packs (Dolphin-compatible names: tex1_WxH[_m]_HASH[_TLUTHASH]_FMT.png) + texture dumping.
    Packs: <exe dir>/textures\ tree (any subfolder). Dump: dumptex=1 -> <exe dir>/dump/. PNG via GDI+. */
 #include <windows.h>
-#include <GL/gl.h>
+#include "rb.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -50,7 +50,7 @@ static void mkname(char*o,size_t on,const uint8_t*s,int w,int h,int fmt,int nl,i
   if(mn>mx)mn=mx=0;uint64_t lh=xxh64(g_tmem+tlo+2*mn,2*(mx+1-mn),0);k+=snprintf(o+k,on-k,"_%016llx",(unsigned long long)lh);}
  snprintf(o+k,on-k,"_%d",fmt);}
 static void wpath(WCHAR*w,const char*p){MultiByteToWideChar(CP_UTF8,0,p,-1,w,MAX_PATH*2);}
-typedef void(APIENTRY*PFGM)(GLenum);static PFGM gm;
+
 /* returns 1 if an HD replacement was uploaded to the currently bound texture */
 
 /* Controller glyphs: the game draws its GameCube/Classic button icons (A B Y X Z R L / a b y x - R L, 24x24 cells) from a sheet and
@@ -80,18 +80,17 @@ static const struct{uint64_t h;int r,g,b;}REF[14]={{0xabdc5403277b9869ull,188,18
 static int cell_match(const uint32_t*px,int w,int cx,int cy){uint64_t cm[9];cmask(px,w,cx,cy,cm);uint64_t h=0xcbf29ce484222325ull;for(int i=0;i<9;i++)for(int k=0;k<8;k++){h^=(cm[i]>>(8*k))&255;h*=0x100000001b3ull;}
  int r=0,g=0,b=0,n=0;for(int y=0;y<24;y++)for(int x=0;x<24;x++){uint32_t a=px[(cy+y)*w+cx+x];if(a>>31){r+=a&255;g+=(a>>8)&255;b+=(a>>16)&255;n++;}}if(!n)return -1;r/=n;g/=n;b/=n;
  int best=-1,bd=30;for(int k=0;k<14;k++)if(REF[k].h==h){int d=abs(r-REF[k].r)+abs(g-REF[k].g)+abs(b-REF[k].b);if(d<bd){bd=d;best=k;}}return best;}
-uint64_t g_gly_tb;uint64_t rt_tb(void);static int glyph_swap_(int w,int h,int fmt,const uint32_t*px);static int glyph_swap(int w,int h,int fmt,const uint32_t*px){uint64_t t=rt_tb();int r=glyph_swap_(w,h,fmt,px);g_gly_tb+=rt_tb()-t;return r;}
-static int glyph_swap_(int w,int h,int fmt,const uint32_t*px){if(fmt<8||fmt>10||w%24||h%24||w<168)return 0;glyph_load();if(!g_hd)return 0;
+uint64_t g_gly_tb;uint64_t rt_tb(void);static int mipn(int w,int h){int m=w>h?w:h,n=1;while(m>1){m>>=1;n++;}return n;}static int glyph_swap_(int w,int h,int fmt,const uint32_t*px,uint32_t*tex);static int glyph_swap(int w,int h,int fmt,const uint32_t*px,uint32_t*tex){uint64_t t=rt_tb();int r=glyph_swap_(w,h,fmt,px,tex);g_gly_tb+=rt_tb()-t;return r;}
+static int glyph_swap_(int w,int h,int fmt,const uint32_t*px,uint32_t*tex){if(fmt<8||fmt>10||w%24||h%24||w<168)return 0;glyph_load();if(!g_hd)return 0;
  int cw=w/24,ch=h/24,any=0;signed char*m=malloc(cw*ch);for(int i=0;i<cw*ch;i++){int cx=(i%cw)*24,cy=(i/cw)*24;int a=0;for(int y=0;y<24;y+=3)for(int x=0;x<24;x+=3)a+=px[(cy+y)*w+cx+x]>>31;
   m[i]=a>=4?(signed char)cell_match(px,w,cx,cy):-1;if(m[i]>=0)any=1;}
  if(!any){free(m);return 0;}int S=g_cs,sc=(S+23)/24,W=w*sc,H=h*sc;uint32_t*o=malloc((size_t)W*H*4);
  for(int y=0;y<H;y++)for(int x=0;x<W;x++)o[(size_t)y*W+x]=px[(y/sc)*w+x/sc];
  for(int i=0;i<cw*ch;i++)if(m[i]>=0){int g=m[i],ox=(i%cw)*24*sc,oy=(i/cw)*24*sc,gx=(g%7)*S,gy=(g/7)*S,D=24*sc;
   for(int y=0;y<D;y++)for(int x=0;x<D;x++)o[(size_t)(oy+y)*W+ox+x]=g_hd[(gy+y*S/D)*(7*S)+gx+x*S/D];}
- glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,W,H,0,GL_RGBA,GL_UNSIGNED_BYTE,o);if(!gm)gm=(PFGM)wglGetProcAddress("glGenerateMipmap");
- if(gm){gm(GL_TEXTURE_2D);glTexParameteri(GL_TEXTURE_2D,0x813D,1000);}else glTexParameteri(GL_TEXTURE_2D,0x813D,0);free(o);free(m);return 1;}
-int hires_apply(const uint8_t*s,int w,int h,int fmt,int nl,int tlo,int tlf,const uint32_t*rgba){(void)tlf;
- if(glyph_swap(w,h,fmt,rgba))return 1;
+ *tex=rb->tex_alloc(*tex,W,H,mipn(W,H),0);rb->tex_upload(*tex,0,W,H,o,0,0);rb->tex_mips(*tex);free(o);free(m);return 1;}
+int hires_apply(const uint8_t*s,int w,int h,int fmt,int nl,int tlo,int tlf,const uint32_t*rgba,uint32_t*tex){(void)tlf;
+ if(glyph_swap(w,h,fmt,rgba,tex))return 1;
  if(fmt==14&&w==32&&h==16){static int on=-1;if(on<0)on=getenv("TVC_LILITH")!=0;if(on&&xxh64(s,tex_size(w,h,fmt),0)==0x1ea22e5c4982441eull){extern volatile int g_autolog;if(!g_autolog){g_autolog=1;fprintf(stderr,"[lilith] face texture loaded\n");}}}
  if(!hn&&!cfg_dumptex)return 0;char nm[160];mkname(nm,sizeof nm,s,w,h,fmt,nl,tlo);
  if(cfg_dumptex){static HE*dn;static uint32_t dc;uint64_t k=nh(nm);int seen=0;for(uint32_t i=0;i<dc;i++)if(dn[i].k==k){seen=1;break;}
@@ -100,7 +99,6 @@ int hires_apply(const uint8_t*s,int w,int h,int fmt,int nl,int tlo,int tlf,const
     void*bm;if(!GdipCreateBitmapFromScan0(w,h,w*4,0x26200A,b,&bm)){static const CLSID png={0x557CF406,0x1A04,0x11D3,{0x9A,0x73,0x00,0x00,0xF8,0x1E,0xF3,0x2E}};WCHAR wp[MAX_PATH*2];wpath(wp,p);GdipSaveImageToFile(bm,wp,&png,0);GdipDisposeImage(bm);}free(b);}}}
  const char*p=hget(nm);if(getenv("TVC_HRLOG"))fprintf(stderr,"[hr] lookup %s -> %s gdi=%d\n",nm,p?p:"-",gdi_ok);if(!p||gdi_ok<=0)return 0;WCHAR wp[MAX_PATH*2];wpath(wp,p);void*bm;if(GdipCreateBitmapFromFile(wp,&bm))return 0;
  UINT W,H;GdipGetImageWidth(bm,&W);GdipGetImageHeight(bm,&H);GR r={0,0,(INT)W,(INT)H};BD bd;if(GdipBitmapLockBits(bm,&r,1,0x26200A,&bd)){GdipDisposeImage(bm);return 0;}
- glPixelStorei(GL_UNPACK_ROW_LENGTH,bd.Stride/4);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,W,H,0,0x80E1/*BGRA*/,GL_UNSIGNED_BYTE,bd.Scan0);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
- GdipBitmapUnlockBits(bm,&bd);GdipDisposeImage(bm);if(!gm)gm=(PFGM)wglGetProcAddress("glGenerateMipmap");
- if(gm){gm(GL_TEXTURE_2D);glTexParameteri(GL_TEXTURE_2D,0x813D,1000);}else glTexParameteri(GL_TEXTURE_2D,0x813D,0);
+ *tex=rb->tex_alloc(*tex,(int)W,(int)H,mipn((int)W,(int)H),0);rb->tex_upload(*tex,0,(int)W,(int)H,bd.Scan0,1,bd.Stride/4);
+ GdipBitmapUnlockBits(bm,&bd);GdipDisposeImage(bm);rb->tex_mips(*tex);
  static int ln;if(ln++<5)fprintf(stderr,"[hires] loaded %s (%ux%u)\n",nm,W,H);return 1;}
