@@ -4,6 +4,7 @@
 #include <stdint.h>
 struct Ctx;
 extern int g_det;                         /* 1 when TVC_DET is set */
+extern int g_resim;                       /* 1 while re-simulating frames after a rollback (skip draw / pacing) */
 void det_init(void);                      /* call first thing in main */
 uint64_t det_now(void);                   /* virtual timebase (60.75 MHz ticks) */
 uint64_t det_mftb(void);                  /* guest mftb read: advances virtual time by one tick */
@@ -22,3 +23,7 @@ typedef struct{uint64_t vt,next_vi,next_ms,vi_no;uint32_t acc,ms_acc;}DetState;
 void det_state_get(DetState*s);
 void det_state_set(const DetState*s);
 int det_nolive(void);                    /* TVC_DETNOLIVE: ignore real pads/keyboard (for reproducible tests) */
+/* netplay support */
+extern int g_det_script_direct;          /* 1 (default): TVC_DETINPUT/TVC_DETINPUT2 drive the pads directly; netplay sets 0 */
+int det_script_hi(int port,uint32_t*hi);  /* scripted pad word for the current virtual VI (0 if no script for that port) */
+void det_pace_reset(void);               /* rebase the 60 Hz pacer after a netplay wait/stall */

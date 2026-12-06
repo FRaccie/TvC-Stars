@@ -51,7 +51,7 @@ static DWORD WINAPI joy_scan(LPVOID p){(void)p;SetThreadPriority(GetCurrentThrea
  for(int k=0;k<2;k++){ajv[k]=v[k];ajx[k]=x[k];}Sleep(2000);}}
 static int auto_joy(int ch){static int st;if(!st){st=1;CreateThread(0,0,joy_scan,0,0,0);}return ajx[ch];}
 #include "det.h"
-static void pad_state(int ch,uint32_t*h,uint32_t*l){if(det_get_input(ch,h,l))return;   /* netplay/test override */
+static void pad_live(int ch,uint32_t*h,uint32_t*l){
  XS s;memset(&s,0,sizeof s);int px=(ch<2&&!det_nolive())?padix[ch]:-1;int xok=0;
  /* XInput: a missing pad costs ~0.2 ms per query, so retry disconnected slots once a second */
  {static int miss[4];if(xget&&px>=0&&px<4){if(miss[px]>0)miss[px]--;else{if(xget((DWORD)px,&s)==0)xok=1;else{memset(&s,0,sizeof s);miss[px]=60;}}}}
@@ -73,6 +73,12 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){if(det_get_input(ch,h,l))ret
  {int menu_open(void);if(menu_open()){k=0;memset(&g,0,sizeof g);}}
  *h=(k<<16)|0x00800000u|((uint32_t)s8(g.lx)<<8)|s8(g.ly);
  *l=((uint32_t)s8(g.rx)<<24)|((uint32_t)s8(g.ry)<<16)|((uint32_t)g.lt<<8)|g.rt;}
+int net_pad(int ch,uint32_t*h,uint32_t*l);
+static void pad_state(int ch,uint32_t*h,uint32_t*l){if(det_get_input(ch,h,l))return;   /* netplay/test override */
+ if(net_pad(ch,h,l))return;                                                            /* netplay: no live input outside the session */
+ pad_live(ch,h,l);}
+/* netplay: the local player's pad (p1 bindings) without feeding it to the game */
+void si_local_pad(uint32_t*h,uint32_t*l){pad_live(0,h,l);}
 static uint8_t bget(int i){return (uint8_t)(buf[i>>2]>>(24-8*(i&3)));}
 static void bset(int i,uint8_t v){int s=24-8*(i&3);buf[i>>2]=(buf[i>>2]&~(0xFFu<<s))|((uint32_t)v<<s);}
 static void transfer(void){int ch=(csr>>1)&3,inl_=(csr>>8)&0x7F;if(!inl_)inl_=128;uint8_t cmd=bget(0);
@@ -101,7 +107,7 @@ static int hid_vendor(void){UINT n=0;if(GetRawInputDeviceList(0,&n,sizeof(RAWINP
   if(GetRawInputDeviceInfoA(l[i].hDevice,RIDI_DEVICEINFO,&d,&sz)!=(UINT)-1&&d.hid.usUsagePage==1&&(d.hid.usUsage==4||d.hid.usUsage==5)){if(d.hid.dwVendorId==0x054C)r=1;else if(d.hid.dwVendorId==0x057E)r=2;}}
  free(l);return r;}
 int si_pad_kind(void){static int k=-1;if(k<0){k=cfg_padicons>=0?cfg_padicons:hid_vendor();fprintf(stderr,"[pad] icons %s\n",k==1?"PlayStation":k==2?"Nintendo":"Xbox");}return k;}
-void si_init(void){HMODULE m=LoadLibraryA("xinput1_4.dll");if(!m)m=LoadLibraryA("xinput9_1_0.dll");if(m)xget=(void*)GetProcAddress(m,"XInputGetState");}
+void si_init(void){{void net_init(void);net_init();}HMODULE m=LoadLibraryA("xinput1_4.dll");if(!m)m=LoadLibraryA("xinput9_1_0.dll");if(m)xget=(void*)GetProcAddress(m,"XInputGetState");}
 static uint32_t si_r_(uint32_t r);uint32_t si_r(uint32_t r){AcquireSRWLockExclusive(&sil);uint32_t v=si_r_(r);ReleaseSRWLockExclusive(&sil);return v;}
 static uint32_t si_r_(uint32_t r){r&=0xFF;
  if(r<0x30){int ch=r/12,o=r%12;if(o==0)return out[ch];

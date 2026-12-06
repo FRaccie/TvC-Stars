@@ -94,7 +94,8 @@ int state_save(void){if(!inited)init();
 
 int state_load(int id){if(!inited||!s_count)return -1;
  int newest=slots[s_head].id;if(id>newest||id<=newest-s_count)return -1;
- int k=(s_head-(newest-id)+STATE_SLOTS)%STATE_SLOTS;if(slots[k].cur!=os_cur())return -2;
+ int k=(s_head-(newest-id)+STATE_SLOTS)%STATE_SLOTS;if(slots[k].id!=id)return -1;   /* id was discarded by an earlier load */
+ if(slots[k].cur!=os_cur())return -2;
  /* 1: pages written since the newest save -> back to the newest save (shadow) */
  FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;memcpy(host_page(p),shadow_page(p),PG);}
  /* 2: unwind undo records newest .. k+1 */
