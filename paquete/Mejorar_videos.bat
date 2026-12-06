@@ -12,7 +12,7 @@ echo.
 echo   Reescala con IA los videos del juego (640x480 a 1920x1440).
 echo   Usa la tarjeta grafica; tarda entre 30 y 90 minutos y necesita ~25 GB libres temporalmente.
 echo.
-if not exist "%THP%\0000.thp" ( echo   Primero ejecuta Preparar.bat. & pause & exit /b 1 )
+if not exist "%THP%\0000.thp" ( echo   Primero instala el juego con el instalador. & pause & exit /b 1 )
 if not exist "%OUT%" mkdir "%OUT%"
 for %%F in ("%THP%\*.thp") do (
   if exist "%OUT%\%%~nF.mp4" (
