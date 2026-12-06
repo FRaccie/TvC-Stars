@@ -1,6 +1,13 @@
 @echo off
 cd /d "%~dp0"
 title TvC - Online
+netsh advfirewall firewall show rule name="TvC Stars online" >nul 2>&1
+if not errorlevel 1 goto menu
+echo.
+echo   Primera vez: Windows pedira permiso para que el juego pueda conectarse
+echo   por internet (regla del cortafuegos). Acepta la ventana que aparecera.
+powershell -NoProfile -Command "Start-Process netsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ('advfirewall firewall add rule name=\"TvC Stars online\" dir=in action=allow protocol=UDP enable=yes profile=any program=\"' + (Resolve-Path 'tvc.exe').Path + '\"')"
+:menu
 echo.
 echo   TATSUNOKO VS CAPCOM - ONLINE
 echo   ============================
@@ -17,9 +24,10 @@ goto :eof
 echo.
 echo   Pasale a tu rival el codigo de sala que aparecera abajo.
 tvc.exe "juego\DATA\sys" --host 2>online_log.txt
-goto :eof
+goto fin
 :join
 echo.
 set /p code="  Escribe el codigo de sala: "
 tvc.exe "juego\DATA\sys" --join %code% 2>online_log.txt
+:fin
 pause

@@ -57,11 +57,13 @@ static DWORD WINAPI upnp_th(void*p){UPA*u=p;CoInitializeEx(0,COINIT_MULTITHREADE
  return 0;}
 static void upnp_unmap(uint16_t port){CoInitializeEx(0,COINIT_MULTITHREADED);IUNAT*n=0;ISPMC*c=0;if(SUCCEEDED(CoCreateInstance(&CLSID_UPNPNAT,0,CLSCTX_ALL,&IID_IUPNPNAT,(void**)&n))&&n&&SUCCEEDED(n->v->get_StaticPortMappingCollection(n,&c))&&c){BSTR pr=SysAllocString(L"UDP");c->v->Remove(c,port,pr);SysFreeString(pr);}}
 /* ---- STUN: public address (ip+port as seen from the internet) of our socket; only the request header is sent ---- */
-static int stun_map(uint32_t*ip,uint16_t*port){struct addrinfo h={0},*r=0;h.ai_family=AF_INET;h.ai_socktype=SOCK_DGRAM;if(getaddrinfo("stun.l.google.com","19302",&h,&r)||!r)return 0;
+static int stun_one(const char*host,const char*svc,uint32_t*ip,uint16_t*port){struct addrinfo h={0},*r=0;h.ai_family=AF_INET;h.ai_socktype=SOCK_DGRAM;if(getaddrinfo(host,svc,&h,&r)||!r)return 0;
  uint8_t q[20]={0,1,0,0,0x21,0x12,0xA4,0x42};for(int i=8;i<20;i++)q[i]=(uint8_t)rand();int ok=0;
- for(int t=0;t<4&&!ok;t++){sendto(sk,(const char*)q,20,0,r->ai_addr,(int)r->ai_addrlen);uint8_t b[512];struct sockaddr_in f;int n=recvp(b,sizeof b,600,&f);
+ for(int t=0;t<3&&!ok;t++){sendto(sk,(const char*)q,20,0,r->ai_addr,(int)r->ai_addrlen);uint8_t b[512];struct sockaddr_in f;int n=recvp(b,sizeof b,700,&f);
   if(n<20||b[0]!=1||b[1]!=1)continue;for(int o=20;o+8<=n;){int ty=b[o]<<8|b[o+1],ln=b[o+2]<<8|b[o+3];if(ty==0x20&&ln>=8){*port=(uint16_t)((b[o+6]<<8|b[o+7])^0x2112);*ip=((uint32_t)b[o+8]<<24|b[o+9]<<16|b[o+10]<<8|b[o+11])^0x2112A442u;ok=1;}o+=4+((ln+3)&~3);}}
  freeaddrinfo(r);return ok;}
+static int stun_map(uint32_t*ip,uint16_t*port){static const char*S[][2]={{"stun.l.google.com","19302"},{"stun.cloudflare.com","3478"},{"stun1.l.google.com","19302"},{"global.stun.twilio.com","3478"},{"stun.nextcloud.com","443"}};
+ for(unsigned i=0;i<sizeof S/sizeof S[0];i++)if(stun_one(S[i][0],S[i][1],ip,port))return 1;return 0;}
 /* host: the guest's reply code typed in the console -> we send packets to it so both routers open (UDP hole punching) */
 static volatile LONG punch_ok;static struct sockaddr_in punch_to;
 static DWORD WINAPI read_reply(void*a){(void)a;char l[128];while(fgets(l,sizeof l,stdin)){uint32_t ip;uint16_t pt;char*e=strpbrk(l,"\r\n");if(e)*e=0;if(!l[0])continue;
@@ -88,7 +90,7 @@ int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
  WSADATA w;WSAStartup(MAKEWORD(2,2),&w);sk=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);uint64_t eh=exe_hash(root)^(uint64_t)NET_VER*0x9E3779B97F4A7C15ull;setvbuf(stdout,0,_IONBF,0);
  if(mode==1){uint16_t port=(uint16_t)(arg?atoi(arg):7777);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);if(bind(sk,(struct sockaddr*)&a,sizeof a))fail("No se pudo abrir el puerto UDP (¿ya hay otra partida abierta?).");
   printf("[online] Abriendo el puerto %u en el router (UPnP)...\n",port);UPA u={port,0,0};HANDLE t=CreateThread(0,0,upnp_th,&u,0,0);WaitForSingleObject(t,8000);
-  uint32_t ext=0;uint16_t eport=port;{uint32_t sip;uint16_t sp;if(stun_map(&sip,&sp)){ext=htonl(sip);eport=sp;}else if(u.ok&&u.ext&&u.ext!=INADDR_NONE)ext=u.ext;}
+  uint32_t ext=0;uint16_t eport=port;{uint32_t sip;uint16_t sp;if(stun_map(&sip,&sp)){ext=htonl(sip);eport=sp;}else{if(u.ok&&u.ext&&u.ext!=INADDR_NONE)ext=u.ext;printf("[online] AVISO: no llega respuesta de internet; el cortafuegos o el antivirus pueden estar bloqueando tvc.exe.\n");}}
   uint32_t li=local_ip();char code[16],lcode[16];mkcode(ntohl(ext),eport,code);mkcode(ntohl(li),port,lcode);
   printf("\n  ==========================================\n   Codigo de sala:  %s   (copiado)\n   En tu misma red local usa:  %s\n  ==========================================\n\n[online] Esperando al rival...\n\n   Si en unos segundos no conecta, tu rival vera un\n   \"codigo de respuesta\": escribelo aqui y pulsa Intro.\n\n",ext?code:"(sin IP publica)",lcode);clip(ext?code:lcode);
   CloseHandle(CreateThread(0,0,read_reply,0,0,0));
@@ -107,7 +109,8 @@ int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
   else if(!rdcode(arg,&ip,&port))fail("Codigo de sala no valido.");
   peer.sin_family=AF_INET;peer.sin_port=htons(port);peer.sin_addr.s_addr=htonl(ip);struct sockaddr_in a={0};a.sin_family=AF_INET;bind(sk,(struct sockaddr*)&a,sizeof a);
   {uint32_t sip;uint16_t sp;char rc[16];if(stun_map(&sip,&sp)){mkcode(sip,sp,rc);clip(rc);
-    printf("\n  ==========================================\n   Tu codigo de respuesta:  %s   (copiado)\n   Si no conecta solo, pasaselo al anfitrion\n   para que lo escriba en su ventana.\n  ==========================================\n\n",rc);}}
+    printf("\n  ==========================================\n   Tu codigo de respuesta:  %s   (copiado)\n   Si no conecta solo, pasaselo al anfitrion\n   para que lo escriba en su ventana.\n  ==========================================\n\n",rc);}
+   else printf("\n[online] AVISO: no se pudo obtener tu codigo de respuesta (no llega respuesta de internet).\n         Causa probable: el cortafuegos o el antivirus bloquean tvc.exe. Permitelo y vuelve a intentarlo.\n\n");}
   printf("[online] Conectando con la sala (se reintenta durante 5 minutos)...\n");PHello h={P_HELLO,NET_VER,eh};uint8_t b[1500];PWelcome wm;int got=0;
   for(int k=0;k<1500&&!got;k++){sendp(&h,sizeof h);int n=recvp(b,sizeof b,200,0);if(n>0&&b[0]==P_BYE)fail("El anfitrion tiene otra version del juego o del port.");if(n>=(int)sizeof wm&&b[0]==P_WELCOME){memcpy(&wm,b,sizeof wm);got=1;}}
   if(!got)fail("No se pudo conectar. Comprueba el codigo y que el anfitrion este esperando.");
