@@ -66,7 +66,7 @@ void hw_tick_ms(void);void hw_vi_tick(void);extern volatile uint64_t g_vi_period
 static void det_events(void){if(!rt0){rt0=rt_tb();vt_vi=g_vt+g_vi_period;vt_ms=g_vt+60750;}
  while(g_vt>=vt_ms){vt_ms+=60750;hw_tick_ms();}
  if(g_vt>=vt_vi){vt_vi+=g_vi_period;vt_nvi++;uint64_t due=rt0+(uint64_t)vt_nvi*g_vi_period,t=rt_tb();   /* pace: one VI per real 1/60 s */
-  if(t+2*g_vi_period<due)due=t;while((t=rt_tb())<due){if(due-t>121500)Sleep(1);else YieldProcessor();}if(t>due+6*g_vi_period)rt0+=t-due;   /* fell far behind (load): don't race to catch up */
+  if(t+10*g_vi_period<due){rt0-=due-(t+10*g_vi_period);due=t+10*g_vi_period;}   /* a netplay slow-down (os_pace_delay) of a few frames is honoured; a huge one is capped */while((t=rt_tb())<due){if(due-t>121500)Sleep(1);else YieldProcessor();}if(t>due+6*g_vi_period)rt0+=t-due;   /* fell far behind (load): don't race to catch up */
   g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}
  vt_resched();}
 void rt_det_idle(void){if(g_vt<g_vt_evt)g_vt=g_vt_evt;g_irq=1;}

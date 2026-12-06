@@ -16,8 +16,9 @@ static int16_t clamp16(int32_t v){return (int16_t)(v<-32768?-32768:v>32767?32767
 /* ---------- host output (waveOut ring) ---------- */
 #define RING (32000*2)
 static int16_t ring[RING*2];static volatile uint32_t rw,rr;static HWAVEOUT wo;static WAVEHDR hdr[8];static int16_t hb[8][320*2];static HANDLE ev;
+volatile uint32_t g_au_under,g_au_drop,g_au_push;
 static DWORD WINAPI play(LPVOID p){(void)p;for(;;){WaitForSingleObject(ev,INFINITE);for(int i=0;i<8;i++)if(hdr[i].dwFlags&WHDR_DONE){
-  for(int k=0;k<320;k++){if(rr!=rw){hb[i][2*k]=ring[(rr%RING)*2];hb[i][2*k+1]=ring[(rr%RING)*2+1];rr++;}else hb[i][2*k]=hb[i][2*k+1]=0;}
+  for(int k=0;k<320;k++){if(rr!=rw){hb[i][2*k]=ring[(rr%RING)*2];hb[i][2*k+1]=ring[(rr%RING)*2+1];rr++;}else{hb[i][2*k]=hb[i][2*k+1]=0;g_au_under++;}}
   hdr[i].dwFlags&=~WHDR_DONE;waveOutWrite(wo,&hdr[i],sizeof hdr[i]);}}}
 static void out_init(void){static int done;if(done)return;done=1;WAVEFORMATEX f={WAVE_FORMAT_PCM,2,32000,32000*4,4,16,0};ev=CreateEventA(0,0,0,0);
  if(waveOutOpen(&wo,WAVE_MAPPER,&f,(DWORD_PTR)ev,0,CALLBACK_EVENT)!=MMSYSERR_NOERROR){fprintf(stderr,"[ax] no audio device\n");nodev=1;return;}
@@ -25,7 +26,9 @@ static void out_init(void){static int done;if(done)return;done=1;WAVEFORMATEX f=
  CreateThread(0,0,play,0,0,0);}
 uint32_t ax_buffered(void){if(nodev)return 0;static uint32_t lrr;static DWORD lt;DWORD now=GetTickCount();if(rr!=lrr||rw==rr){lrr=rr;lt=now;}else if(now-lt>300){static int n;if(n++<3)fprintf(stderr,"[ax] audio device stalled, dropping\n");rr=rw;lrr=rr;lt=now;}return rw-rr;}
 static double rms_acc;static uint32_t rms_n;
-static void out_push(int16_t l,int16_t r){extern volatile int g_noshow;if(g_noshow)return;rms_acc+=(double)l*l;rms_n++;if(rw-rr>=RING-1)return;ring[(rw%RING)*2]=l;ring[(rw%RING)*2+1]=r;rw++;}
+static FILE*wavf;static int wav_on=-1;
+static void wav_put(int16_t l,int16_t r){if(wav_on<0){wav_on=getenv("TVC_WAV")!=0;if(wav_on){wavf=fopen("audio_dump.raw","wb");}}if(wavf){int16_t b[2]={l,r};fwrite(b,4,1,wavf);}}
+static void out_push(int16_t l,int16_t r){extern volatile int g_noshow;if(g_noshow)return;wav_put(l,r);rms_acc+=(double)l*l;rms_n++;g_au_push++;if(rw-rr>=RING-1){g_au_drop++;return;}ring[(rw%RING)*2]=l;ring[(rw%RING)*2+1]=r;rw++;}
 /* ---------- voice processing ---------- */
 static int detect(uint16_t*p){/* plausibility of audio_addr block for a given layout */
  for(int u=5;u>=0;u-=5){int b=60+u-5;uint16_t loop=p[b],fmt=p[b+1];if(loop<=1&&(fmt==0||fmt==0x0A||fmt==0x19)&&p[88+u-5]<8)return u;}return -1;}

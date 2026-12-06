@@ -146,7 +146,7 @@ static void pump(void){lag_flush();uint8_t b[1500];for(;;){struct sockaddr_in f;
   if(p->hf){hr[(p->hf/120)&63]=p->h;hrf[(p->hf/120)&63]=p->hf;}}
  else if(b[0]==P_BYE){MessageBoxA(0,"El rival ha salido de la partida.","TvC online",MB_ICONINFORMATION);ExitProcess(0);}}}
 static uint32_t lastsent;static uint32_t hf_last;static uint64_t h_last;
-static uint64_t pred[1<<16];static int rb_off=-1;static uint32_t resim_to,n_rb,n_rbf,n_stall;
+static uint64_t pred[1<<16];static int rb_off=-1;static uint32_t resim_to,n_rb,n_rbf,n_stall,n_hok;
 static void send_inputs(uint32_t upto){PInput p={P_INPUT,upto,0};uint32_t from=peer_ack+1;if(upto-from>=16||from>upto)from=upto-15;int n=0;
  for(uint32_t fr=upto;n<16;fr--,n++){if(fr<from||fr>upto)break;p.in[n]=loc[fr&0xFFFF];}p.n=(uint8_t)n;p.hf=hf_last;p.h=h_last;p.ack=conf;p.adv=my_adv;sendp(&p,sizeof p);}
 static uint64_t mem_hash(void){const uint64_t*m=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=m[i];h*=1099511628211ull;}return h;}
@@ -170,7 +170,8 @@ void net_frame(uint32_t f,uint64_t local,uint64_t*p1,uint64_t*p2){
    checked=top>checked?top:checked;}
   /* too far ahead of the confirmed input: wait (the other side is late or packets are lost) */
   if(f>conf+MAXPRED){uint32_t t0=GetTickCount();int k=0;n_stall++;while(f>conf+MAXPRED){pump();advance_conf();if(f<=conf+MAXPRED)break;if(++k%50==0)send_inputs(lastsent);Sleep(1);
-    if(GetTickCount()-t0>10000){MessageBoxA(0,"Se ha perdido la conexion con el rival.","TvC online",MB_ICONERROR);ExitProcess(0);}}}
+    if(GetTickCount()-t0>10000){MessageBoxA(0,"Se ha perdido la conexion con el rival.","TvC online",MB_ICONERROR);ExitProcess(0);}}
+   os_pace_delay((uint64_t)(GetTickCount()-t0)*60750);}   /* the wait is not made up by running fast afterwards */
   st_save(f);   /* returns 1 when a rollback comes back here: the loop below then uses the corrected inputs */
   if(f>=resim_to)g_noshow=0;}
  /* remote input for this frame: real if known, else predicted = last known */
@@ -178,11 +179,12 @@ void net_frame(uint32_t f,uint64_t local,uint64_t*p1,uint64_t*p2){
  uint64_t l=loc[f&0xFFFF];haverem[(f+32768)&0xFFFF]=0;
  /* desync check on confirmed frames only (state at the start of frame F depends on inputs < F) */
  if(f%120==0&&f<=conf+1&&!g_noshow){uint64_t h=mem_hash();hl[(f/120)&63]=h;hlf[(f/120)&63]=f;hf_last=f;h_last=h;}
- {uint32_t s2=(f/120)&63;if(hlf[s2]==hrf[s2]&&hlf[s2]&&hl[s2]!=hr[s2]&&!desync){desync=1;fprintf(stderr,"[online] DESYNC at frame %u\n",hlf[s2]);}}
+ {uint32_t s2=(f/120)&63;static uint32_t hok_f;if(hlf[s2]==hrf[s2]&&hlf[s2]&&hl[s2]==hr[s2]&&hok_f!=hlf[s2]){hok_f=hlf[s2];n_hok++;}
+ if(hlf[s2]==hrf[s2]&&hlf[s2]&&hl[s2]!=hr[s2]&&!desync){desync=1;fprintf(stderr,"[online] DESYNC at frame %u\n",hlf[s2]);}}
  /* time sync: frame advantage = remote frame (estimated) - local frame; the side that is ahead slows down */
  if(!g_noshow){my_adv=(int32_t)(remmax-delay)-(int32_t)f;static int32_t acc;static uint32_t na;acc+=peer_adv-my_adv;
   if(++na==60){float d=acc/120.f;acc=0;na=0;if(d>=1.f){if(d>4.f)d=4.f;os_pace_delay((uint64_t)(d*1013000.0));}   /* ~1 frame of timebase per frame of advantage */
-   static uint32_t lg;if(f-lg>=600){lg=f;fprintf(stderr,"[online] f=%u conf=%u rollbacks %u (%u frames) stalls %u adv %.1f\n",f,conf,n_rb,n_rbf,n_stall,d);n_rb=n_rbf=n_stall=0;}}}
+   static uint32_t lg;if(f-lg>=600){lg=f;fprintf(stderr,"[online] f=%u conf=%u rollbacks %u (%u frames) stalls %u adv %.1f hash ok %u\n",f,conf,n_rb,n_rbf,n_stall,d,n_hok);n_rb=n_rbf=n_stall=0;}}}
  if(g_net==1){*p1=l;*p2=r;}else{*p1=r;*p2=l;}}
 int net_desync(void){return desync;}
 void net_quit(void){if(g_net&&sk!=INVALID_SOCKET){uint8_t by=P_BYE;for(int i=0;i<3;i++)sendp(&by,1);}}
