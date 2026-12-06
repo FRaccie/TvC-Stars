@@ -111,9 +111,45 @@ static uint64_t hall(const uint64_t*ph){uint64_t h=0;for(uint32_t i=0;i<M1_PAGES
 static uint32_t pidx_addr(uint32_t i){return i<M1_PAGES?0x80000000u+i*PG:0x90000000u+(i-M1_PAGES)*PG;}
 static double now_ms(void){LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);return q.QuadPart*1000.0/f.QuadPart;}
 
+/* ---- resim self-test (TVC_STATETEST=2): per round r (TVC_STATE_R rounds, starting at fight frame N + r*(K+M+30)):
+   pass1 runs K+M normal frames from a save (no saves in between), snapshotting all of MEM1+MEM2 after K and after K+M frames; then it loads the
+   save and pass2 runs the first K frames with g_resim=1 (skip draw) and the remaining M frames normally. Pages that differ
+   from pass1 after the K resim frames are listed (with byte counts) and must all be gone after the M normal frames.
+   Also reports wall time per normal frame vs per resim frame. Output: statetest.txt */
+static void diff_report(FILE*o,const uint8_t*snap,const char*what){uint32_t np=0,nb=0,lines=0,run0=0,runn=0,runb=0;
+ for(uint32_t i=0;i<=M1_PAGES+M2_PAGES;i++){int d=0;uint32_t db=0,first=0;
+  if(i<M1_PAGES+M2_PAGES){const uint8_t*h=MP(pidx_addr(i)),*s=snap+(size_t)i*PG;if(memcmp(h,s,PG)){d=1;for(uint32_t k=0;k<PG;k++)if(h[k]!=s[k]){if(!db)first=k;db++;}(void)first;}}
+  if(d){np++;nb+=db;if(runn&&run0+runn==i){runn++;runb+=db;}else{if(runn&&lines<80){fprintf(o,"    %08X..%08X  %u pages  %u bytes\n",pidx_addr(run0),pidx_addr(run0+runn-1)+PG-1,runn,runb);lines++;}run0=i;runn=1;runb=db;}}}
+ if(runn&&lines<80)fprintf(o,"    %08X..%08X  %u pages  %u bytes\n",pidx_addr(run0),pidx_addr(run0+runn-1)+PG-1,runn,runb);
+ fprintf(o,"  %s: %u pages / %u bytes differ from the normal pass%s\n",what,np,nb,np?"":"  -> IDENTICAL");
+ if(np&&(np<=8||strstr(what,"+ M"))){uint32_t shown=0;for(uint32_t i=0;i<M1_PAGES+M2_PAGES&&shown<48;i++){const uint8_t*h=MP(pidx_addr(i)),*s=snap+(size_t)i*PG;if(!memcmp(h,s,PG))continue;
+  for(uint32_t k=0;k<PG&&shown<48;k+=4)if(memcmp(h+k,s+k,4)){uint32_t a,b;memcpy(&a,s+k,4);memcpy(&b,h+k,4);fprintf(o,"      %08X: normal %08X resim %08X\n",pidx_addr(i)+k,__builtin_bswap32(a),__builtin_bswap32(b));shown++;}}}
+ fflush(o);}
+static void resim_test(void){
+ static int init_,N,K,M,R,round,base,phase,id0;static uint8_t*s1,*s2;static FILE*o;static double t_end,nsum,nmax,rsum,rmax;static uint32_t nn,rn,prev_resim;
+ static uint32_t rand0;extern uint32_t g_draw_rand_used;
+ if(!init_){init_=1;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):8;M=(e=getenv("TVC_STATE_M"))?atoi(e):4;R=(e=getenv("TVC_STATE_R"))?atoi(e):4;
+s1=malloc(0x05800000);s2=malloc(0x05800000);o=fopen("statetest.txt","w");base=N;rand0=g_draw_rand_used;
+  fprintf(o,"resim test: N=%d K=%d (resim frames) M=%d (normal frames after) rounds=%d\n",N,K,M,R);fflush(o);}
+ static int fm;double t=now_ms();
+ if(t_end>0){double dt=t-t_end;if(prev_resim){rsum+=dt;rn++;if(dt>rmax)rmax=dt;}else{nsum+=dt;nn++;if(dt>nmax)nmax=dt;}}
+ if(round<R){
+  if(phase==1&&fm==base+K){memcpy(s1,MP(0x80000000u),0x01800000);memcpy(s1+0x01800000,MP(0x90000000u),0x04000000);}
+  if(phase==1&&fm==base+K+M){memcpy(s2,MP(0x80000000u),0x01800000);memcpy(s2+0x01800000,MP(0x90000000u),0x04000000);
+   int r=state_load(id0);fprintf(o,"round %d: saved at fight frame %d, ran %d normal frames, load -> %d\n",round,base,K+M,r);fm=base;phase=2;}
+  if(phase==2){g_resim=fm<base+K;
+   if(fm==base+K)diff_report(o,s1,"after K resim frames");
+   if(fm==base+K+M){diff_report(o,s2,"after K resim + M normal frames");round++;base+=K+M+30;phase=0;}}}
+ int id=-1;if(phase==0)id=state_save();   /* no saves inside a round: the load goes back to the newest save, so K+M is unbounded */
+ if(round<R&&phase==0&&fm==base){id0=id;phase=1;}
+ if(round==R){round++;fprintf(o,"frame cost (wall, TVC_DETFAST, excl. save): normal avg %.3f ms max %.3f ms (%u frames); resim avg %.3f ms max %.3f ms (%u frames)\n"
+  "draw sections that changed the rand seed (restored): %u; OS idles inside draw sections: %u\n",nn?nsum/nn:0,nmax,nn,rn?rsum/rn:0,rmax,rn,g_draw_rand_used-rand0,det_idle_frozen());fflush(o);}
+ fm++;prev_resim=g_resim;t_end=now_ms();}
+
 void state_frame_top(Ctx*c){(void)c;
- static int on=-1,N,K;if(on<0){on=getenv("TVC_STATETEST")?1:getenv("TVC_STATEPROF")?2:0;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):30;if(K>=STATE_SLOTS)K=STATE_SLOTS-2;}
- if(!on||ld32(0x80478594u)!=2)return;
+ static int on=-1,N,K;if(on<0){const char*st=getenv("TVC_STATETEST");on=st?(atoi(st)==2?3:1):getenv("TVC_STATEPROF")?2:0;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):30;if(K>=STATE_SLOTS)K=STATE_SLOTS-2;}
+ if(!on||ld32(0x80478594u)!=2){if(on==3)g_resim=0;return;}
+ if(on==3){resim_test();return;}
  static int fm,phase,id0;static uint64_t h0,*A,*B,*T;static FILE*o;
  static double sv_sum,sv_max,ld_ms;static uint64_t dp_sum,up_sum,misc_sum;static uint32_t dp_max,up_max,nsv,stk;
  if(!o){o=fopen("statetest.txt","w");A=malloc(8*(M1_PAGES+M2_PAGES));B=malloc(8*(M1_PAGES+M2_PAGES));T=malloc(8*(M1_PAGES+M2_PAGES));}

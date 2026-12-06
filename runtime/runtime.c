@@ -81,13 +81,13 @@ static DWORD WINAPI modelog(LPVOID p){(void)p;FILE*f=fopen("modelog.txt","w");if
 /* RE aid (build with TVC_FRAMEPROF_BUILD=1, run with TVC_FRAMEPROF=1): per call site in the scene runner's frame loop,
    average GX FIFO bytes, draw calls and time per fight frame (mode 2). Writes frameprof.txt every 300 fight frames. */
 uint64_t rt_tb(void);
-void rt_prof_call(Ctx*c,uint32_t site,uint32_t callee,Fn f){static int on=-1;if(on<0)on=getenv("TVC_FRAMEPROF")!=0;
- if(!on||ld32(0x80478594u)!=2){f(c);return;}
+void rt_prof_call(Ctx*c,uint32_t site,uint32_t callee,Fn f){static int on=-1;if(on<0){const char*e=getenv("TVC_FRAMEPROF");on=e?(atoi(e)==2?2:1):0;}
+ extern int g_resim;if(!on||ld32(0x80478594u)!=2||(on==2&&!g_resim)){f(c);return;}   /* TVC_FRAMEPROF=2: rollback resim frames only */
  static struct{uint32_t site,callee,n;uint64_t bytes,draws,tb;}t[128];static int nt;static uint32_t frames;
  uint32_t b0=g_wgp_bytes,d0=g_draws;uint64_t t0=rt_tb();f(c);uint64_t dt=rt_tb()-t0;
  int i=0;while(i<nt&&t[i].site!=site)i++;if(i==nt){if(nt==128)return;t[nt].site=site;t[nt].callee=callee;nt++;}
  t[i].n++;t[i].bytes+=(uint32_t)(g_wgp_bytes-b0);t[i].draws+=(uint32_t)(g_draws-d0);t[i].tb+=dt;
- if(site==0x800751D0u&&++frames%300==0){FILE*o=fopen("frameprof.txt","w");if(!o)return;
+ if(site==0x800751D0u&&++frames%(on==2?24:300)==0){FILE*o=fopen("frameprof.txt","w");if(!o)return;
   fprintf(o,"fight frames: %u   (per-frame averages over calls made while mode==2)\n  site      callee      calls/frame  GX bytes  draws     usec\n",frames);
   for(int k=0;k<nt;k++){double fr=(double)frames;fprintf(o,"  %08X  f_%08X  %11.2f  %8.0f  %5.1f  %7.1f\n",t[k].site,t[k].callee,t[k].n/fr,t[k].bytes/fr,t[k].draws/fr,t[k].tb/fr/60.75);}
   fclose(o);}}
