@@ -33,7 +33,12 @@ void hook_OSCreateThread(Ctx*c){if(find(c->r[3])!=cur)unbind(c->r[3]);}
 static int in_irq_[64];
 static uint64_t dec_deadline;static int dec_armed;
 #define in_irq in_irq_[cur]
-uint64_t rt_tb(void){LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);return (uint64_t)((double)q.QuadPart*(60750000.0/f.QuadPart));}
+/* host time in timebase ticks (60.75 MHz): QPC scaled by a 32.32 fixed-point factor computed once (QPF is constant
+   since boot) instead of a QPF call + double multiply per read */
+static uint64_t tb_mul;
+uint64_t rt_tb(void){LARGE_INTEGER q;QueryPerformanceCounter(&q);uint64_t m=tb_mul;
+ if(__builtin_expect(!m,0)){LARGE_INTEGER f;QueryPerformanceFrequency(&f);m=(uint64_t)(((unsigned __int128)60750000u<<32)/(uint64_t)f.QuadPart);tb_mul=m;}
+ return (uint64_t)(((unsigned __int128)(uint64_t)q.QuadPart*m)>>32);}
 uint32_t g_dec_sets,g_dec_fires;
 #include "det.h"
 static inline uint64_t gtb(void){return g_det?det_now():rt_tb();}   /* guest-visible time */

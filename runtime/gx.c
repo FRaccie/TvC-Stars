@@ -63,11 +63,15 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
  if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*gx_vtx_size(op&7);if(n<3+sz)return 0;g_draws++;r_draw(op&0xF8,op&7,cnt,p+3);return 3+sz;}
  static int warned;if(warned++<8)fprintf(stderr,"[gx] unknown opcode %02X\n",op);return 1;}
 uint64_t g_gx_tb,g_gx_max;uint64_t rt_tb(void);
-static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
+/* GX parse timing (g_gx_tb: ftstat "gx" column, netplay slow-frame log, TVC_AXSTAT) is a diagnostic: reading the host clock
+   around every FIFO write (~36k per fight frame) cost ~1 ms per frame, so it is off unless TVC_GXTIME=1, and never taken
+   in rollback resim frames */
+static int gx_timing;
+static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=gx_timing?rt_tb():0;
  memcpy(fifo+fl,src,n);fl+=n;
  uint32_t o=0;for(;;){if(o>=fl)break;uint32_t k=cmd(fifo+o,fl-o,0);if(!k)break;o+=k;}
  if(o){memmove(fifo,fifo+o,fl-o);fl-=o;}
- if(!gsplit){uint64_t d=rt_tb()-t0;g_gx_tb+=d;if(d>g_gx_max)g_gx_max=d;}
+ if(!gsplit&&gx_timing){uint64_t d=rt_tb()-t0;g_gx_tb+=d;if(d>g_gx_max)g_gx_max=d;}
  if(fl>sizeof fifo-64){fprintf(stderr,"[gx] fifo desync, dropping\n");fl=0;}}
 
 /* Asynchronous GX: the CPU thread appends FIFO bytes to a ring, a host thread owning the GL context parses and renders. */
@@ -154,13 +158,13 @@ static uint32_t scmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
  }
  if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*vtx_size(s_cp,op&7);if(n<3+sz){if(!depth)sneed=3+sz;return 0;}fwd(p,3+sz);return 3+sz;}
  static int warned;if(warned++<8)fprintf(stderr,"[gx] unknown opcode %02X\n",op);return 1;}
-static void spush(const uint8_t*src,uint32_t n){memcpy(sfifo+sfl,src,n);sfl+=n;if(sfl<sneed)return;uint64_t t0=rt_tb();sneed=0;
+static void spush(const uint8_t*src,uint32_t n){memcpy(sfifo+sfl,src,n);sfl+=n;if(sfl<sneed)return;extern int g_resim;int tm=gx_timing&&!g_resim;uint64_t t0=tm?rt_tb():0;sneed=0;
  uint32_t o=0;for(;;){if(o>=sfl)break;uint32_t k=scmd(sfifo+o,sfl-o,0);if(!k)break;o+=k;}
  if(o){memmove(sfifo,sfifo+o,sfl-o);sfl-=o;}
- g_gx_tb+=rt_tb()-t0;
+ if(tm)g_gx_tb+=rt_tb()-t0;
  if(sfl>sizeof sfifo-64){fprintf(stderr,"[gx] fifo desync, dropping\n");sfl=0;sneed=0;}}
 int g_gx_split;
-void gx_start(void){extern int g_det;gsplit=g_det&&!getenv("TVC_DETSYNCGX");g_gx_split=gsplit;gsync=!gsplit&&getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
+void gx_start(void){extern int g_det;{const char*e=getenv("TVC_GXTIME");gx_timing=e&&*e&&*e!='0';}gsplit=g_det&&!getenv("TVC_DETSYNCGX");g_gx_split=gsplit;gsync=!gsplit&&getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
  HANDLE h=CreateThread(0,0,gx_thread,0,0,0);SetThreadPriority(h,THREAD_PRIORITY_ABOVE_NORMAL);}
 int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0)g_pe_early=getenv("TVC_PEEARLY")!=0;if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}}}
  if(gsync||gsplit){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));if(gsplit)spush(b,(uint32_t)sz);else gx_parse(b,(uint32_t)sz);return;}
