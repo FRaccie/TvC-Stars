@@ -14,6 +14,10 @@
      TVC_SYNCTEST_FULL=<n>   full RAM rehash every n new frames to catch guest RAM writes that bypass dirty tracking (300).
      TVC_SYNCTEST_VERIFYLOAD=1  full RAM rehash right after every load, compared with the recorded hashes of that frame.
      TVC_SYNCTEST_SEED=<n>   random seed.
+     TVC_SYNCTEST_RESIM=1    resimulated frames run with g_resim set, as netplay resim frames do (renderer off; combine with
+                             TVC_RESIMDRAW=1, the netplay default, or the skipped draws diverge).
+     TVC_SYNCTEST_NPORDER=1  netplay order: the rollback is taken at the top of a new frame before that frame is saved (as
+                             netplay.c step() does), so the load also undoes the pages written since the newest save.
    Output: synctest.txt (events, mismatches with byte dumps), synctest_cost.txt (cost summary, rewritten periodically). */
 #include "ppc.h"
 #include "state.h"
@@ -42,7 +46,7 @@ typedef struct{int frame,id,first;uint64_t cs,ram,misc;uint32_t mode,sub,gsp;uin
 }Rec;
 static Rec frec[R];
 static uint64_t*Hc,*Hring[R],*Hfirst[R],tot,totring[R];   /* per-page hashes: current, per frame (any pass), first pass */
-static int on=-1,depth,rnd,every=1,cross,full=300,verifyload,start=-1;static uint32_t seed=12345;
+static int on=-1,depth,rnd,every=1,cross,full=300,verifyload,start=-1,resimflag,nporder,np_done=-1;static uint32_t seed=12345;
 static int started,fm,maxf=-1,resim_left,rb_from,rb_to,rb_depth,rb_bad,boundary,hook_calls;
 static FILE*o;static double t_last,t_load0;
 /* stats */
@@ -72,8 +76,11 @@ static void init(void){
  rnd=(e=getenv("TVC_SYNCTEST_RANDOM"))&&*e!='0';if((e=getenv("TVC_SYNCTEST_EVERY"))&&atoi(e)>0)every=atoi(e);cross=(e=getenv("TVC_SYNCTEST_CROSS"))&&*e!='0';
  if((e=getenv("TVC_SYNCTEST_FULL")))full=atoi(e);verifyload=(e=getenv("TVC_SYNCTEST_VERIFYLOAD"))&&*e!='0';if((e=getenv("TVC_SYNCTEST_START")))start=atoi(e);
  if((e=getenv("TVC_SYNCTEST_SEED")))seed=(uint32_t)strtoul(e,0,0)|1;
+ resimflag=(e=getenv("TVC_SYNCTEST_RESIM"))&&*e!='0';nporder=(e=getenv("TVC_SYNCTEST_NPORDER"))&&*e!='0';
  o=fopen("synctest.txt","w");CreateThread(0,0,panic_watch,0,0,0);Hc=calloc(NP,8);for(int i=0;i<R;i++){Hring[i]=malloc(NP*8);Hfirst[i]=malloc(NP*8);}
- fprintf(o,"synctest: %s depth %d every %d cross %d full %d verifyload %d start %d seed %u\n",rnd?"random":"fixed",depth,every,cross,full,verifyload,start,seed);fflush(o);}
+ fprintf(o,"synctest: %s depth %d every %d cross %d full %d verifyload %d start %d seed %u resim %d nporder %d\n",rnd?"random":"fixed",depth,every,cross,full,verifyload,start,seed,resimflag,nporder);
+ if(resimflag&&!getenv("TVC_RESIMDRAW"))fprintf(o,"WARNING: TVC_SYNCTEST_RESIM without TVC_RESIMDRAW=1: resim frames skip the draw and are expected to diverge\n");
+ fflush(o);}
 
 static void full_hash(uint64_t*out){for(uint32_t i=0;i<NP;i++)out[i]=hbytes(MP(paddr(i)),PG);}
 
@@ -109,6 +116,26 @@ static void diagnose(int f,Rec*r,uint64_t ram,uint64_t misc){
 
 static void record_first(int f,Rec*r,uint64_t ram,uint64_t misc,const uint8_t*m,uint32_t mn){r->first=1;r->cs=ram^misc*3;r->ram=ram;r->misc=misc;r->misc_copy.n=0;bput(&r->misc_copy,m,mn);memcpy(Hfirst[f%R],Hc,NP*8);}
 
+/* roll back d frames from the new frame fm (fixed or random depth); 1 if a load was done (the caller returns: the game then
+   resimulates from the loaded frame and the hook is reached again at its next frame top) */
+static int rollback(uint32_t mode,uint32_t sub,int pre){int d=0;
+ if(rnd){if(xr()%(uint32_t)every==0)d=1+(int)(xr()%(uint32_t)depth);}else if(fm%every==0)d=depth;
+ if(d>fm)d=fm;
+ if(d>0&&!cross&&fm-d<boundary){n_boundary_skip++;d=fm-boundary;}
+ if(d<=0)return 0;
+ int T=fm-d;Rec*t=&frec[T%R];
+ double tl=now_ms();int rr=state_load(t->id);double tl1=now_ms();
+ if(rr<0){n_ld_fail[-rr]++;if(n_ld_fail[-rr]<20){fprintf(o,"frame %d: state_load(frame %d, id %d) -> %d%s (mode %d sub %d)\n",fm,T,t->id,rr,rr==-2?" (current fiber differs from the one at save)":"",(int)mode,(int)sub);fflush(o);}return 0;}
+ n_rb++;if(mode==2)n_rb_m2++;if(d>maxd_seen)maxd_seen=d;st(&ld[d],tl1-tl);t_load0=tl;
+ int disc=0,nand=0;for(int g=T+1;g<=fm-pre;g++){disc+=frec[g%R].disc;nand+=frec[g%R].nand;}if(disc)n_rb_disc++;if(nand)n_rb_nand++;if(t->ipc_inflight)n_rb_ipc++;
+ if(disc||nand||t->ipc_inflight){static int nl;if(nl++<40){fprintf(o,"frame %d: rollback %d frames across %d disc reads, %d NAND requests, %u IPC replies in flight at target\n",fm,d,disc,nand,t->ipc_inflight);fflush(o);}}
+ memcpy(Hc,Hring[T%R],NP*8);tot=totring[T%R];
+ if(verifyload){uint64_t*X=malloc(NP*8);full_hash(X);int bad=0;for(uint32_t i=0;i<NP;i++)if(X[i]!=Hc[i]){if(bad<16)fprintf(o,"frame %d: after load to %d page %08X differs from the recorded state\n",fm,T,paddr(i));bad++;Hc[i]=X[i];}
+  if(bad){n_verify_bad+=bad;tot=0;for(uint32_t i=0;i<NP;i++)tot+=pmix(i,Hc[i]);fflush(o);}free(X);}
+ rb_from=fm;rb_to=T;rb_depth=d;rb_bad=0;resim_left=d;fm=T+1;t_last=0;if(resimflag)g_resim=1;
+ if(n_rb%200==0)write_cost();
+ return 1;}
+
 void synctest_frame_top(Ctx*c){
  if(on<0)init();if(!on)return;hook_calls++;
  uint32_t mode=ld32(0x80478594u),sub=ld32(0x80478598u);
@@ -122,6 +149,8 @@ void synctest_frame_top(Ctx*c){
  uint64_t hsp=(uint64_t)(uintptr_t)__builtin_frame_address(0);uint32_t gsp=c->r[1];
  if(fm>0){Rec*p=&frec[(fm-1)%R];if(p->frame==fm-1&&(p->mode!=mode||p->gsp!=gsp||p->hsp!=hsp)){if(fm>maxf){fprintf(o,"frame %d: boundary mode %d->%d sub %d->%d gsp %08X->%08X hsp %llx->%llx\n",fm,(int)p->mode,(int)mode,(int)p->sub,(int)sub,p->gsp,gsp,(unsigned long long)p->hsp,(unsigned long long)hsp);fflush(o);}boundary=fm;}
   else if(p->frame==fm-1&&p->sub!=sub&&fm>maxf){fprintf(o,"frame %d: mode %d sub %d->%d\n",fm,(int)mode,(int)p->sub,(int)sub);fflush(o);}}
+ /* netplay order: roll back before this new frame is saved (once per new frame) */
+ if(nporder&&was_new&&!resim_left&&np_done!=fm){np_done=fm;if(rollback(mode,sub,1))return;}
  /* save + checksum */
  double ts=now_ms();int id=state_save();double ts1=now_ms();st(&sv,ts1-ts);
  Rec*r=&frec[fm%R];
@@ -146,24 +175,9 @@ void synctest_frame_top(Ctx*c){
  }
  r->id=id;r->mode=mode;r->sub=sub;r->gsp=gsp;r->hsp=hsp;r->vi=ds.vi_no;r->ipc_inflight=hw_ipc_inflight();memcpy(Hring[fm%R],Hc,NP*8);totring[fm%R]=tot;
  st(&hs,now_ms()-ts1);
- if(resim_left&&--resim_left==0){double dt=now_ms()-t_load0;st(&rs[rb_depth],dt);
+ if(resim_left&&--resim_left==0){double dt=now_ms()-t_load0;st(&rs[rb_depth],dt);if(resimflag)g_resim=0;
   if(rb_bad){fprintf(o,"  rollback %d -> %d: %d of %d resimulated frames diverged\n",rb_from,rb_to,rb_bad,rb_depth);fflush(o);}}
  /* decide on a rollback (only right after a new frame, so the game always advances) */
- if(was_new){int d=0;
-  if(rnd){if(xr()%(uint32_t)every==0)d=1+(int)(xr()%(uint32_t)depth);}else if(fm%every==0)d=depth;
-  if(d>fm)d=fm;
-  if(d>0&&!cross&&fm-d<boundary){n_boundary_skip++;d=fm-boundary;}
-  if(d>0){int T=fm-d;Rec*t=&frec[T%R];
-   double tl=now_ms();int rr=state_load(t->id);double tl1=now_ms();
-   if(rr<0){n_ld_fail[-rr]++;if(n_ld_fail[-rr]<20){fprintf(o,"frame %d: state_load(frame %d, id %d) -> %d%s (mode %d sub %d)\n",fm,T,t->id,rr,rr==-2?" (current fiber differs from the one at save)":"",(int)mode,(int)sub);fflush(o);}}
-   else{n_rb++;if(mode==2)n_rb_m2++;if(d>maxd_seen)maxd_seen=d;st(&ld[d],tl1-tl);t_load0=tl;
-    int disc=0,nand=0;for(int g=T+1;g<=fm;g++){disc+=frec[g%R].disc;nand+=frec[g%R].nand;}if(disc)n_rb_disc++;if(nand)n_rb_nand++;if(t->ipc_inflight)n_rb_ipc++;
-    if(disc||nand||t->ipc_inflight){static int nl;if(nl++<40){fprintf(o,"frame %d: rollback %d frames across %d disc reads, %d NAND requests, %u IPC replies in flight at target\n",fm,d,disc,nand,t->ipc_inflight);fflush(o);}}
-    memcpy(Hc,Hring[T%R],NP*8);tot=totring[T%R];
-    if(verifyload){uint64_t*X=malloc(NP*8);full_hash(X);int bad=0;for(uint32_t i=0;i<NP;i++)if(X[i]!=Hc[i]){if(bad<16)fprintf(o,"frame %d: after load to %d page %08X differs from the recorded state\n",fm,T,paddr(i));bad++;Hc[i]=X[i];}
-     if(bad){n_verify_bad+=bad;tot=0;for(uint32_t i=0;i<NP;i++)tot+=pmix(i,Hc[i]);fflush(o);}free(X);}
-    rb_from=fm;rb_to=T;rb_depth=d;rb_bad=0;resim_left=d;fm=T+1;t_last=0;
-    if(n_rb%200==0)write_cost();
-    return;}}}
+ if(was_new&&!nporder&&rollback(mode,sub,0))return;
  if(was_new&&n_frames%300==0){write_cost();fprintf(o,"frame %d: mode %d sub %d vi %llu, %llu rollbacks, %llu mismatches\n",fm,(int)mode,(int)sub,(unsigned long long)ds.vi_no,(unsigned long long)n_rb,(unsigned long long)n_mis);fflush(o);}
  t_last=now_ms();fm++;}
