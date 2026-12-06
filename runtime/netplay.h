@@ -47,6 +47,15 @@
      snapshots). GGPO re-saves those frames before it could load them, so this matches its usage.
    - The session fiber must never return: when the session ends, call tvc_np_detach() (the guest then runs on its own).
 
+   Rollback hazards found with this seam (keep in mind when touching the runtime):
+   - Every host write into guest RAM must mark ALL its pages dirty (dirty_range in ppc.h; DIRTYN only marks the first
+     and last page). A page written without it is not recorded by state_save; the next load reverts it to an older
+     image while the other machine keeps the write (found as a VS-fight desync after the first rollback: disc data
+     streamed into a MEM2 heap block, fixed in ios.c).
+   - Host-side statics the guest can observe must be in a *_state_blobs() list (state.c ext_blobs).
+   - The checkpoint hash covers raw RAM, so render-only bytes that legitimately differ after a skip-draw resim would
+     show as mismatches; exclude them from the Peers scope if skip-draw ever leaves RAM different.
+
    ==== 3. The test session (netplay.c) ========================================================================
    A minimal UDP peer-to-peer session written against the seam, standing in for Ember's helper + GGPO: input delay,
    prediction (repeat last input), rollback on misprediction, redundant input sending, time sync, checksum exchange.
