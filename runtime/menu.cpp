@@ -356,10 +356,12 @@ static const wchar_t* help_of(int id) {
         L"Vulkan: más rápido y gasta menos GPU (recomendado). DirectX 11 y OpenGL: alternativas si Vulkan da problemas. Requiere reiniciar."};
     return H[id];
 }
-extern "C" int menu_open(void) { return mOpen; }
+extern "C" int lobby_is_open(void); extern "C" void lobby_open(void); extern "C" int g_net; extern "C" void lobby_nav(int vk); extern "C" const uint32_t* lobby_frame(int, int, int*, int*, int*, int*);
+extern "C" int menu_open(void) { return mOpen || lobby_is_open(); }
 extern "C" void menu_set_gpu(const char* s) { MultiByteToWideChar(CP_UTF8, 0, s, -1, gpu, 128); wchar_t* p = wcschr(gpu, L'/'); if (p) *p = 0; }
 static void toggle() { snap(); mOpen = !mOpen; InterlockedExchange(&mDirty, 1); }
 static void nav(int vk) {
+    if (lobby_is_open() && !mOpen) { lobby_nav(vk); return; }
     const int id = kOrder[mSel];
     switch (vk) {
     case VK_UP: mSel = (mSel - 1 + kCount) % kCount; break;
@@ -377,7 +379,8 @@ static void nav(int vk) {
 // keyboard (window thread). Returns 1 if the key was used by the menu.
 extern "C" int menu_key(int vk) {
     if (vk == VK_F1) { toggle(); return 1; }
-    if (!mOpen) return 0;
+    if (vk == VK_F2 && !mOpen) { if (!g_net) lobby_open(); return 1; }
+    if (!mOpen && !lobby_is_open()) return 0;
     nav(vk); return 1;
 }
 // controller: Back/View toggles; while open the d-pad / stick, A, B, LB/RB drive the menu
@@ -394,7 +397,7 @@ static void poll_pad() {
     if (any != padSeen) { padSeen = any; InterlockedExchange(&mDirty, 1); }
     const WORD dn = b & ~prev; prev = b;
     if (dn & 0x20) { toggle(); return; }
-    if (!mOpen) return;
+    if (!mOpen && !lobby_is_open()) return;
     if (b & 0xF) { if (dn & 0xF) { held = GetTickCount(); rep = 0; } else if (GetTickCount() - held > 400 + 90u * rep) { ++rep; const WORD r = b & 0xF; if (r & 1) nav(VK_UP); else if (r & 2) nav(VK_DOWN); else if (r & 4) nav(VK_LEFT); else nav(VK_RIGHT); } }
     if (dn & 1) nav(VK_UP); if (dn & 2) nav(VK_DOWN); if (dn & 4) nav(VK_LEFT); if (dn & 8) nav(VK_RIGHT);
     if (dn & 0x1000) nav(VK_RETURN); if (dn & 0x2000) nav(VK_ESCAPE); if (dn & 0x100) nav('Q'); if (dn & 0x200) nav('E');
@@ -404,7 +407,7 @@ extern "C" const uint32_t* menu_frame(int winw, int winh, int* pw, int* ph, int*
     { static bool t0; if (!t0) { t0 = true; if (const char* e = getenv("TVC_MENU")) { mSel = std::clamp(atoi(e) - 1, 0, kCount - 1); toggle(); } } }
     { static DWORD t1 = GetTickCount(); const char* e = getenv("TVC_MENUCLOSE"); if (e && mOpen && GetTickCount() - t1 > (DWORD)atoi(e)) { mOpen = 0; } }
     poll_pad();
-    if (!mOpen) return nullptr;
+    if (!mOpen) return lobby_frame(winw, winh, pw, ph, px, py);
     int h = std::min(int(winh * 0.86f), int(winw * 0.92f / 1.5f)), w = int(h * 1.5f);
     *pw = w; *ph = h; *px = (winw - w) / 2; *py = (winh - h) / 2;
     static int lw, lh; static uint32_t* buf;

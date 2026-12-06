@@ -89,7 +89,37 @@ static int glyph_swap_(int w,int h,int fmt,const uint32_t*px,uint32_t*tex){if(fm
  for(int i=0;i<cw*ch;i++)if(m[i]>=0){int g=m[i],ox=(i%cw)*24*sc,oy=(i/cw)*24*sc,gx=(g%7)*S,gy=(g/7)*S,D=24*sc;
   for(int y=0;y<D;y++)for(int x=0;x<D;x++)o[(size_t)(oy+y)*W+ox+x]=g_hd[(gy+y*S/D)*(7*S)+gx+x*S/D];}
  *tex=rb->tex_alloc(*tex,W,H,mipn(W,H),0);rb->tex_upload(*tex,0,W,H,o,0,0);rb->tex_mips(*tex);free(o);free(m);return 1;}
-int hires_apply(const uint8_t*s,int w,int h,int fmt,int nl,int tlo,int tlf,const uint32_t*rgba,uint32_t*tex){(void)tlf;
+
+/* ---- main menu: the "Nintendo Wi-Fi Connection" label becomes "ONLINE ROLLBACK", built at run time from letters of the
+   game's own menu labels (SHOP, OPTIONS, GALLERY, TIME ATTACK, VERSUS, ARCADE; B is made from P). Nothing is shipped. ---- */
+enum{LS_SHOP,LS_OPT,LS_GAL,LS_TIME,LS_VER,LS_ARC,LS_N};
+static const uint64_t LBL_SRC[LS_N]={0x0cbb3b694168627full,0x6abfcecc4a353217ull,0x8ffad430060af502ull,0xaa856a97e4dbe5bbull,0xb3520426c789894full,0xc0d8778cb9bc38b3ull};
+#define LBL_WFC 0x600632f877af0dc2ull
+static uint32_t*lsrc[LS_N];static uint32_t wfc_id;static int wfc_pending;uint32_t g_wfc_tex;   /* texture id of the (renamed) label: drawn = cursor on it */
+typedef struct{char c;int src,x0,x1;}LG;
+static const LG LGS[]={{'O',LS_SHOP,230,324},{'N',LS_OPT,318,396},{'L',LS_GAL,198,268},{'I',LS_TIME,57,87},{'E',LS_VER,85,162},{'R',LS_VER,158,241},
+ {'A',LS_ARC,8,92},{'C',LS_ARC,166,242},{'K',LS_TIME,401,456},{'P',LS_SHOP,338,432}};
+static uint32_t blend(uint32_t d,uint32_t s){uint32_t a=s>>24;if(a==255)return s;if(!a)return d;uint32_t r=0;for(int k=0;k<32;k+=8){uint32_t sv=(s>>k)&255,dv=(d>>k)&255;r|=((sv*a+dv*(255-a))/255)<<k;}
+ uint32_t da=d>>24,oa=a+da*(255-a)/255;return (r&0x00FFFFFF)|(oa<<24);}
+/* glyph c into g (w x 128), returns width */
+static int lbl_glyph(char c,uint32_t*g){if(c=='B'){static uint32_t p[128*128];int w=lbl_glyph('P',p);memset(g,0,(size_t)w*128*4);
+  for(int y=10;y<68;y++){int sy=10+(y-10)*60/58;for(int x=0;x<w;x++)g[y*w+x]=p[sy*w+x];}
+  for(int y=64;y<124;y++){int sy=10+(y-64);for(int x=0;x<w;x++){uint32_t v=p[sy*w+x];if((v>>24)>(g[y*w+x]>>24))g[y*w+x]=v;}}return w;}
+ for(size_t i=0;i<sizeof LGS/sizeof*LGS;i++)if(LGS[i].c==c){const uint32_t*sp=lsrc[LGS[i].src];int w=LGS[i].x1-LGS[i].x0;for(int y=0;y<128;y++)memcpy(g+y*w,sp+y*512+LGS[i].x0,(size_t)w*4);return w;}return 0;}
+static void lbl_line(const char*word,uint32_t*out,int ox,int oy,int ow,int oh){static uint32_t ln[128*1400],g[128*128];int W=0;
+ for(const char*c=word;*c;c++)W+=lbl_glyph(*c,g)-3;W+=3;memset(ln,0,(size_t)W*128*4);int x=0;
+ for(const char*c=word;*c;c++){int w=lbl_glyph(*c,g);for(int y=0;y<128;y++)for(int i=0;i<w;i++){uint32_t v=g[y*w+i];if(v>>24)ln[y*W+x+i]=blend(ln[y*W+x+i],v);}x+=w-3;}
+ for(int y=0;y<oh;y++)for(int i=0;i<ow;i++){uint32_t v=ln[(y*128/oh)*W+i*W/ow];uint32_t*d=&out[(oy+y)*512+ox+i];*d=blend(*d,v);}}
+static void lbl_upload(void){static uint32_t o[512*128];memset(o,0,sizeof o);lbl_line("ONLINE",o,10,0,300,64);lbl_line("ROLLBACK",o,30,62,470,64);
+ *(&wfc_id)=rb->tex_alloc(wfc_id,512,128,1,0);rb->tex_upload(wfc_id,0,512,128,o,0,0);wfc_pending=0;g_wfc_tex=wfc_id;}
+static int lbl_hook(const uint8_t*s,int w,int h,int fmt,const uint32_t*rgba,uint32_t*tex){if(*tex&&*tex==wfc_id&&!(fmt==14&&w==512&&h==128)){wfc_id=0;g_wfc_tex=0;}
+ if(fmt!=14||w!=512||h!=128)return 0;static int off=-1;if(off<0)off=getenv("TVC_NOLABEL")!=0;if(off)return 0;uint64_t th=xxh64(s,tex_size(w,h,fmt),0);
+ for(int i=0;i<LS_N;i++)if(th==LBL_SRC[i]){if(!lsrc[i])lsrc[i]=malloc(512*128*4);memcpy(lsrc[i],rgba,512*128*4);int all=1;for(int k=0;k<LS_N;k++)all&=lsrc[k]!=0;if(all&&wfc_pending)lbl_upload();return 0;}
+ if(th!=LBL_WFC){if(*tex==wfc_id){wfc_id=0;g_wfc_tex=0;}return 0;}
+ wfc_id=*tex;int all=1;for(int k=0;k<LS_N;k++)all&=lsrc[k]!=0;
+ if(all){lbl_upload();*tex=wfc_id;return 1;}
+ wfc_id=*tex=rb->tex_alloc(*tex,512,128,1,0);rb->tex_upload(*tex,0,512,128,rgba,0,0);g_wfc_tex=wfc_id;wfc_pending=1;return 1;}   /* original until all letters are loaded */
+int hires_apply(const uint8_t*s,int w,int h,int fmt,int nl,int tlo,int tlf,const uint32_t*rgba,uint32_t*tex){(void)tlf;if(lbl_hook(s,w,h,fmt,rgba,tex))return 1;
  if(glyph_swap(w,h,fmt,rgba,tex))return 1;
  if(fmt==14&&w==32&&h==16){static int on=-1;if(on<0)on=getenv("TVC_LILITH")!=0;if(on&&xxh64(s,tex_size(w,h,fmt),0)==0x1ea22e5c4982441eull){extern volatile int g_autolog;if(!g_autolog){g_autolog=1;fprintf(stderr,"[lilith] face texture loaded\n");}}}
  if(!hn&&!cfg_dumptex)return 0;char nm[160];mkname(nm,sizeof nm,s,w,h,fmt,nl,tlo);

@@ -69,6 +69,9 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);i
   while(ip&&*ip&&left<=0){left=atoi(ip);while(*ip&&*ip!=':')ip++;if(*ip)ip++;cur=0;while(*ip&&*ip!=','){const char*m="LRDUZ..*ABXYS",*f=strchr(m,*ip);if(f&&*f!='.')cur|=1<<(f-m);ip++;}if(*ip)ip++;if(getenv("TVC_INLOG")){extern uint32_t g_frames;fprintf(stderr,"[in] f=%u k=%X n=%d\n",g_frames,cur,left);}}
   if(left>0){left--;{uint32_t c2=cur&~0x80u;int ph=++phs[ch];if(!(cur&0x80)||ph%20<5)k|=c2;}if((k&1))g.lx=-32000;if((k&2))g.lx=32000;if((k&8))g.ly=32000;if((k&4))g.ly=-32000;}ips[ch]=ip;lefts[ch]=left;curs[ch]=cur;noscr:;}
  }
+ /* main menu, cursor on "Nintendo Wi-Fi Connection" (now ONLINE ROLLBACK), A pressed: open the online lobby instead */
+ if(ch==0){static int pa;int a=(k&0x100)!=0;extern uint32_t g_wfc_seen,g_frames;extern int g_net;
+  if(a&&!pa&&!g_net&&g_wfc_seen&&g_frames-g_wfc_seen<4&&ld32(0x80428F18u)==2){void lobby_open(void);int menu_open(void);if(!menu_open())lobby_open();}pa=a;}
  {int menu_open(void);if(menu_open()){k=0;memset(&g,0,sizeof g);}}
  *h=(k<<16)|0x00800000u|((uint32_t)s8(g.lx)<<8)|s8(g.ly);
  *l=((uint32_t)s8(g.rx)<<24)|((uint32_t)s8(g.ry)<<16)|((uint32_t)g.lt<<8)|g.rt;}
@@ -109,7 +112,8 @@ static uint32_t si_r_(uint32_t r){r&=0xFF;
    static int det=-1,hn=-1;if(det<0){det=getenv("TVC_DET")!=0;const char*e=getenv("TVC_HASH");hn=e?atoi(e):0;}
    {extern int g_net;if(g_net){uint32_t h,l;pad_state(0,&h,&l);uint64_t a,b;void net_frame(uint32_t,uint64_t,uint64_t*,uint64_t*);net_frame(g_gframe,(uint64_t)h<<32|l,&a,&b);inh[0]=(uint32_t)(a>>32);inl[0]=(uint32_t)a;inh[1]=(uint32_t)(b>>32);inl[1]=(uint32_t)b;}
    else if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}}
-   {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}if(da>0&&(int)g_gframe==da){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
+   {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}static int dv=-2,ddone;if(dv==-2){const char*e=getenv("TVC_DUMPVI");dv=e?atoi(e):-1;}extern uint32_t g_frames;
+    if((da>0&&(int)g_gframe==da)||(dv>0&&!ddone&&(int)g_frames>=dv&&(ddone=1))){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}f=fopen("memdump2.bin","wb");if(f){fwrite(MP(0x90000000u),1,64u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
    {static int dp=-1;static uint8_t*cp;if(dp<0)dp=getenv("TVC_DIRTY")!=0;   /* measure: 4 KB pages changed in one frame (MEM1+MEM2), every 120 frames */
     if(dp&&g_gframe%120==0){if(!cp)cp=malloc(88u<<20);memcpy(cp,MP(0x80000000u),24u<<20);memcpy(cp+(24u<<20),MP(0x90000000u),64u<<20);}
     if(dp&&g_gframe%120==1&&cp){int n1=0,n2=0;for(uint32_t o=0;o<(24u<<20);o+=4096)n1+=memcmp(cp+o,MP(0x80000000u+o),4096)!=0;for(uint32_t o=0;o<(64u<<20);o+=4096)n2+=memcmp(cp+(24u<<20)+o,MP(0x90000000u+o),4096)!=0;
