@@ -26,3 +26,7 @@ typedef struct{uint64_t vt,next_vi,next_ms,vi_no;uint32_t acc,ms_acc;}DetState;
 void det_state_get(DetState*s);
 void det_state_set(const DetState*s);
 int det_nolive(void);                    /* TVC_DETNOLIVE: ignore real pads/keyboard (for reproducible tests) */
+/* netplay support */
+extern int g_det_script_direct;          /* 1 (default): TVC_DETINPUT/TVC_DETINPUT2 drive the pads directly; netplay sets 0 */
+int det_script_hi(int port,uint32_t*hi);  /* scripted pad word for the current virtual VI (0 if no script for that port) */
+void det_pace_reset(void);               /* rebase the 60 Hz pacer after a netplay wait/stall */

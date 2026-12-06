@@ -57,7 +57,7 @@ static int es_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){(void)
  uint32_t o=nio?V(ld32(vec+8*nin)):0;
  switch(cmd){
  case 0x20:if(o){st32(o,0x00010000);st32(o+4,0x53544B50);}return 0;             /* GetTitleID */
- case 0x1D:if(o)strcpy((char*)MP(o),"/title/00010000/53544b50/data");return 0;  /* GetDataDir */
+ case 0x1D:if(o){dirty_range(o,64);}if(o)strcpy((char*)MP(o),"/title/00010000/53544b50/data");return 0;  /* GetDataDir */
  }
  fprintf(stderr,"[es] ioctlv %02X in=%u io=%u\n",cmd,nin,nio);return 0;}
 #include <windows.h>
@@ -80,7 +80,7 @@ static int fs_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){char h
  if(cmd==0x04){hpath(hp,(const char*)MP(v0));strcat(hp,"/*");WIN32_FIND_DATAA fd;HANDLE h=FindFirstFileA(hp,&fd);uint32_t n=0,max=nin>1?ld32(V(ld32(vec+8))):0;
   uint32_t names=nin>1?V(ld32(vec+8*nin)):0,cnt=V(ld32(vec+8*(nin+nio-1)));char*o=names?(char*)MP(names):0;
   if(h==INVALID_HANDLE_VALUE)return -106;
-  do{if(!strcmp(fd.cFileName,".")||!strcmp(fd.cFileName,".."))continue;if(o&&n<max){size_t l=strlen(fd.cFileName);memcpy(o,fd.cFileName,l+1);o+=l+1;}n++;}while(FindNextFileA(h,&fd));
+  do{if(!strcmp(fd.cFileName,".")||!strcmp(fd.cFileName,".."))continue;if(o&&n<max){size_t l=strlen(fd.cFileName);dirty_range(names+(uint32_t)(o-(char*)MP(names)),(uint32_t)l+1);memcpy(o,fd.cFileName,l+1);o+=l+1;}n++;}while(FindNextFileA(h,&fd));
   FindClose(h);st32(cnt,o?(n<max?n:max):n);return 0;}
  if(getenv("TVC_FSLOG"))fprintf(stderr,"[fs] ioctlv %X\n",cmd);
  if(cmd==0x0C){if(nio>=2){st32(V(ld32(vec+8*nin)),16);st32(V(ld32(vec+8*nin+8)),4);}return 0;}
