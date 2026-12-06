@@ -65,6 +65,43 @@ git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIR
 ```
 El instalador se genera con `tools/pack_installer.sh <carpeta herramientas> <salida.exe>`.
 
+### Compilación optimizada (opcional: PGO, LTO, -march)
+
+`CMakeLists.txt` tiene tres opciones; sin ellas la compilación es la de siempre (ni `build.bat` ni el instalador las usan):
+
+| Opción | Valores |
+|---|---|
+| `TVC_PGO` | `OFF` (por defecto), `gen` (exe instrumentado que graba un perfil) o la ruta de un `.profdata` |
+| `TVC_LTO` | `OFF` (por defecto), `thin` o `full` |
+| `TVC_MARCH` | vacío (por defecto, x86-64 genérico) o un valor de `-march`, p. ej. `x86-64-v3` (no arranca en CPUs más antiguas) |
+
+**Online:** los dos jugadores tienen que usar exes compilados con el mismo `TVC_MARCH` (lo más sencillo: los dos sin él).
+Con otro `-march` el compilador usa otras instrucciones y los cálculos de coma flotante pueden dar resultados distintos:
+la partida online se desincroniza aunque la conexión acepte a los dos jugadores.
+
+El repositorio no incluye ningún perfil PGO: depende del código generado a partir de tu disco (región y versión de
+`tools/emit.py`) y del compilador. Para grabar uno, tras generar `gen\` (`tools\emit.py` + `tools\postpatch.py`):
+1. Compila el exe instrumentado:
+   ```
+   cmake -S . -B build-pgogen -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTVC_PGO=gen
+   cmake --build build-pgogen
+   ```
+2. Copia `build-pgogen\tvc.exe` a una carpeta de juego y juega: arranque → menús → Versus → selección de personajes →
+   un combate de un par de minutos. El exe instrumentado reescribe `tvc-<pid>.profraw` cada 5 s junto al exe. También
+   sirve la entrada automática con `TVC_INPUT` / `TVC_INPUT2` (formato `pulsaciones:teclas,...`, ver `runtime/si.c`).
+3. Une los perfiles (`llvm-profdata` viene con llvm-mingw): `llvm-profdata merge -o pgo\tvc.profdata tvc-*.profraw`
+4. Compila con el perfil (en PowerShell el argumento `-D` necesita las comillas):
+   ```
+   cmake -S . -B build-pgo -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ "-DTVC_PGO=pgo/tvc.profdata" -DTVC_LTO=thin
+   cmake --build build-pgo
+   ```
+Vuelve a grabar el perfil si cambias de región, de compilador o de versión del port (si no, clang avisa de que no
+coincide y lo aprovecha poco). `pgo/` y los `.profraw` están en `.gitignore`.
+
+*Optional build options: `TVC_PGO` (`gen` or a `.profdata` path), `TVC_LTO` (`thin`/`full`), `TVC_MARCH`. No PGO profile
+is shipped; record one with a `TVC_PGO=gen` build (steps above). For online play both players must use the same
+`TVC_MARCH`, since float results can differ between `-march` levels.*
+
 ## Controles
 
 | Acción | PlayStation | Xbox | Switch Pro | Teclado J1 |
