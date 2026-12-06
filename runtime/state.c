@@ -1,0 +1,136 @@
+/* Rollback save/load state (see state.h). */
+#include "ppc.h"
+#include "state.h"
+#include "det.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <windows.h>
+
+uint8_t g_dirty[0x20000];
+
+/* tracked physical page ranges: MEM1 phys 0x00000000-0x01800000, MEM2 phys 0x10000000-0x14000000 */
+#define PG 4096u
+#define M1_PAGES (0x01800000u/PG)
+#define M2_FIRST (0x10000000u/PG)
+#define M2_PAGES (0x04000000u/PG)
+static uint8_t*host_page(uint32_t p){return p<M1_PAGES?MP(0x80000000u+p*PG):MP(0x90000000u+(p-M2_FIRST)*PG);}
+static uint8_t*shadow1,*shadow2;
+static uint8_t*shadow_page(uint32_t p){return p<M1_PAGES?shadow1+(size_t)p*PG:shadow2+(size_t)(p-M2_FIRST)*PG;}
+#define FOR_PAGES(p) for(uint32_t p=0,_e=M1_PAGES;p<M2_FIRST+M2_PAGES;p=(++p==_e&&p<M2_FIRST)?(p=M2_FIRST):p)
+
+/* ---- growable byte buffer ---- */
+typedef struct{uint8_t*d;size_t n,cap;}Buf;
+static void*bput(Buf*b,const void*s,size_t n){if(b->n+n>b->cap){size_t c=b->cap?b->cap:65536;while(c<b->n+n)c*=2;b->d=realloc(b->d,c);b->cap=c;}
+ void*o=b->d+b->n;if(s)memcpy(o,s,n);b->n+=n;return o;}
+
+typedef struct{int id,cur;Buf undo;Buf misc;uint32_t nundo,stackbytes;}Slot;
+static Slot slots[STATE_SLOTS];static int s_head=-1,s_count,s_nextid;   /* s_head = newest */
+static int inited;
+
+/* ---- external runtime state (os.c / runtime.c accessors) ---- */
+int os_nth(void);int os_cur(void);void*os_fiber(int i);Ctx*os_fiber_ctx(int i);void os_state_blobs(void(*cb)(void*,size_t));uint32_t*rt_spr_regs(void);
+
+/* Win32 FIBER layout (x64, undocumented but stable since Vista): +0x10 StackBase, +0x18 StackLimit, +0x20 DeallocationStack,
+   +0x30 CONTEXT. Verified at runtime; fiber host restore is disabled if the check fails. */
+#define F_BASE 0x10
+#define F_LIMIT 0x18
+#define F_CTX 0x30
+#define F_END (F_CTX+sizeof(CONTEXT))
+static int fiber_ok=-1;
+static int check_fiber_layout(void){uint8_t*f=(uint8_t*)GetCurrentFiber();NT_TIB*t=(NT_TIB*)NtCurrentTeb();
+ if(*(void**)(f+F_BASE)!=t->StackBase){fprintf(stderr,"[state] FIBER layout check failed (StackBase)\n");return 0;}
+ int n=os_nth(),cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*g=os_fiber(i);if(!g)continue;
+  uint64_t base=*(uint64_t*)(g+F_BASE),lim=*(uint64_t*)(g+F_LIMIT),rsp=((CONTEXT*)(g+F_CTX))->Rsp;
+  if(!(lim<=rsp&&rsp<base)){fprintf(stderr,"[state] FIBER layout check failed: fiber %d rsp=%llx not in [%llx,%llx)\n",i,(unsigned long long)rsp,(unsigned long long)lim,(unsigned long long)base);return 0;}}
+ fprintf(stderr,"[state] FIBER layout ok (%d fibers, current %d)\n",n,cur);return 1;}
+
+/* misc state: serialize in a fixed order; load replays the same order */
+static Buf*mb;static uint8_t*mp_;
+static void cb_save(void*p,size_t n){bput(mb,p,n);}
+static void cb_load(void*p,size_t n){memcpy(p,mp_,n);mp_+=n;}
+void hw_state_blobs(void(*cb)(void*,size_t));void si_state_blobs(void(*cb)(void*,size_t));void gx_state_blobs(void(*cb)(void*,size_t),int load);void render_state_blobs(void(*cb)(void*,size_t));
+extern volatile uint64_t g_vi_tb;extern volatile uint32_t g_vi_cnt;extern volatile int g_irq;
+static void ext_blobs(void(*cb)(void*,size_t),int load){os_state_blobs(cb);hw_state_blobs(cb);si_state_blobs(cb);gx_state_blobs(cb,load);render_state_blobs(cb);
+ cb((void*)&g_vi_tb,8);cb((void*)&g_vi_cnt,4);cb((void*)&g_irq,sizeof g_irq);
+ DetState d;if(!load)det_state_get(&d);cb(&d,sizeof d);if(load)det_state_set(&d);}
+static uint32_t misc_save(Buf*b){mb=b;b->n=0;uint32_t stk=0;
+ ext_blobs(cb_save,0);
+ int n=os_nth();bput(b,&n,sizeof n);
+ for(int i=0;i<n;i++){Ctx*c=os_fiber_ctx(i);if(c)bput(b,c,sizeof(Ctx));}
+ bput(b,rt_spr_regs(),1024*4);
+ bput(b,MP(0xCC000000u),0x10000);bput(b,MP(0xCD000000u),0x10000);   /* hw register backing (PI/VI/DSP/SI/EXI/IPC...) */
+ bput(b,MP(0xE0000000u),0x4000);                                      /* locked cache */
+ if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
+  uint64_t base=*(uint64_t*)(f+F_BASE),lim=*(uint64_t*)(f+F_LIMIT);uint64_t len=base-lim;
+  bput(b,&lim,8);bput(b,&len,8);bput(b,f+F_BASE,F_END-F_BASE);bput(b,(void*)lim,len);stk+=(uint32_t)len;}}
+ return stk;}
+static void misc_load(Buf*b){mp_=b->d;
+ ext_blobs(cb_load,1);
+ int n;memcpy(&n,mp_,sizeof n);mp_+=sizeof n;
+ for(int i=0;i<n;i++){Ctx*c=os_fiber_ctx(i);if(c){memcpy(c,mp_,sizeof(Ctx));mp_+=sizeof(Ctx);}}
+ memcpy(rt_spr_regs(),mp_,1024*4);mp_+=1024*4;
+ memcpy(MP(0xCC000000u),mp_,0x10000);mp_+=0x10000;memcpy(MP(0xCD000000u),mp_,0x10000);mp_+=0x10000;
+ memcpy(MP(0xE0000000u),mp_,0x4000);mp_+=0x4000;
+ if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
+  uint64_t lim,len;memcpy(&lim,mp_,8);memcpy(&len,mp_+8,8);mp_+=16;memcpy(f+F_BASE,mp_,F_END-F_BASE);mp_+=F_END-F_BASE;
+  memcpy((void*)lim,mp_,len);mp_+=len;}}}
+
+static void init(void){
+ shadow1=VirtualAlloc(0,0x01800000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);shadow2=VirtualAlloc(0,0x04000000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+ if(!shadow1||!shadow2){fprintf(stderr,"[state] shadow alloc failed\n");exit(1);}
+ memcpy(shadow1,MP(0x80000000u),0x01800000);memcpy(shadow2,MP(0x90000000u),0x04000000);memset(g_dirty,0,sizeof g_dirty);
+ if(fiber_ok<0)fiber_ok=check_fiber_layout();inited=1;}
+
+static uint32_t last_dirty;
+int state_save(void){if(!inited)init();
+ int k=(s_head+1)%STATE_SLOTS;Slot*s=&slots[k];s->undo.n=0;s->nundo=0;
+ uint32_t nd=0;
+ FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;nd++;uint8_t*h=host_page(p),*sh=shadow_page(p);
+  if(!memcmp(h,sh,PG))continue;                      /* written but unchanged: no undo needed */
+  bput(&s->undo,&p,4);bput(&s->undo,sh,PG);memcpy(sh,h,PG);s->nundo++;}
+ last_dirty=nd;
+ s->stackbytes=misc_save(&s->misc);s->cur=os_cur();s->id=s_nextid++;
+ s_head=k;if(s_count<STATE_SLOTS)s_count++;return s->id;}
+
+int state_load(int id){if(!inited||!s_count)return -1;
+ int newest=slots[s_head].id;if(id>newest||id<=newest-s_count)return -1;
+ int k=(s_head-(newest-id)+STATE_SLOTS)%STATE_SLOTS;if(slots[k].cur!=os_cur())return -2;
+ /* 1: pages written since the newest save -> back to the newest save (shadow) */
+ FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;memcpy(host_page(p),shadow_page(p),PG);}
+ /* 2: unwind undo records newest .. k+1 */
+ while(slots[s_head].id>id){Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
+  for(uint32_t i=0;i<s->nundo;i++){uint32_t p;memcpy(&p,q,4);q+=4;memcpy(host_page(p),q,PG);memcpy(shadow_page(p),q,PG);q+=PG;}
+  s_head=(s_head-1+STATE_SLOTS)%STATE_SLOTS;s_count--;}
+ misc_load(&slots[k].misc);
+ return 0;}
+
+/* ---------------- self-test / measurement ---------------- */
+static uint64_t hpage(const uint8_t*p){uint64_t h=0xcbf29ce484222325ull;const uint64_t*w=(const uint64_t*)p;for(unsigned i=0;i<PG/8;i++){h^=w[i];h*=0x100000001b3ull;h^=h>>29;}return h;}
+static uint64_t*phash(uint64_t*out){FOR_PAGES(p)out[p<M1_PAGES?p:M1_PAGES+(p-M2_FIRST)]=hpage(host_page(p));return out;}
+static uint64_t hall(const uint64_t*ph){uint64_t h=0;for(uint32_t i=0;i<M1_PAGES+M2_PAGES;i++)h=(h^ph[i])*0x9E3779B97F4A7C15ull;return h;}
+static uint32_t pidx_addr(uint32_t i){return i<M1_PAGES?0x80000000u+i*PG:0x90000000u+(i-M1_PAGES)*PG;}
+static double now_ms(void){LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);return q.QuadPart*1000.0/f.QuadPart;}
+
+void state_frame_top(Ctx*c){(void)c;
+ static int on=-1,N,K;if(on<0){on=getenv("TVC_STATETEST")?1:getenv("TVC_STATEPROF")?2:0;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):30;if(K>=STATE_SLOTS)K=STATE_SLOTS-2;}
+ if(!on||ld32(0x80478594u)!=2)return;
+ static int fm,phase,id0;static uint64_t h0,*A,*B,*T;static FILE*o;
+ static double sv_sum,sv_max,ld_ms;static uint64_t dp_sum,up_sum,misc_sum;static uint32_t dp_max,up_max,nsv,stk;
+ if(!o){o=fopen("statetest.txt","w");A=malloc(8*(M1_PAGES+M2_PAGES));B=malloc(8*(M1_PAGES+M2_PAGES));T=malloc(8*(M1_PAGES+M2_PAGES));}
+ if(on==1&&phase==1&&fm==N+K){
+  phash(A);uint64_t hA=hall(A);double t0=now_ms();int r=state_load(id0);ld_ms=now_ms()-t0;uint64_t hL=hall(phash(T));
+  fprintf(o,"pass1 end (frame %d): hash %016llx\nload(id %d -> %d frames back): ret %d, %.2f ms; hash after load %016llx vs at save %016llx -> %s\n",
+   fm,(unsigned long long)hA,id0,K,r,ld_ms,(unsigned long long)hL,(unsigned long long)h0,hL==h0?"MATCH (memory restore exact)":"MISMATCH");
+  if(hL!=h0){int nd=0;fprintf(o,"  pages differing from save-time hash:");for(uint32_t i=0;i<M1_PAGES+M2_PAGES&&nd<40;i++)if(T[i]!=B[i]){fprintf(o," %08X",pidx_addr(i));nd++;}fprintf(o,"\n");}
+  fflush(o);fm=N;phase=2;}
+ else if(on==1&&phase==2&&fm==N+K){
+  phash(B);uint32_t nd=0;for(uint32_t i=0;i<M1_PAGES+M2_PAGES;i++)nd+=A[i]!=B[i];
+  fprintf(o,"pass2 end: hash %016llx -> %s; %u pages differ between pass1 and pass2\n",(unsigned long long)hall(B),nd?"DIVERGED":"IDENTICAL (deterministic replay)",nd);
+  if(nd){int k=0;fprintf(o,"  first differing pages:");for(uint32_t i=0;i<M1_PAGES+M2_PAGES&&k<60;i++)if(A[i]!=B[i]){fprintf(o," %08X",pidx_addr(i));k++;}fprintf(o,"\n");}
+  fflush(o);phase=3;}
+ double t0=now_ms();int id=state_save();double dt=now_ms()-t0;
+ {int k=s_head;Slot*s=&slots[k];nsv++;sv_sum+=dt;if(dt>sv_max)sv_max=dt;dp_sum+=last_dirty;if(last_dirty>dp_max)dp_max=last_dirty;up_sum+=s->nundo;if(s->nundo>up_max)up_max=s->nundo;misc_sum+=s->misc.n;stk=s->stackbytes;}
+ if(on==1&&phase==0&&fm==N){id0=id;phase=1;phash(B);h0=hall(B);fprintf(o,"save at fight frame %d: id %d, hash %016llx\n",fm,id0,(unsigned long long)h0);fflush(o);}
+ if(nsv%300==0){fprintf(o,"[%u saves] dirty pages/frame avg %.1f max %u (changed avg %.1f max %u) = avg %.0f KB; save avg %.3f ms max %.3f ms; misc %.0f KB/save (fiber stacks %u KB)\n",
+  nsv,(double)dp_sum/nsv,dp_max,(double)up_sum/nsv,up_max,(double)up_sum/nsv*4,sv_sum/nsv,sv_max,(double)misc_sum/nsv/1024,stk/1024);fflush(o);}
+ fm++;}

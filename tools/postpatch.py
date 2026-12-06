@@ -9,5 +9,19 @@ for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
     for a in STUB:s=body_re(a).sub('void f_%s(Ctx*c){}'%a,s)
     for a,h in HLE.items():s=body_re(a).sub('void %s(Ctx*c);\nvoid f_%s(Ctx*c){%s(c);}'%(h,a,h),s)
     k='if(c->cr[2]){POLL;goto L_8024A520;}'
-    if k in s:s='void rt_idle(void);\n'+s.replace(k,'if(c->cr[2]){if(!g_irq)rt_idle();POLL;goto L_8024A520;}')
+    idle_old='if(c->cr[2]){if(!g_irq)rt_idle();POLL;goto L_8024A520;}'
+    idle_new='if(c->cr[2]){if(!g_irq||g_det)rt_idle();POLL;goto L_8024A520;}'   # det mode keeps g_irq set, so it idles explicitly
+    if k in s:s='void rt_idle(void);extern int g_det;\n'+s.replace(k,idle_new)
+    elif idle_old in s:s=s.replace(idle_old,idle_new).replace('void rt_idle(void);\n','void rt_idle(void);extern int g_det;\n',1)
+    # frame hook at the top of the scene runner's per-frame loop (f_80074524, PAL 80074EE0): det.c rt_frame_top
+    if 'void f_80074524(Ctx*c){' in s and 'L_80074EE0:\nrt_frame_top(c);' not in s:
+        s=s.replace('L_80074EE0:\n','L_80074EE0:\nrt_frame_top(c);\n',1).replace('#include "ppc.h"\n','#include "ppc.h"\nvoid rt_frame_top(Ctx*);\n',1)
+    if os.environ.get('TVC_FRAMEPROF_BUILD'):  # RE aid: wrap direct calls in the scene runner's per-frame loop (80074EE0..800751E0)
+        def wrap(m):
+            lr,f=m.group(1),m.group(2)
+            if not 0x80074EE0<=int(lr,16)-4<0x800751E0:return m.group(0)
+            return 'c->lr=0x%su;rt_prof_call(c,0x%08Xu,0x%su,f_%s);'%(lr,int(lr,16)-4,f,f)
+        def body(m):return re.sub(r'c->lr=0x([0-9A-F]+)u;f_([0-9A-F]+)\(c\);',wrap,m.group(0))
+        s2=body_re('80074524').sub(body,s)
+        if s2!=s:s=s2.replace('#include "ppc.h"\n','#include "ppc.h"\nvoid rt_prof_call(Ctx*,uint32_t,uint32_t,Fn);\n',1)
     if s!=o:open(fn,'w').write(s);print('patched',os.path.basename(fn))

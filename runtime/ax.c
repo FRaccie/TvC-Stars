@@ -19,7 +19,7 @@ static int16_t ring[RING*2];static volatile uint32_t rw,rr;static HWAVEOUT wo;st
 static DWORD WINAPI play(LPVOID p){(void)p;for(;;){WaitForSingleObject(ev,INFINITE);for(int i=0;i<8;i++)if(hdr[i].dwFlags&WHDR_DONE){
   for(int k=0;k<320;k++){if(rr!=rw){hb[i][2*k]=ring[(rr%RING)*2];hb[i][2*k+1]=ring[(rr%RING)*2+1];rr++;}else hb[i][2*k]=hb[i][2*k+1]=0;}
   hdr[i].dwFlags&=~WHDR_DONE;waveOutWrite(wo,&hdr[i],sizeof hdr[i]);}}}
-static void out_init(void){static int done;if(done)return;done=1;WAVEFORMATEX f={WAVE_FORMAT_PCM,2,32000,32000*4,4,16,0};ev=CreateEventA(0,0,0,0);
+static void out_init(void){static int done;if(done)return;done=1;if(getenv("TVC_MUTE")){nodev=1;return;}  /* TVC_MUTE: no host audio output (mixing still runs) */WAVEFORMATEX f={WAVE_FORMAT_PCM,2,32000,32000*4,4,16,0};ev=CreateEventA(0,0,0,0);
  if(waveOutOpen(&wo,WAVE_MAPPER,&f,(DWORD_PTR)ev,0,CALLBACK_EVENT)!=MMSYSERR_NOERROR){fprintf(stderr,"[ax] no audio device\n");nodev=1;return;}
  for(int i=0;i<8;i++){memset(hb[i],0,sizeof hb[i]);hdr[i].lpData=(LPSTR)hb[i];hdr[i].dwBufferLength=sizeof hb[i];waveOutPrepareHeader(wo,&hdr[i],sizeof hdr[i]);waveOutWrite(wo,&hdr[i],sizeof hdr[i]);}
  CreateThread(0,0,play,0,0,0);}

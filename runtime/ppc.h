@@ -10,18 +10,23 @@ extern uint8_t*g_mem;extern volatile uint32_t g_lastfn;
 #define MP(a) (g_mem+(uint32_t)(a))
 uint32_t mmio_r(uint32_t a,int sz);void mmio_w(uint32_t a,uint32_t v,int sz);
 #define ISIO(a) __builtin_expect(((uint32_t)(a)>>25)==0x66,0)
+/* rollback dirty tracking: one byte per 4KB physical page (MEM1 0x00000000-, MEM2 0x10000000-; cached/uncached mirrors share). */
+extern uint8_t g_dirty[0x20000];
+#define DIRTY(a) (g_dirty[((uint32_t)(a)&0x1FFFFFFFu)>>12]=1)
+#define DIRTYN(a,n) (DIRTY(a),DIRTY((uint32_t)(a)+(n)-1))
 static inline uint32_t ld32(uint32_t a){if(ISIO(a))return mmio_r(a,4);uint32_t v;memcpy(&v,MP(a),4);return __builtin_bswap32(v);}
 static inline uint32_t ld16(uint32_t a){if(ISIO(a))return mmio_r(a,2);uint16_t v;memcpy(&v,MP(a),2);return __builtin_bswap16(v);}
 static inline uint32_t ld8(uint32_t a){if(ISIO(a))return mmio_r(a,1);return *MP(a);}
-static inline void st32(uint32_t a,uint32_t v){if(ISIO(a)){mmio_w(a,v,4);return;}v=__builtin_bswap32(v);memcpy(MP(a),&v,4);}
-static inline void st16(uint32_t a,uint32_t v){if(ISIO(a)){mmio_w(a,v,2);return;}uint16_t x=__builtin_bswap16((uint16_t)v);memcpy(MP(a),&x,2);}
-static inline void st8(uint32_t a,uint32_t v){if(ISIO(a)){mmio_w(a,v,1);return;}*MP(a)=(uint8_t)v;}
+static inline void st32(uint32_t a,uint32_t v){if(ISIO(a)){mmio_w(a,v,4);return;}DIRTYN(a,4);v=__builtin_bswap32(v);memcpy(MP(a),&v,4);}
+static inline void st16(uint32_t a,uint32_t v){if(ISIO(a)){mmio_w(a,v,2);return;}DIRTYN(a,2);uint16_t x=__builtin_bswap16((uint16_t)v);memcpy(MP(a),&x,2);}
+static inline void st8(uint32_t a,uint32_t v){if(ISIO(a)){mmio_w(a,v,1);return;}DIRTY(a);*MP(a)=(uint8_t)v;}
+static inline void dcbz32(uint32_t a){a&=~31u;DIRTY(a);memset(MP(a),0,32);}
 static inline uint64_t fbits(double d){uint64_t u;memcpy(&u,&d,8);return u;}
 static inline double bitsf(uint64_t u){double d;memcpy(&d,&u,8);return d;}
 static inline double ldf32(uint32_t a){uint32_t u=ld32(a);float f;memcpy(&f,&u,4);return f;}
 static inline double ldf64(uint32_t a){uint64_t u;memcpy(&u,MP(a),8);return bitsf(__builtin_bswap64(u));}
 static inline void stf32(uint32_t a,float f){uint32_t u;memcpy(&u,&f,4);st32(a,u);}
-static inline void stf64(uint32_t a,double d){uint64_t u=__builtin_bswap64(fbits(d));memcpy(MP(a),&u,8);}
+static inline void stf64(uint32_t a,double d){uint64_t u=__builtin_bswap64(fbits(d));DIRTYN(a,8);memcpy(MP(a),&u,8);}
 static inline uint32_t rotl(uint32_t x,uint32_t n){n&=31;return n?(x<<n)|(x>>(32-n)):x;}
 static inline void cmps(Ctx*c,int f,int32_t a,int32_t b){uint8_t*p=c->cr+f*4;p[0]=a<b;p[1]=a>b;p[2]=a==b;p[3]=c->so;}
 static inline void cmpu(Ctx*c,int f,uint32_t a,uint32_t b){uint8_t*p=c->cr+f*4;p[0]=a<b;p[1]=a>b;p[2]=a==b;p[3]=c->so;}

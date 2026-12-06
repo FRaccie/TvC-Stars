@@ -50,13 +50,15 @@ static DWORD WINAPI joy_scan(LPVOID p){(void)p;SetThreadPriority(GetCurrentThrea
  for(UINT i=0;i<nd&&i<16&&n<2;i++){JOYCAPSA c;JOYINFO ji;if(joyGetDevCapsA(i,&c,sizeof c)||joyGetPos(i,&ji))continue;if(c.wMid!=0x054C&&c.wMid!=0x057E)continue;x[n]=(int)i;v[n]=c.wMid;n++;}
  for(int k=0;k<2;k++){ajv[k]=v[k];ajx[k]=x[k];}Sleep(2000);}}
 static int auto_joy(int ch){static int st;if(!st){st=1;CreateThread(0,0,joy_scan,0,0,0);}return ajx[ch];}
-static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);int px=ch<2?padix[ch]:-1;int xok=0;
+#include "det.h"
+static void pad_state(int ch,uint32_t*h,uint32_t*l){if(det_get_input(ch,h,l))return;   /* netplay/test override */
+ XS s;memset(&s,0,sizeof s);int px=(ch<2&&!det_nolive())?padix[ch]:-1;int xok=0;
  /* XInput: a missing pad costs ~0.2 ms per query, so retry disconnected slots once a second */
  {static int miss[4];if(xget&&px>=0&&px<4){if(miss[px]>0)miss[px]--;else{if(xget((DWORD)px,&s)==0)xok=1;else{memset(&s,0,sizeof s);miss[px]=60;}}}}
  XG g=s.g;uint32_t k=0;
  if(ch<2){uint32_t xb=g.b|(g.lt>30?XLT:0)|(g.rt>30?XRT:0);for(int i=0;i<13;i++)if(pb[ch][i]&&(xb&(uint32_t)pb[ch][i]))k|=1u<<i;
-  int r_focused(void);if(r_focused())for(int i=0;i<13;i++)if(kb[ch][i]&&(GetAsyncKeyState(kb[ch][i])&0x8000))k|=1u<<i;
-  jb_def();int jx_=joyix[ch];if(jx_<0&&!xok)jx_=auto_joy(ch);if(jx_>=0){JOYINFOEX j;memset(&j,0,sizeof j);j.dwSize=sizeof j;j.dwFlags=JOY_RETURNALL;if(joyGetPosEx(JOYSTICKID1+jx_,&j)==JOYERR_NOERROR){
+  int r_focused(void);if(!det_nolive()&&r_focused())for(int i=0;i<13;i++)if(kb[ch][i]&&(GetAsyncKeyState(kb[ch][i])&0x8000))k|=1u<<i;
+  jb_def();int jx_=det_nolive()?-1:joyix[ch];if(jx_<0&&!xok&&!det_nolive())jx_=auto_joy(ch);if(jx_>=0){JOYINFOEX j;memset(&j,0,sizeof j);j.dwSize=sizeof j;j.dwFlags=JOY_RETURNALL;if(joyGetPosEx(JOYSTICKID1+jx_,&j)==JOYERR_NOERROR){
    uint64_t pv=0;if(j.dwPOV!=0xFFFF){unsigned a=j.dwPOV;if(a>=31500||a<=4500)pv|=1;if(a>=13500&&a<=22500)pv|=2;if(a>=22500&&a<=31500)pv|=4;if(a>=4500&&a<=13500)pv|=8;}
    uint64_t st=(uint64_t)j.dwButtons|(pv<<32);{const uint64_t*mb=jb[ch];uint64_t nb[13];if(joyix[ch]<0&&ajv[ch]==0x057E){memcpy(nb,jb[ch],sizeof nb);nb[8]=1u<<1;nb[9]=1u<<0;nb[10]=1u<<3;nb[11]=1u<<2;mb=nb;}for(int i=0;i<13;i++)if(mb[i]&&(st&mb[i]))k|=1u<<i;}
    int jx=(int)j.dwXpos-32768,jy=32767-(int)j.dwYpos;if(abs(jx)>6000)g.lx=(SHORT)(jx>32767?32767:jx);if(abs(jy)>6000)g.ly=(SHORT)(jy>32767?32767:jy<-32768?-32768:jy);}}
@@ -114,3 +116,5 @@ static void si_w_(uint32_t r,uint32_t v){r&=0xFF;
   if(v&1){csr&=~(1u<<29);transfer();csr|=1u<<31;si_irq();}return;}
  if(r==0x38){sr&=~(v&0x0F0F0F0Fu);return;}
  if(r>=0x80)buf[(r-0x80)>>2]=v;}
+/* rollback (state.c) */
+void si_state_blobs(void(*cb)(void*,size_t)){cb(out,sizeof out);cb(inh,sizeof inh);cb(inl,sizeof inl);cb(&poll_,4);cb(&csr,4);cb(&sr,4);cb(buf,sizeof buf);}

@@ -441,3 +441,5 @@ void r_copy(uint32_t v){if(!hwnd)return;r_flush();if(dfbo!=efb_fbo){BFB(0x8CA8,m
 
 void apply_vsync_ext(int on){apply_vsync(on);}
 volatile int g_autolog;
+/* rollback (state.c): the EFB-copy stamp counter is written into guest RAM (st32 in efb_to_tex), so it is guest-visible state */
+void render_state_blobs(void(*cb)(void*,size_t)){cb(&ec_stamp,sizeof ec_stamp);}

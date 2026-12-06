@@ -1,0 +1,24 @@
+#pragma once
+/* Deterministic mode (TVC_DET=1): guest-visible time is virtual, all interrupt sources run on the CPU thread,
+   and input is sampled at deterministic points. Off by default: nothing here changes behaviour unless TVC_DET is set. */
+#include <stdint.h>
+struct Ctx;
+extern int g_det;                         /* 1 when TVC_DET is set */
+void det_init(void);                      /* call first thing in main */
+uint64_t det_now(void);                   /* virtual timebase (60.75 MHz ticks) */
+uint64_t det_mftb(void);                  /* guest mftb read: advances virtual time by one tick */
+void det_poll(void);                      /* from rt_poll: advance virtual time, run due events */
+int det_dirty_take(void);                 /* from rt_poll: 1 if a hardware source raised something since last check */
+void det_mark_dirty(void);                /* from rt_wake */
+void det_idle(void);                      /* from rt_idle: jump virtual time to the next event */
+void rt_frame_top(struct Ctx*c);          /* top of the scene runner's per-frame loop (PAL 80074EE0) */
+/* per-frame input override for netplay: hi/lo are the SI pad words (see si.c pad_state); clear to use live/scripted input */
+void det_set_input(int port,uint32_t hi,uint32_t lo);
+void det_clear_input(int port);
+int det_get_input(int port,uint32_t*hi,uint32_t*lo);
+/* det clock state; save/restore together with guest RAM + CPU/fiber state when rolling back.
+   NOTE: hardware register state (SI/DSP/IPC/GX PE statics in si.c/hw.c/gx.c) is NOT included here. */
+typedef struct{uint64_t vt,next_vi,next_ms,vi_no;uint32_t acc,ms_acc;}DetState;
+void det_state_get(DetState*s);
+void det_state_set(const DetState*s);
+int det_nolive(void);                    /* TVC_DETNOLIVE: ignore real pads/keyboard (for reproducible tests) */

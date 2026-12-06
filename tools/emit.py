@@ -215,7 +215,7 @@ def ins(a,w,R_,labels):
     if m=='mtmsr': return f'c->msr={R(rd)};POLL;'
     if m=='mfsr': return f'{R(rd)}=0;'
     if m in('mtsr','sync','isync','eieio','dcbst','dcbf','dcbi','dcbt','dcbtst','icbi','tlbie','tlbsync'): return ''
-    if m in('dcbz','dcbz_l'): return f'memset(MP(({RA0(ra)}+{R(rb)})&~31u),0,32);'
+    if m in('dcbz','dcbz_l'): return f'dcbz32({RA0(ra)}+{R(rb)});'
     if m=='sc': return 'rt_sc(c);'
     if m=='rfi': return 'rt_rfi(c);return;'
     if m in('rfi','tw'): return f'rt_unimpl(c,0x{a:08X}u,0x{w:08X}u);'

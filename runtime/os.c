@@ -35,26 +35,38 @@ static uint64_t dec_deadline;static int dec_armed;
 #define in_irq in_irq_[cur]
 uint64_t rt_tb(void){LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);return (uint64_t)((double)q.QuadPart*(60750000.0/f.QuadPart));}
 uint32_t g_dec_sets,g_dec_fires;
-void os_set_dec(uint32_t v){g_dec_sets++;dec_deadline=rt_tb()+(int32_t)v;dec_armed=1;}
+#include "det.h"
+static inline uint64_t gtb(void){return g_det?det_now():rt_tb();}   /* guest-visible time */
+int os_dec_next(uint64_t*d){*d=dec_deadline;return dec_armed;}
+void os_set_dec(uint32_t v){g_dec_sets++;dec_deadline=gtb()+(int32_t)v;dec_armed=1;}
 void os_dec_dump(void){{Ctx*c=g_curc;uint32_t sp=c->r[1];fprintf(stderr,"[bt] lr=%08X",c->lr);for(int k=0;k<14&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}
  for(int i=0;i<nth;i++){uint32_t x=th[i].ctx;if(!x)continue;uint32_t sp=ld32(x+4);fprintf(stderr,"[bt%d]",i);for(int k=0;k<14&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}for(int i=0;i<nth;i++){uint32_t x=th[i].ctx;if(x)fprintf(stderr,"[th] %d ctx=%08X pc=%08X lr=%08X state=%u\n",i,x,ld32(x+0x198),ld32(x+0x84),ld16(x+0x2C8));}fprintf(stderr,"[dec] armed=%d left=%.1fms sets=%u fires=%u\n",dec_armed,((double)(int64_t)(dec_deadline-rt_tb()))/60750.0,g_dec_sets,g_dec_fires);}
-uint32_t os_get_dec(void){return (uint32_t)(int32_t)(dec_deadline-rt_tb());}
+uint32_t os_get_dec(void){return (uint32_t)(int32_t)(dec_deadline-gtb());}
 static void deliver(Ctx*c,int type){uint32_t x=ld32(0x800000D4);bind_cur(x);Ctx*save=_alloca(sizeof(Ctx));*save=*c;
  for(int i=0;i<32;i++)st32(x+4*i,c->r[i]);st32(x+0x84,c->lr);st32(x+0x198,0);st32(x+0x19C,c->msr);st16(x+0x1A2,ld16(x+0x1A2)|2);
  uint32_t h=ld32(0x80003000u+type*4);in_irq++;c->msr&=~0x8000u;c->r[3]=type;c->r[4]=x;c->r[1]-=0x200;
  if(h)rt_call(c,h);in_irq--;*c=*save;st16(x+0x1A2,ld16(x+0x1A2)&~2u);}
 uint64_t g_irq_tb,g_irq_max;
-void rt_poll(Ctx*c){if(in_irq||!(c->msr&0x8000u))return;g_irq=0;
+/* det mode: g_irq stays set so every POLL lands here and advances virtual time; the interrupt check only runs when a
+   hardware source raised something (rt_wake -> dirty) or the decrementer is due. */
+static void rt_poll_det(Ctx*c){det_poll();int d=det_dirty_take();int dec_due=dec_armed&&det_now()>=dec_deadline;g_irq=1;
+ if(!d&&!dec_due)return;if(in_irq||!(c->msr&0x8000u)){det_mark_dirty();return;}
+ if(dec_due){dec_armed=0;g_dec_fires++;deliver(c,8);}
+ if(hw_pending()){deliver(c,4);det_mark_dirty();}}
+void rt_poll(Ctx*c){if(g_det){rt_poll_det(c);return;}if(in_irq||!(c->msr&0x8000u))return;g_irq=0;
  if(dec_armed&&rt_tb()>=dec_deadline){dec_armed=0;g_dec_fires++;deliver(c,8);}
  if(hw_pending()){uint64_t t0=rt_tb();deliver(c,4);uint64_t d=rt_tb()-t0;g_irq_tb+=d;if(d>g_irq_max)g_irq_max=d;}}
 void hw_tick_ms(void);volatile uint64_t g_vi_period=60750000/60;volatile LONG g_vi_req;volatile uint64_t g_vi_tb;volatile uint32_t g_vi_cnt;volatile int g_vi_ext;
 volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){return f==0x80247330u||f==0x80242FB4u||f==0x80247328u||f==0x8024B3FCu||f==0x801F97E0u||f==0x80242F58u||f==0x80247344u||f==0x80242714u||f==0x802426E8u;}
 static DWORD WINAPI timer_thread(LPVOID p){(void)p;timeBeginPeriod(1);uint64_t next=rt_tb(),ms=rt_tb();for(;;){Sleep(1);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}g_irq=1;rt_wake();
  uint64_t t=rt_tb();if(g_vi_ext){if(InterlockedExchange(&g_vi_req,0)){g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}next=t+g_vi_period;}else if(t>=next){g_vi_tb=next;g_vi_cnt++;next+=g_vi_period;if(t>next+g_vi_period)next=t;hw_vi_tick();}}}
-void os_init(void){th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;CreateThread(0,0,timer_thread,0,0,0);}
+void os_init(void){th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;if(g_det){g_irq=1;return;}CreateThread(0,0,timer_thread,0,0,0);}
 void os_set_main_ctx(Ctx*c){th[0].c=c;g_curc=c;}
 /* DSP: no microcode execution; report tasks as booted immediately (audio is replaced natively later). */
 void hle_DSPAddTask(Ctx*c){uint32_t t=c->r[3],cb=ld32(t+0x28);fprintf(stderr,"[dsp] AddTask %08X init_cb=%08X\n",t,cb);
  if(cb){Ctx s=*c;c->r[3]=t;rt_call(c,cb);*c=s;}c->r[3]=t;}
 void os_dump(void){for(int i=0;i<nth;i++){Ctx*c=th[i].c;if(!c)continue;fprintf(stderr,"[os] fiber %d%s sp=%08X lr=%08X stack:",i,i==cur?"*":"",c->r[1],c->lr);
  uint32_t sp=c->r[1];for(int k=0;k<10&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}}
+/* rollback (state.c) accessors */
+int os_nth(void){return nth;}int os_cur(void){return cur;}void*os_fiber(int i){return th[i].fiber;}Ctx*os_fiber_ctx(int i){return th[i].c;}
+void os_state_blobs(void(*cb)(void*,size_t)){cb(th,sizeof th);cb(&nth,sizeof nth);cb(&cur,sizeof cur);cb(mp,sizeof mp);cb(&nmp,sizeof nmp);cb(in_irq_,sizeof in_irq_);cb(&dec_deadline,sizeof dec_deadline);cb(&dec_armed,sizeof dec_armed);}

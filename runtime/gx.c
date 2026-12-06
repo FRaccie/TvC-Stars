@@ -77,3 +77,5 @@ int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g
  while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
  for(int i=sz-1;i>=0;i--)gring[(gw_local++)&(RSZ-1)]=(uint8_t)(v>>(8*i));
  __atomic_store_n(&gw,gw_local,__ATOMIC_RELEASE);if(gsleep)WakeByAddressSingle((void*)&gw);}
+/* rollback (state.c): GX register mirrors + pending FIFO bytes + PE status (sync GX only; det mode forces it) */
+void gx_state_blobs(void(*cb)(void*,size_t),int load){extern uint32_t g_tevr[2][8];cb(g_cp,sizeof g_cp);cb(g_bp,sizeof g_bp);cb(g_xf,sizeof g_xf);cb(g_tevr,sizeof g_tevr);cb(&fl,4);cb(fifo,sizeof fifo);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load)g_xf_dirty=1;}

@@ -13,7 +13,7 @@ static LONG WINAPI veh(EXCEPTION_POINTERS*e){
 if(e->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION){uint64_t a=e->ExceptionRecord->ExceptionInformation[1];
  fprintf(stderr,"ACCESS VIOLATION guest=%08X (%s) in f_%08X\n",(uint32_t)(a-(uint64_t)g_mem),e->ExceptionRecord->ExceptionInformation[0]?"write":"read",g_lastfn);{void os_dump(void);os_dump();extern Ctx*g_curc;if(g_curc){Ctx*q=g_curc;fprintf(stderr,"r3=%08X r4=%08X r5=%08X r30=%08X r31=%08X lr=%08X\n",q->r[3],q->r[4],q->r[5],q->r[30],q->r[31],q->lr);}}fflush(stderr);ExitProcess(2);}return EXCEPTION_CONTINUE_SEARCH;}
 extern const FnEntry g_fn_table[];extern const unsigned g_fn_count;
-static uint32_t g_spr[1024];
+static uint32_t g_spr[1024];uint32_t*rt_spr_regs(void){return g_spr;}
 static void fatal(const char*m,uint32_t a){fprintf(stderr,"FATAL: %s %08X\n",m,a);fflush(stderr);exit(1);}
 Fn rt_lookup(uint32_t a){unsigned lo=0,hi=g_fn_count;while(lo<hi){unsigned m=(lo+hi)/2;if(g_fn_table[m].addr<a)lo=m+1;else hi=m;}
  return (lo<g_fn_count&&g_fn_table[lo].addr==a)?g_fn_table[lo].fn:0;}
@@ -23,10 +23,11 @@ void rt_fallthrough(Ctx*c,uint32_t a){rt_call(c,a);}
 void rt_unimpl(Ctx*c,uint32_t a,uint32_t w){(void)c;fprintf(stderr,"unimpl insn %08X @",w);fatal("",a);}
 void rt_sc(Ctx*c){(void)c;}
 void rt_rfi(Ctx*c){uint32_t t=g_spr[26]|0x80000000u;c->msr=g_spr[27];if(t==(c->lr|0x80000000u))return;rt_call(c,t);}
-uint32_t rt_mftb(Ctx*c,int spr){(void)c;LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);
+#include "det.h"
+uint32_t rt_mftb(Ctx*c,int spr){(void)c;if(g_det){uint64_t tb=spr==269?det_now():det_mftb();return spr==269?(uint32_t)(tb>>32):(uint32_t)tb;}LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);
  uint64_t tb=(uint64_t)((double)q.QuadPart*(60750000.0/f.QuadPart));return spr==269?(uint32_t)(tb>>32):(uint32_t)tb;}
 uint32_t rt_mfspr(Ctx*c,int s){(void)c;if(s==920)return g_spr[920]&~0x0F000000u;return g_spr[s&1023];}
-void rt_mtspr(Ctx*c,int s,uint32_t v){(void)c;if(s==923&&(v&2)){uint32_t u=g_spr[922],mem=(u&0xFFFFFFE0u),lc=(v&0xFFFFFFE0u),n=((u&31)<<2)|((v>>2)&3);if(!n)n=128;uint8_t*m=MP((mem&0x1FFFFFFFu)|0x80000000u),*l=MP(0xE0000000u|(lc&0x3FFF));if(v&0x10)memcpy(l,m,n*32);else memcpy(m,l,n*32);v&=~2u;}g_spr[s&1023]=v;}
+void rt_mtspr(Ctx*c,int s,uint32_t v){(void)c;if(s==923&&(v&2)){uint32_t u=g_spr[922],mem=(u&0xFFFFFFE0u),lc=(v&0xFFFFFFE0u),n=((u&31)<<2)|((v>>2)&3);if(!n)n=128;uint8_t*m=MP((mem&0x1FFFFFFFu)|0x80000000u),*l=MP(0xE0000000u|(lc&0x3FFF));if(v&0x10)memcpy(l,m,n*32);else{DIRTYN((mem&0x1FFFFFFFu)|0x80000000u,n*32);memcpy(m,l,n*32);}v&=~2u;}g_spr[s&1023]=v;}
 /* paired-single quantization (GQR) */
 static const float dq[64]={1,1.0f/2,1.0f/4,1.0f/8,1.0f/16,1.0f/32,1.0f/64,1.0f/128,1.0f/256,1.0f/512,1.0f/1024,1.0f/2048,1.0f/4096,1.0f/8192,1.0f/16384,1.0f/32768,
  1.0f/65536,1.0f/131072,1.0f/262144,1.0f/524288,1.0f/1048576,1.0f/2097152,1.0f/4194304,1.0f/8388608,1.0f/16777216,1.0f/33554432,1.0f/67108864,1.0f/134217728,1.0f/268435456,1.0f/536870912,1.0f/1073741824,1.0f/2147483648.0f,
@@ -74,7 +75,23 @@ static void setup_lowmem(const char*sys){
   {0x80003140,0x00371F07},{0x80003144,0x00062507},{0x80003158,0x0000FF16},{0x8000315C,0x80000000},{0x80003188,0x00371F07}};
  for(unsigned i=0;i<sizeof kv/sizeof kv[0];i++)st32(kv[i][0],kv[i][1]);
  st32(0x80000038,fst);st32(0x8000003C,fsz);memcpy(MP(0x80003180u),MP(0x80000000u),4);}
-HANDLE g_cpu_th;int main(int argc,char**argv){DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
+/* RE aid (TVC_MODELOG=1): log changes of the top-level scene mode/submode (PAL 800DE144 dispatcher, struct at 80478580). */
+static DWORD WINAPI modelog(LPVOID p){(void)p;FILE*f=fopen("modelog.txt","w");if(!f)return 0;uint32_t lm=~0u,ls=~0u;DWORD t0=GetTickCount();
+ for(;;){Sleep(5);uint32_t m=ld32(0x80478594u),s=ld32(0x80478598u);if(m!=lm||s!=ls){fprintf(f,"%8.3fs frame %6u  mode %d  sub %d\n",(GetTickCount()-t0)/1000.0,g_frames,(int32_t)m,(int32_t)s);fflush(f);lm=m;ls=s;}}}
+/* RE aid (build with TVC_FRAMEPROF_BUILD=1, run with TVC_FRAMEPROF=1): per call site in the scene runner's frame loop,
+   average GX FIFO bytes, draw calls and time per fight frame (mode 2). Writes frameprof.txt every 300 fight frames. */
+uint64_t rt_tb(void);
+void rt_prof_call(Ctx*c,uint32_t site,uint32_t callee,Fn f){static int on=-1;if(on<0)on=getenv("TVC_FRAMEPROF")!=0;
+ if(!on||ld32(0x80478594u)!=2){f(c);return;}
+ static struct{uint32_t site,callee,n;uint64_t bytes,draws,tb;}t[128];static int nt;static uint32_t frames;
+ uint32_t b0=g_wgp_bytes,d0=g_draws;uint64_t t0=rt_tb();f(c);uint64_t dt=rt_tb()-t0;
+ int i=0;while(i<nt&&t[i].site!=site)i++;if(i==nt){if(nt==128)return;t[nt].site=site;t[nt].callee=callee;nt++;}
+ t[i].n++;t[i].bytes+=(uint32_t)(g_wgp_bytes-b0);t[i].draws+=(uint32_t)(g_draws-d0);t[i].tb+=dt;
+ if(site==0x800751D0u&&++frames%300==0){FILE*o=fopen("frameprof.txt","w");if(!o)return;
+  fprintf(o,"fight frames: %u   (per-frame averages over calls made while mode==2)\n  site      callee      calls/frame  GX bytes  draws     usec\n",frames);
+  for(int k=0;k<nt;k++){double fr=(double)frames;fprintf(o,"  %08X  f_%08X  %11.2f  %8.0f  %5.1f  %7.1f\n",t[k].site,t[k].callee,t[k].n/fr,t[k].bytes/fr,t[k].draws/fr,t[k].tb/fr/60.75);}
+  fclose(o);}}
+HANDLE g_cpu_th;int main(int argc,char**argv){det_init();DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);if(getenv("TVC_MODELOG"))CreateThread(0,0,modelog,0,0,0);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
  void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
  static Ctx c;memset(&c,0,sizeof c);os_set_main_ctx(&c);g_mainc=&c;printf("entry %08X, %u functions\n",e,g_fn_count);rt_call(&c,e);printf("returned from entry\n");return 0;}
 
@@ -82,6 +99,6 @@ HANDLE g_cpu_th;int main(int argc,char**argv){DuplicateHandle(GetCurrentProcess(
    interrupt source sets g_irq (timer thread ticks every 1 ms, other sources wake us with WakeByAddressSingle). */
 #include <synchapi.h>
 uint64_t rt_tb(void);
-void rt_idle(void){static int off=-1;if(off<0)off=getenv("TVC_NOIDLE")!=0;if(off)return;uint64_t t=rt_tb();
+void rt_idle(void){if(g_det){det_idle();return;}static int off=-1;if(off<0)off=getenv("TVC_NOIDLE")!=0;if(off)return;uint64_t t=rt_tb();
  while(!g_irq){if(rt_tb()-t<3000){YieldProcessor();continue;}int z=0;WaitOnAddress((volatile void*)&g_irq,&z,sizeof z,1);}}
-void rt_wake(void){WakeByAddressSingle((void*)&g_irq);}
+void rt_wake(void){if(g_det){det_mark_dirty();return;}WakeByAddressSingle((void*)&g_irq);}
