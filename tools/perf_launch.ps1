@@ -26,7 +26,9 @@ try {
     $cmdp = Start-Process -FilePath cmd.exe -ArgumentList "/c start `"`" /normal $mn tvc.exe juego\DATA\sys" -WorkingDirectory $d -PassThru -WindowStyle Hidden
     $tp = $null; for ($i = 0; $i -lt 100 -and -not $tp; $i++) { Start-Sleep -Milliseconds 50; $tp = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($cmdp.Id) AND Name='tvc.exe'" }
     if ($tp) { $procs += Get-Process -Id $tp.ProcessId } else { "no tvc.exe under cmd $($cmdp.Id)" | Add-Content $log }
-    foreach ($src in @($cfg.Common, $inst.Env)) { if ($src) { foreach ($p in $src.PSObject.Properties) { [Environment]::SetEnvironmentVariable($p.Name, $null, 'Process') } } }
+    # Remove-Item, not SetEnvironmentVariable(name, $null): PowerShell turns $null into '' for a [string] parameter, which
+    # can leave the variable defined (empty) for the next instance
+    foreach ($src in @($cfg.Common, $inst.Env)) { if ($src) { foreach ($p in $src.PSObject.Properties) { Remove-Item "Env:$($p.Name)" -ErrorAction SilentlyContinue } } }
   }
   Set-Content (Join-Path $dir 'launch.pid') ($procs | ForEach-Object Id)
   $t0 = Get-Date

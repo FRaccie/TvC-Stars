@@ -5,7 +5,10 @@ void rt_wake(void);
 #include <stdlib.h>
 static uint8_t seen[0x20000];
 static uint32_t rawr(uint32_t a,int sz){uint8_t*p=MP(a);return sz==4?(uint32_t)p[0]<<24|p[1]<<16|p[2]<<8|p[3]:sz==2?(uint32_t)p[0]<<8|p[1]:p[0];}
-static void raww(uint32_t a,uint32_t v,int sz){uint8_t*p=MP(a);if(sz==4){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}else if(sz==2){p[0]=v>>8;p[1]=v;}else p[0]=v;}
+/* 256-byte blocks of the 0xCC/0xCD 64 KB register windows ever written through raww (all writes to the backing go through
+   it): rollback saves only these, the rest still holds its initial contents (state.c misc_save, TVC_STATE_FULLMMIO=1 off) */
+uint8_t g_mmio_touched[512];
+static void raww(uint32_t a,uint32_t v,int sz){uint8_t*p=MP(a);if(!(a&0x00FF0000u)){g_mmio_touched[((a>>16)&0x100)|((a>>8)&0xFF)]=1;g_mmio_touched[((a>>16)&0x100)|(((a+(uint32_t)sz-1)>>8)&0xFF)]=1;}if(sz==4){p[0]=v>>24;p[1]=v>>16;p[2]=v>>8;p[3]=v;}else if(sz==2){p[0]=v>>8;p[1]=v;}else p[0]=v;}
 static void logacc(const char*k,uint32_t a,uint32_t v){uint32_t i=(a&0xFFFF)|((a>>8)&0x10000);if(!seen[i]){seen[i]=1;fprintf(stderr,"[mmio] %s %08X = %08X\n",k,a,v);}}
 uint32_t g_wgp_bytes;uint32_t g_vi_line;
 extern volatile int g_irq;uint32_t si_r(uint32_t);void si_w(uint32_t,uint32_t);uint32_t si_pending(void);uint32_t gx_pending(void);uint32_t gx_pe_r(uint32_t);void gx_pe_w(uint32_t,uint32_t);void si_vi_tick(void);int ios_request(uint32_t req);
@@ -79,6 +82,7 @@ uint32_t mmio_r(uint32_t a,int sz){
  if((a&0xFFFFFF00u)==0xCD006400u)return si_r(a);
  uint32_t v=rawr(a,sz);logacc("R",a,v);return v;}
 void mmio_w(uint32_t a,uint32_t v,int sz){
+ if((a&0xFFFFF000u)==0xCC008000u){wgp_push(v,sz);return;}   /* write-gather pipe first: ~36k writes per frame */
  if((a>>20)==0xCD8)a=0xCD000000u|(a&0xFFFF);
  uint32_t r=a&0x00FFFFFF;
  if((a>>24)==0xCC&&r>=0x8000&&r<0x9000){wgp_push(v,sz);return;}

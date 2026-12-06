@@ -63,11 +63,15 @@ static uint32_t cmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
  if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*gx_vtx_size(op&7);if(n<3+sz)return 0;g_draws++;r_draw(op&0xF8,op&7,cnt,p+3);return 3+sz;}
  static int warned;if(warned++<8)fprintf(stderr,"[gx] unknown opcode %02X\n",op);return 1;}
 uint64_t g_gx_tb,g_gx_max;uint64_t rt_tb(void);
-static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
+/* GX parse timing (g_gx_tb: ftstat "gx" column, netplay slow-frame log, TVC_AXSTAT) is a diagnostic: reading the host clock
+   around every FIFO write (~36k per fight frame) cost ~1 ms per frame, so it is off unless TVC_GXTIME=1, and never taken
+   in rollback resim frames */
+static int gx_timing;
+static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=gx_timing?rt_tb():0;
  memcpy(fifo+fl,src,n);fl+=n;
  uint32_t o=0;for(;;){if(o>=fl)break;uint32_t k=cmd(fifo+o,fl-o,0);if(!k)break;o+=k;}
  if(o){memmove(fifo,fifo+o,fl-o);fl-=o;}
- if(!gsplit){uint64_t d=rt_tb()-t0;g_gx_tb+=d;if(d>g_gx_max)g_gx_max=d;}
+ if(!gsplit&&gx_timing){uint64_t d=rt_tb()-t0;g_gx_tb+=d;if(d>g_gx_max)g_gx_max=d;}
  if(fl>sizeof fifo-64){fprintf(stderr,"[gx] fifo desync, dropping\n");fl=0;}}
 
 /* Asynchronous GX: the CPU thread appends FIFO bytes to a ring, a host thread owning the GL context parses and renders. */
@@ -139,36 +143,46 @@ static void sbp_write(const uint8_t*p,uint32_t v){uint32_t reg=v>>24;
 static uint32_t scmd(const uint8_t*p,uint32_t n,int depth);
 static void srun_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*p=MP(addr&0x3FFFFFFFu|0x80000000u);uint32_t o=0;
  while(o<size){uint32_t k=scmd(p+o,size-o,depth+1);if(!k)break;o+=k;}}
+/* NEED: incomplete command at the FIFO head (depth 0): spush only parses again once sneed bytes are buffered */
+#define NEED(x) do{if(!depth)sneed=(x);return 0;}while(0)
+static int vpass=1;static uint32_t vskip;   /* resim frames: vertex payload bytes still to drop without buffering (TVC_GXVSKIP=0: off) */
 static uint32_t scmd(const uint8_t*p,uint32_t n,int depth){uint8_t op=p[0];
  switch(op){
  case 0x00:case 0x48:return 1;
- case 0x08:if(n<6)return 0;s_cp[p[1]]=rd32(p+2);fwd(p,6);return 6;
- case 0x10:{if(n<5)return 0;uint32_t h=rd32(p+1),cnt=(h>>16)+1,ad=h&0xFFFF;if(n<5+cnt*4){if(!depth)sneed=5+cnt*4;return 0;}
+ case 0x08:if(n<6)NEED(6);s_cp[p[1]]=rd32(p+2);fwd(p,6);return 6;
+ case 0x10:{if(n<5)NEED(5);uint32_t h=rd32(p+1),cnt=(h>>16)+1,ad=h&0xFFFF;if(n<5+cnt*4){if(!depth)sneed=5+cnt*4;return 0;}
   for(uint32_t i=0;i<cnt;i++)if(ad+i<0x1100)s_xf[ad+i]=rd32(p+5+4*i);fwd(p,5+cnt*4);return 5+cnt*4;}
- case 0x20:case 0x28:case 0x30:case 0x38:{if(n<5)return 0;uint32_t h=rd32(p+1),idx=h>>16,sz=((h>>12)&15)+1,ad=h&0xFFF,k=12+((op-0x20)>>3);
+ case 0x20:case 0x28:case 0x30:case 0x38:{if(n<5)NEED(5);uint32_t h=rd32(p+1),idx=h>>16,sz=((h>>12)&15)+1,ad=h&0xFFF,k=12+((op-0x20)>>3);
   uint32_t base=(s_cp[0xA0+k]&0x3FFFFFFFu)|0x80000000u,stride=s_cp[0xB0+k]&0xFFFF;const uint8_t*m=MP(base+idx*stride);
   uint8_t b[5+16*4];b[0]=0x10;put32(b+1,((sz-1)<<16)|ad);for(uint32_t i=0;i<sz;i++){uint32_t v=rd32(m+4*i);put32(b+5+4*i,v);if(ad+i<0x1100)s_xf[ad+i]=v;}
   fwd(b,5+sz*4);return 5;}
- case 0x40:if(n<9)return 0;if(depth<4)srun_dl(rd32(p+1),rd32(p+5),depth);return 9;
- case 0x61:if(n<5)return 0;sbp_write(p,rd32(p+1));return 5;
+ case 0x40:if(n<9)NEED(9);if(depth<4)srun_dl(rd32(p+1),rd32(p+5),depth);return 9;
+ case 0x61:if(n<5)NEED(5);sbp_write(p,rd32(p+1));return 5;
  }
- if(op>=0x80&&op<0xC0){if(n<3)return 0;uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*vtx_size(s_cp,op&7);if(n<3+sz){if(!depth)sneed=3+sz;return 0;}fwd(p,3+sz);return 3+sz;}
+ if(op>=0x80&&op<0xC0){if(n<3)NEED(3);uint32_t cnt=(uint32_t)p[1]<<8|p[2],sz=cnt*vtx_size(s_cp,op&7);
+  if(n<3+sz){extern int g_resim;if(!depth&&g_resim&&vpass){vskip=3+sz-n;return n;}NEED(3+sz);}   /* resim forwards nothing: drop the payload as it arrives */
+  fwd(p,3+sz);return 3+sz;}
  static int warned;if(warned++<8)fprintf(stderr,"[gx] unknown opcode %02X\n",op);return 1;}
-static void spush(const uint8_t*src,uint32_t n){memcpy(sfifo+sfl,src,n);sfl+=n;if(sfl<sneed)return;uint64_t t0=rt_tb();sneed=0;
+static void spush(const uint8_t*src,uint32_t n){
+ if(vskip){uint32_t k=n<vskip?n:vskip;vskip-=k;src+=k;n-=k;if(!n)return;}
+ memcpy(sfifo+sfl,src,n);sfl+=n;if(sfl<sneed)return;extern int g_resim;int tm=gx_timing&&!g_resim;uint64_t t0=tm?rt_tb():0;sneed=0;
  uint32_t o=0;for(;;){if(o>=sfl)break;uint32_t k=scmd(sfifo+o,sfl-o,0);if(!k)break;o+=k;}
  if(o){memmove(sfifo,sfifo+o,sfl-o);sfl-=o;}
- g_gx_tb+=rt_tb()-t0;
+ if(tm)g_gx_tb+=rt_tb()-t0;
  if(sfl>sizeof sfifo-64){fprintf(stderr,"[gx] fifo desync, dropping\n");sfl=0;sneed=0;}}
 int g_gx_split;
-void gx_start(void){extern int g_det;gsplit=g_det&&!getenv("TVC_DETSYNCGX");g_gx_split=gsplit;gsync=!gsplit&&getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
+void gx_start(void){extern int g_det;{const char*e=getenv("TVC_GXTIME");gx_timing=e&&*e&&*e!='0';e=getenv("TVC_GXVSKIP");vpass=!(e&&*e=='0');}g_pe_early=getenv("TVC_PEEARLY")!=0;gsplit=g_det&&!getenv("TVC_DETSYNCGX");g_gx_split=gsplit;gsync=!gsplit&&getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
  HANDLE h=CreateThread(0,0,gx_thread,0,0,0);SetThreadPriority(h,THREAD_PRIORITY_ABOVE_NORMAL);}
-int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0)g_pe_early=getenv("TVC_PEEARLY")!=0;if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}}}
- if(gsync||gsplit){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));if(gsplit)spush(b,(uint32_t)sz);else gx_parse(b,(uint32_t)sz);return;}
+int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(__builtin_expect(g_pe_early,0)){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}}}
+ if(gsplit){uint32_t be=__builtin_bswap32(v<<(8*(4-sz)));spush((const uint8_t*)&be,(uint32_t)sz);return;}   /* sz 1, 2 or 4: big-endian bytes */
+ if(gsync){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));gx_parse(b,(uint32_t)sz);return;}
  while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
  for(int i=sz-1;i>=0;i--)gring[(gw_local++)&(RSZ-1)]=(uint8_t)(v>>(8*i));
  __atomic_store_n(&gw,gw_local,__ATOMIC_RELEASE);if(gsleep)WakeByAddressSingle((void*)&gw);}
 /* rollback (state.c): GX register mirrors + pending FIFO bytes + PE status (det mode: the CPU-side shadow of split GX,
    or the synchronous parser's state with TVC_DETSYNCGX); a load makes the next forwarded command resync the renderer */
 void gx_state_blobs(void(*cb)(void*,size_t),int load){extern uint32_t g_tevr[2][8];
- if(gsplit){cb(s_cp,sizeof s_cp);cb(s_bp,sizeof s_bp);cb(s_xf,sizeof s_xf);cb(s_tevr,sizeof s_tevr);cb(&sfl,4);cb(sfifo,sizeof sfifo);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load){sneed=0;resync=1;}return;}
- cb(g_cp,sizeof g_cp);cb(g_bp,sizeof g_bp);cb(g_xf,sizeof g_xf);cb(g_tevr,sizeof g_tevr);cb(&fl,4);cb(fifo,sizeof fifo);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load)g_xf_dirty=1;}
+ /* pending FIFO bytes: only the sfl (fl) valid ones (a load reads the length first); TVC_STATE_FULLMISC=1: whole buffer */
+ static int full=-1;if(full<0){const char*e=getenv("TVC_STATE_FULLMISC");full=e&&*e&&*e!='0';}
+ if(gsplit){cb(s_cp,sizeof s_cp);cb(s_bp,sizeof s_bp);cb(s_xf,sizeof s_xf);cb(s_tevr,sizeof s_tevr);cb(&sfl,4);cb(sfifo,full?sizeof sfifo:sfl);cb(&vskip,4);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load){sneed=0;resync=1;}return;}
+ cb(g_cp,sizeof g_cp);cb(g_bp,sizeof g_bp);cb(g_xf,sizeof g_xf);cb(g_tevr,sizeof g_tevr);cb(&fl,4);cb(fifo,full?sizeof fifo:fl);cb((void*)&pe_stat,2);cb((void*)&pe_token,2);if(load)g_xf_dirty=1;}

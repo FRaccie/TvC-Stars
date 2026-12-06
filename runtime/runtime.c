@@ -37,7 +37,7 @@ void rt_rfi(Ctx*c){uint32_t t=g_spr[26]|0x80000000u;c->msr=g_spr[27];if(t==(c->l
 uint32_t rt_mftb(Ctx*c,int spr){(void)c;if(g_det){uint64_t tb=spr==269?det_now():det_mftb();return spr==269?(uint32_t)(tb>>32):(uint32_t)tb;}LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);
  uint64_t tb=(uint64_t)((double)q.QuadPart*(60750000.0/f.QuadPart));return spr==269?(uint32_t)(tb>>32):(uint32_t)tb;}
 uint32_t rt_mfspr(Ctx*c,int s){(void)c;if(s==920)return g_spr[920]&~0x0F000000u;return g_spr[s&1023];}
-void rt_mtspr(Ctx*c,int s,uint32_t v){(void)c;if(s==923&&(v&2)){uint32_t u=g_spr[922],mem=(u&0xFFFFFFE0u),lc=(v&0xFFFFFFE0u),n=((u&31)<<2)|((v>>2)&3);if(!n)n=128;uint8_t*m=MP((mem&0x1FFFFFFFu)|0x80000000u),*l=MP(0xE0000000u|(lc&0x3FFF));if(v&0x10)memcpy(l,m,n*32);else{DIRTYN((mem&0x1FFFFFFFu)|0x80000000u,n*32);memcpy(m,l,n*32);}v&=~2u;}g_spr[s&1023]=v;}
+void rt_mtspr(Ctx*c,int s,uint32_t v){(void)c;if(s==923&&(v&2)){uint32_t u=g_spr[922],mem=(u&0xFFFFFFE0u),lc=(v&0xFFFFFFE0u),n=((u&31)<<2)|((v>>2)&3);if(!n)n=128;uint8_t*m=MP((mem&0x1FFFFFFFu)|0x80000000u),*l=MP(0xE0000000u|(lc&0x3FFF));if(v&0x10)memcpy(l,m,n*32);else{dirty_range((mem&0x1FFFFFFFu)|0x80000000u,n*32);memcpy(m,l,n*32);}v&=~2u;}g_spr[s&1023]=v;}
 /* paired-single quantization (GQR) */
 static const float dq[64]={1,1.0f/2,1.0f/4,1.0f/8,1.0f/16,1.0f/32,1.0f/64,1.0f/128,1.0f/256,1.0f/512,1.0f/1024,1.0f/2048,1.0f/4096,1.0f/8192,1.0f/16384,1.0f/32768,
  1.0f/65536,1.0f/131072,1.0f/262144,1.0f/524288,1.0f/1048576,1.0f/2097152,1.0f/4194304,1.0f/8388608,1.0f/16777216,1.0f/33554432,1.0f/67108864,1.0f/134217728,1.0f/268435456,1.0f/536870912,1.0f/1073741824,1.0f/2147483648.0f,

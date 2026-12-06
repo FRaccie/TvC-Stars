@@ -5,8 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <windows.h>
+#include <emmintrin.h>
 
-uint8_t g_dirty[0x20000];
+_Alignas(64) uint8_t g_dirty[0x20000000u>>DIRTY_SHIFT];   /* 2 MB, committed lazily: only the MEM1/MEM2 parts are touched */
 
 /* tracked physical page ranges: MEM1 phys 0x00000000-0x01800000, MEM2 phys 0x10000000-0x14000000 */
 #define PG 4096u
@@ -59,16 +60,29 @@ static void ext_blobs(void(*cb)(void*,size_t),int load){ngrp=0;
  grp("det",load);DetState d;if(!load)det_state_get(&d);cb(&d,sizeof d);if(load)det_state_set(&d);
  /* det_set_input overrides (netplay/scripted input) are latched by the SI at VI time; keep them with the state */
  grp("input",load);for(int p=0;p<4;p++){uint32_t v[3]={0,0,0};if(!load)v[0]=(uint32_t)det_get_input(p,&v[1],&v[2]);cb(v,sizeof v);if(load){if(v[0])det_set_input(p,v[1],v[2]);else det_clear_input(p);}}}
-static uint32_t misc_save(Buf*b,uint32_t*core){mb=b;b->n=0;uint32_t stk=0;
+static int fullmisc,mmiocheck;extern uint8_t g_mmio_touched[512];static uint8_t*mmio_init;static uint64_t n_mmio_bad;
+static uint8_t*mmio_blk(int k){return MP((k&0x100?0xCD000000u:0xCC000000u)+(uint32_t)(k&0xFF)*256);}
+/* TVC_STATE_MMIOCHECK=1: every save checks that the register blocks it leaves out still hold their initial contents */
+static void mmio_check(void){for(int k=0;k<512;k++)if(!g_mmio_touched[k]&&memcmp(mmio_blk(k),mmio_init+k*256,256)){
+  if(n_mmio_bad++<16)fprintf(stderr,"[state] MMIOCHECK: untracked write in register block %08X\n",(k&0x100?0xCD000000u:0xCC000000u)+(uint32_t)(k&0xFF)*256);}}
+uint64_t state_mmio_bad(void){return n_mmio_bad;}
+static uint32_t misc_save(Buf*b,uint32_t*core){mb=b;b->n=0;uint32_t stk=0;if(mmiocheck)mmio_check();
  ext_blobs(cb_save,0);
  int n=os_nth();grp("nfib+ctx",0);bput(b,&n,sizeof n);
  for(int i=0;i<n;i++){Ctx*c=os_fiber_ctx(i);if(c)bput(b,c,sizeof(Ctx));}
  grp("spr",0);bput(b,rt_spr_regs(),1024*4);
- grp("mmio CC",0);bput(b,MP(0xCC000000u),0x10000);grp("mmio CD",0);bput(b,MP(0xCD000000u),0x10000);   /* hw register backing (PI/VI/DSP/SI/EXI/IPC...) */
+ /* hw register backing (PI/VI/DSP/SI/EXI/IPC...): only the 256-byte blocks hw.c raww has ever written, the others still
+    hold their initial contents (TVC_STATE_FULLMISC=1: both 64 KB windows) */
+ if(fullmisc){grp("mmio CC",0);bput(b,MP(0xCC000000u),0x10000);grp("mmio CD",0);bput(b,MP(0xCD000000u),0x10000);}
+ else{grp("mmio",0);bput(b,g_mmio_touched,sizeof g_mmio_touched);for(int k=0;k<512;k++)if(g_mmio_touched[k])bput(b,mmio_blk(k),256);}
  grp("locked cache",0);bput(b,MP(0xE0000000u),0x4000);                                      /* locked cache */
  *core=(uint32_t)b->n;grp("fiber stacks",0);
+ /* parked fibers: host context + the live part of the stack, from just below the saved Rsp to StackBase (fullmisc: the
+    whole committed stack) */
  if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
-  uint64_t base=*(uint64_t*)(f+F_BASE),lim=*(uint64_t*)(f+F_LIMIT);uint64_t len=base-lim;
+  uint64_t base=*(uint64_t*)(f+F_BASE),lim=*(uint64_t*)(f+F_LIMIT);
+  if(!fullmisc){uint64_t rsp=((CONTEXT*)(f+F_CTX))->Rsp,lo=(rsp-256)&~63ull;if(lo>lim&&lo<base)lim=lo;}
+  uint64_t len=base-lim;
   bput(b,&lim,8);bput(b,&len,8);bput(b,f+F_BASE,F_END-F_BASE);bput(b,(void*)lim,len);stk+=(uint32_t)len;}}
  return stk;}
 static void misc_load(Buf*b){mp_=b->d;
@@ -76,16 +90,24 @@ static void misc_load(Buf*b){mp_=b->d;
  int n;memcpy(&n,mp_,sizeof n);mp_+=sizeof n;
  for(int i=0;i<n;i++){Ctx*c=os_fiber_ctx(i);if(c){memcpy(c,mp_,sizeof(Ctx));mp_+=sizeof(Ctx);}}
  memcpy(rt_spr_regs(),mp_,1024*4);mp_+=1024*4;
- memcpy(MP(0xCC000000u),mp_,0x10000);mp_+=0x10000;memcpy(MP(0xCD000000u),mp_,0x10000);mp_+=0x10000;
+ if(fullmisc){memcpy(MP(0xCC000000u),mp_,0x10000);mp_+=0x10000;memcpy(MP(0xCD000000u),mp_,0x10000);mp_+=0x10000;}
+ else{const uint8_t*msk=mp_;mp_+=sizeof g_mmio_touched;
+  for(int k=0;k<512;k++){if(msk[k]){memcpy(mmio_blk(k),mp_,256);mp_+=256;}
+   else if(g_mmio_touched[k])memcpy(mmio_blk(k),mmio_init+k*256,256);}}   /* first written after that save: back to the initial contents */
  memcpy(MP(0xE0000000u),mp_,0x4000);mp_+=0x4000;
  if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
   uint64_t lim,len;memcpy(&lim,mp_,8);memcpy(&len,mp_+8,8);mp_+=16;memcpy(f+F_BASE,mp_,F_END-F_BASE);mp_+=F_END-F_BASE;
   memcpy((void*)lim,mp_,len);mp_+=len;}}}
 
+static int undoold;static uint64_t*seenm;static uint32_t*touched;static uint32_t lut4[256];   /* lut4: 8 dirty-block bits -> 32 line bits */
 static void init(void){
  shadow1=VirtualAlloc(0,0x01800000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);shadow2=VirtualAlloc(0,0x04000000,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
  if(!shadow1||!shadow2){fprintf(stderr,"[state] shadow alloc failed\n");exit(1);}
  memcpy(shadow1,MP(0x80000000u),0x01800000);memcpy(shadow2,MP(0x90000000u),0x04000000);memset(g_dirty,0,sizeof g_dirty);
+ {const char*e;fullmisc=(e=getenv("TVC_STATE_FULLMISC"))&&*e&&*e!='0';mmiocheck=(e=getenv("TVC_STATE_MMIOCHECK"))&&*e&&*e!='0';undoold=(e=getenv("TVC_STATE_UNDOOLD"))&&*e&&*e!='0';}
+ mmio_init=malloc(512*256);for(int k=0;k<512;k++)memcpy(mmio_init+k*256,mmio_blk(k),256);
+ seenm=calloc(M1_PAGES+M2_PAGES,8);touched=malloc((M1_PAGES+M2_PAGES)*4);
+ for(int b=0;b<256;b++){uint32_t m=0;for(int i=0;i<8;i++)if(b>>i&1)m|=0xFu<<(4*i);lut4[b]=m;}
  if(fiber_ok<0)fiber_ok=check_fiber_layout();inited=1;}
 
 static uint32_t last_dirty;
@@ -94,20 +116,29 @@ static uint32_t last_dirty;
 #define LN 64u
 static inline int line_differs(const uint8_t*a,const uint8_t*b){const uint64_t*x=(const uint64_t*)a,*y=(const uint64_t*)b;uint64_t d=0;
  for(int i=0;i<8;i++)d|=x[i]^y[i];return d!=0;}
+/* dirty map: 16 block bytes per 4 KB page (DIRTY_SHIFT 8); page_blocks = bit i set if block i of page p is marked */
+#define BPP (PG>>DIRTY_SHIFT)
+#define BLK (1u<<DIRTY_SHIFT)
+static inline uint32_t page_blocks(uint32_t p){return (uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(_mm_load_si128((const __m128i*)(g_dirty+(size_t)p*BPP)),_mm_setzero_si128()))^0xFFFFu;}
 static inline uint32_t undo_rec_size(const uint8_t*q){uint64_t m;memcpy(&m,q+4,8);return 12+(uint32_t)__builtin_popcountll(m)*LN;}
 static void undo_apply(const uint8_t*q){uint32_t p;uint64_t m;memcpy(&p,q,4);memcpy(&m,q+4,8);q+=12;uint8_t*h=host_page(p),*sh=shadow_page(p);
  while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(h+l*LN,q,LN);memcpy(sh+l*LN,q,LN);q+=LN;}}
 int state_save(void){if(!inited)init();
  int k=(s_head+1)%STATE_SLOTS;Slot*s=&slots[k];s->undo.n=0;s->nundo=0;
  uint32_t nd=0;
- for(uint32_t w=0;w<(M2_FIRST+M2_PAGES)/8;w++){uint64_t dw;memcpy(&dw,g_dirty+w*8,8);if(!dw)continue;   /* skip 8 clean pages at a time */
-  for(uint32_t p=w*8;p<w*8+8;p++){if(!g_dirty[p])continue;g_dirty[p]=0;if(p>=M1_PAGES&&p<M2_FIRST)continue;nd++;
-   uint8_t*h=host_page(p),*sh=shadow_page(p);uint64_t m=0;
-   for(uint32_t l=0;l<PG/LN;l++)if(line_differs(h+l*LN,sh+l*LN))m|=1ull<<l;
-   if(!m)continue;                                    /* written but unchanged: no undo needed */
-   uint8_t*q=bput(&s->undo,0,12+(size_t)__builtin_popcountll(m)*LN);memcpy(q,&p,4);memcpy(q+4,&m,8);q+=12;
-   while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(q,sh+l*LN,LN);memcpy(sh+l*LN,h+l*LN,LN);q+=LN;}
-   s->nundo++;}}
+ for(int r=0;r<2;r++){uint32_t p0=r?M2_FIRST:0,p1=r?M2_FIRST+M2_PAGES:M1_PAGES;
+  for(uint32_t g=p0;g<p1;g+=4){const __m128i*v=(const __m128i*)(g_dirty+(size_t)g*BPP);   /* 4 pages (64 block bytes) at a time */
+   __m128i o=_mm_or_si128(_mm_or_si128(_mm_load_si128(v),_mm_load_si128(v+1)),_mm_or_si128(_mm_load_si128(v+2),_mm_load_si128(v+3)));
+   if(_mm_movemask_epi8(_mm_cmpeq_epi8(o,_mm_setzero_si128()))==0xFFFF)continue;
+   for(uint32_t p=g;p<g+4;p++){uint32_t bm=page_blocks(p);if(!bm)continue;nd++;
+    _mm_store_si128((__m128i*)(g_dirty+(size_t)p*BPP),_mm_setzero_si128());
+    uint64_t lm=(uint64_t)lut4[bm&0xFF]|(uint64_t)lut4[bm>>8]<<32;   /* lines of the marked blocks */
+    uint8_t*h=host_page(p),*sh=shadow_page(p);uint64_t m=0;
+    while(lm){int l=__builtin_ctzll(lm);lm&=lm-1;if(line_differs(h+l*LN,sh+l*LN))m|=1ull<<l;}
+    if(!m)continue;                                    /* written but unchanged: no undo needed */
+    uint8_t*q=bput(&s->undo,0,12+(size_t)__builtin_popcountll(m)*LN);memcpy(q,&p,4);memcpy(q+4,&m,8);q+=12;
+    while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(q,sh+l*LN,LN);memcpy(sh+l*LN,h+l*LN,LN);q+=LN;}
+    s->nundo++;}}}
  last_dirty=nd;
  s->stackbytes=misc_save(&s->misc,&s->misc_core);s->cur=os_cur();s->id=s_nextid++;
  s_head=k;if(s_count<STATE_SLOTS)s_count++;return s->id;}
@@ -122,12 +153,30 @@ int state_load(int id){if(!inited||!s_count)return -1;
  /* ids are monotonic but not contiguous in the ring (a load pops newer slots, later saves get fresh ids): search */
  int k=-1;for(int i=0;i<s_count;i++){int j=(s_head-i+STATE_SLOTS)%STATE_SLOTS;if(slots[j].id==id){k=j;break;}if(slots[j].id<id)break;}
  if(k<0)return -1;if(slots[k].cur!=os_cur())return -2;
- /* 1: pages written since the newest save -> back to the newest save (shadow) */
- FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;memcpy(host_page(p),shadow_page(p),PG);}
- /* 2: unwind undo records newest .. k+1 */
- while(slots[s_head].id>id){Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
-  for(uint32_t i=0;i<s->nundo;i++){undo_apply(q);q+=undo_rec_size(q);}
-  s_head=(s_head-1+STATE_SLOTS)%STATE_SLOTS;s_count--;}
+ /* 1: blocks written since the newest save -> back to the newest save (shadow) */
+ for(int r=0;r<2;r++){uint32_t p0=r?M2_FIRST:0,p1=r?M2_FIRST+M2_PAGES:M1_PAGES;
+  for(uint32_t g=p0;g<p1;g+=4){const __m128i*v=(const __m128i*)(g_dirty+(size_t)g*BPP);
+   __m128i o=_mm_or_si128(_mm_or_si128(_mm_load_si128(v),_mm_load_si128(v+1)),_mm_or_si128(_mm_load_si128(v+2),_mm_load_si128(v+3)));
+   if(_mm_movemask_epi8(_mm_cmpeq_epi8(o,_mm_setzero_si128()))==0xFFFF)continue;
+   for(uint32_t p=g;p<g+4;p++){uint32_t bm=page_blocks(p);if(!bm)continue;_mm_store_si128((__m128i*)(g_dirty+(size_t)p*BPP),_mm_setzero_si128());
+    uint8_t*h=host_page(p),*sh=shadow_page(p);while(bm){int b=__builtin_ctz(bm);bm&=bm-1;memcpy(h+b*BLK,sh+b*BLK,BLK);}}}}
+ /* 2: unwind undo records k+1 .. newest. Old line contents: for every line the oldest of the popped records that holds it
+    has its contents at save k, so the records are applied oldest first and a line already restored is skipped
+    (TVC_STATE_UNDOOLD=1: newest first, every record in full) */
+ if(undoold){
+  while(slots[s_head].id>id){Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
+   for(uint32_t i=0;i<s->nundo;i++){undo_apply(q);q+=undo_rec_size(q);}
+   s_head=(s_head-1+STATE_SLOTS)%STATE_SLOTS;s_count--;}}
+ else if(s_head!=k){uint32_t nt=0;
+  for(int j=(k+1)%STATE_SLOTS;;j=(j+1)%STATE_SLOTS){Slot*s=&slots[j];const uint8_t*q=s->undo.d;
+   for(uint32_t i=0;i<s->nundo;i++){uint32_t p;uint64_t m;memcpy(&p,q,4);memcpy(&m,q+4,8);q+=12;
+    uint32_t pc=p<M1_PAGES?p:M1_PAGES+(p-M2_FIRST);uint64_t sm=seenm[pc];if(!sm)touched[nt++]=pc;seenm[pc]=sm|m;
+    uint8_t*h=host_page(p),*sh=shadow_page(p);
+    if(!(m&sm)){while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(h+l*LN,q,LN);memcpy(sh+l*LN,q,LN);q+=LN;}}
+    else while(m){int l=__builtin_ctzll(m);m&=m-1;if(!(sm>>l&1)){memcpy(h+l*LN,q,LN);memcpy(sh+l*LN,q,LN);}q+=LN;}}
+   s_count--;if(j==s_head)break;}
+  for(uint32_t i=0;i<nt;i++)seenm[touched[i]]=0;
+  s_head=k;}
  misc_load(&slots[k].misc);
  return 0;}
 

@@ -46,11 +46,11 @@ static void sleep_until(double t){hr_wait_until(t);}   /* high-resolution timer 
 
 /* ---------------- wire format ---------------- */
 #define MAGIC 0x4E435654u              /* "TVCN" */
-#define PVER 1
+#define PVER 2                         /* 2: checksums on checkpoint frames only (TVC_NET_HASHN) */
 enum{P_HELLO=1,P_INPUT=2,P_PING=3,P_PONG=4};
 #pragma pack(push,1)
 typedef struct{uint32_t magic;uint8_t type,side;uint16_t ver;}Hdr;
-typedef struct{Hdr h;uint32_t nonce;uint8_t got;uint8_t delay,rb,pad;uint64_t memhash;}Hello;
+typedef struct{Hdr h;uint32_t nonce;uint8_t got;uint8_t delay,rb,hashn;uint64_t memhash;}Hello;
 typedef TvcNpPad In;
 typedef struct{int32_t f;uint64_t h;}HashE;
 typedef struct{Hdr h;int32_t frame,ack,ahead_milli,start;uint16_t count,nhash;}InHdr;   /* + In[count] + HashE[nhash] */
@@ -74,7 +74,7 @@ static void flush_q(void){if(!qn)return;double t=now_ms();EnterCriticalSection(&
  for(int i=0;i<qn;){if(q[i].due<=t){raw_send(q[i].d,q[i].len);q[i]=q[--qn];}else i++;}LeaveCriticalSection(&qcs);}
 
 /* shared with the network thread (cs) */
-static In rin[RING];static volatile int remote_last=-1,peer_ack=-1,got_input,peer_hello,peer_got,peer_side=-1,peer_delay;
+static In rin[RING];static volatile int peer_hashn,remote_last=-1,peer_ack=-1,got_input,peer_hello,peer_got,peer_side=-1,peer_delay;
 static volatile uint64_t peer_memhash;static HashE rh[RING];
 static int peer_frame=-1;static double peer_frame_t,peer_ahead,rtt=-1,rtt_min=1e9,rtt_max,last_recv;
 static Hdr mkhdr(int t){Hdr h;h.magic=MAGIC;h.type=(uint8_t)t;h.side=(uint8_t)c_side;h.ver=PVER;return h;}
@@ -83,7 +83,7 @@ static void on_packet(const uint8_t*d,int n){if(n<(int)sizeof(Hdr))return;const 
  if(h->type==P_PING&&n>=(int)sizeof(Ping)){Ping p=*(const Ping*)d;p.h=mkhdr(P_PONG);net_send(&p,sizeof p);return;}
  EnterCriticalSection(&cs);last_recv=t;
  if(h->type==P_PONG&&n>=(int)sizeof(Ping)){double r=t-((const Ping*)d)->t;rtt=rtt<0?r:rtt*0.9+r*0.1;if(r<rtt_min)rtt_min=r;if(r>rtt_max)rtt_max=r;}
- else if(h->type==P_HELLO&&n>=(int)sizeof(Hello)){const Hello*m=(const Hello*)d;peer_hello=1;peer_side=h->side;peer_delay=m->delay;peer_memhash=m->memhash;if(m->got)peer_got=1;}
+ else if(h->type==P_HELLO&&n>=(int)sizeof(Hello)){const Hello*m=(const Hello*)d;peer_hello=1;peer_side=h->side;peer_delay=m->delay;peer_hashn=m->hashn;peer_memhash=m->memhash;if(m->got)peer_got=1;}
  else if(h->type==P_INPUT&&n>=(int)sizeof(InHdr)){const InHdr*m=(const InHdr*)d;
   if(n>=(int)(sizeof(InHdr)+m->count*sizeof(In)+m->nhash*sizeof(HashE))){
    const In*in=(const In*)(m+1);const HashE*he=(const HashE*)(in+m->count);got_input=1;
@@ -173,11 +173,18 @@ static void compare_hashes(void){int top=last_verified+1<cur?last_verified+1:cur
   if(r.h!=e->h){st_bad++;if(st_bad<=40)nlog("checksum mismatch frame %d chunk %d",f,tvc_np_chunk_of(f));if(first_desync<0||f<first_desync){first_desync=f;int i=tvc_np_chunk_of(f);
    nlog("DESYNC at session frame %d: RAM chunk %d (%08X..+1MB) local %016llx remote %016llx (mode now %d)",f,i,tvc_np_chunk_addr(i),(unsigned long long)e->h,(unsigned long long)r.h,(int)tvc_np_scene_mode());}}}}
 
-/* Save(slot,f) at the top of f; its checksum is the frame's checkpoint */
-static void save_frame(int f){double t0=now_ms();int s=f%nslot;tvc_np_save(s,f);st_savems+=now_ms()-t0;st_save++;
- LH*e=&lh[f%RING];e->f=f;e->h=tvc_np_hash_slot(s,TVC_NP_HASH_PEERS);e->valid=1;}
+/* Save(slot,f) at the top of f, and the checkpoint checksum on checkpoint frames (np_game.c). A frame whose remote input
+   is already confirmed (f <= rl, the same rl snapshot its inputs_for uses) can never be mispredicted, so no rollback can
+   target it: its save is skipped (the next save's undo record covers its writes; TVC_NET_SAVEALL=1 saves every frame) */
+int tvc_np_is_checkpoint(int frame);uint64_t tvc_np_checkpoint_hash(int f);int tvc_np_hash_every(void);
+static int c_saveall=-1;static uint64_t st_saveskip;
+static void save_frame(int f,int rl){LH*e=&lh[f%RING];e->valid=0;
+ if(c_saveall<0){const char*v=getenv("TVC_NET_SAVEALL");c_saveall=v&&*v&&*v!='0';}
+ int s=f%nslot,ck=tvc_np_is_checkpoint(f);
+ if(f>rl||c_saveall){double t0=now_ms();tvc_np_save(s,f);st_savems+=now_ms()-t0;st_save++;if(ck){e->h=tvc_np_hash_slot(s,TVC_NP_HASH_PEERS);e->f=f;e->valid=1;}}
+ else{st_saveskip++;if(ck){e->h=tvc_np_checkpoint_hash(f);e->f=f;e->valid=1;}}}
 /* frame f's inputs: local + received remote, or the prediction (repeat the newest received remote input) */
-static TvcNpFrameInputs inputs_for(int f){int rl=rl_get();In r;
+static TvcNpFrameInputs inputs_for(int f,int rl){In r;
  if(f<=rl)r=rin[f%RING];else{st_pred++;if(rl>=0)r=rin[rl%RING];else{r.hi=NEU_HI;r.lo=NEU_LO;}}
  used[f%RING]=r;TvcNpFrameInputs in;in.machine[c_side]=lin[f%RING];in.machine[1-c_side]=r;return in;}
 /* first frame < cur whose remote input is now known and differs from the one simulated */
@@ -192,7 +199,8 @@ static void rollback_to(int g){int s=g%nslot;
  double t0=now_ms();int depth=cur-g;extern uint64_t g_gx_drain_tb;uint64_t dr0=g_gx_drain_tb;st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
  for(int f=g+1;f<=cur;f++)lh[f%RING].valid=0;
  last_verified=g-1;
- for(int f=g;f<cur;f++){if(f>g)save_frame(f);TvcNpFrameInputs in=inputs_for(f);tvc_np_advance(&in,TVC_NP_RESIM);}
+ int rl=rl_get();   /* one snapshot for the resim: save decisions and inputs agree */
+ for(int f=g;f<cur;f++){if(f>g)save_frame(f,rl);TvcNpFrameInputs in=inputs_for(f,rl);tvc_np_advance(&in,TVC_NP_RESIM);}
  double d=now_ms()-t0;st_rbms+=d;if(d>st_rbms_max)st_rbms_max=d;
  if(st_rb<=200)nlog("rollback at %d to %d (depth %d, mode %d): resim %.1f ms (GX drain %.1f ms)",cur,g,depth,(int)tvc_np_scene_mode(),d,(g_gx_drain_tb-dr0)/60750.0);}
 
@@ -201,9 +209,9 @@ static void finish(void){
  compare_hashes();
  nlog("exit at session frame %d",cur);
  #define PCT(h,p) ({uint64_t tot=0,acc=0;int r_=100;for(int i=0;i<=100;i++)tot+=h[i];for(int i=0;i<=100;i++){acc+=h[i];if(acc*100>=tot*(p)){r_=i;break;}}r_;})
- nlog("SUMMARY frames %llu | rollbacks %llu, resim frames %llu (avg %.2f, max %llu), failed %llu | predicted frames %llu | saves %llu avg %.3f ms",
+ nlog("SUMMARY frames %llu | rollbacks %llu, resim frames %llu (avg %.2f, max %llu), failed %llu | predicted frames %llu | saves %llu avg %.3f ms, skipped (confirmed) %llu",
   (unsigned long long)st_fresh,(unsigned long long)st_rb,(unsigned long long)st_rbfr,st_rb?(double)st_rbfr/st_rb:0.0,(unsigned long long)st_rbmax,(unsigned long long)st_rbfail,
-  (unsigned long long)st_pred,(unsigned long long)st_save,st_save?st_savems/st_save:0.0);
+  (unsigned long long)st_pred,(unsigned long long)st_save,st_save?st_savems/st_save:0.0,(unsigned long long)st_saveskip);
  nlog("SUMMARY rollback cost (load+resim) avg %.2f ms max %.2f ms | waits %llu (%.0f ms) | time-sync stalls %llu (%llu frames, %.0f ms), slowed frames %llu (%.0f ms) | rtt avg %.1f min %.1f max %.1f ms",
   st_rb?st_rbms/st_rb:0.0,st_rbms_max,(unsigned long long)st_wait,st_waitms,(unsigned long long)st_stall,(unsigned long long)st_stallfr,st_stallms,(unsigned long long)st_slow,st_slowms,rtt,rtt_min,rtt_max);
  nlog("SUMMARY frame time all: p50 %d p99 %d max %.1f ms | fight (mode 2, %llu frames): avg %.2f p50 %d p99 %d max %.1f ms",
@@ -218,12 +226,13 @@ static int handshake(void){
  double t0=now_ms(),last=-1e9,lastmsg=t0;uint32_t nonce=xr();
  for(;;){EnterCriticalSection(&cs);int ph=peer_hello,pg=peer_got,gi=got_input;LeaveCriticalSection(&cs);
   if(ph&&(pg||gi))break;
-  double t=now_ms();if(t-last>=50){Hello h;memset(&h,0,sizeof h);h.h=mkhdr(P_HELLO);h.nonce=nonce;h.got=(uint8_t)ph;h.delay=(uint8_t)c_delay;h.rb=(uint8_t)c_rb;h.memhash=mh;net_send(&h,sizeof h);last=t;}
+  double t=now_ms();if(t-last>=50){Hello h;memset(&h,0,sizeof h);h.h=mkhdr(P_HELLO);h.nonce=nonce;h.got=(uint8_t)ph;h.delay=(uint8_t)c_delay;h.rb=(uint8_t)c_rb;h.hashn=(uint8_t)tvc_np_hash_every();h.memhash=mh;net_send(&h,sizeof h);last=t;}
   if(t-lastmsg>5000){nlog("still waiting for peer...");lastmsg=t;}
   if(t-t0>60000.0+c_timeout*1000.0){nlog("no peer after %.0f s: netplay disabled",(t-t0)/1000);return 0;}
   Sleep(1);}
- for(int i=0;i<3;i++){Hello h;memset(&h,0,sizeof h);h.h=mkhdr(P_HELLO);h.nonce=nonce;h.got=1;h.delay=(uint8_t)c_delay;h.rb=(uint8_t)c_rb;h.memhash=mh;net_send(&h,sizeof h);}
+ for(int i=0;i<3;i++){Hello h;memset(&h,0,sizeof h);h.h=mkhdr(P_HELLO);h.nonce=nonce;h.got=1;h.delay=(uint8_t)c_delay;h.rb=(uint8_t)c_rb;h.hashn=(uint8_t)tvc_np_hash_every();h.memhash=mh;net_send(&h,sizeof h);}
  if(peer_side==c_side)nlog("WARNING: both sides are side %d (P%d): set net.side differently on each instance",c_side,c_side+1);
+ if(peer_hashn!=tvc_np_hash_every())nlog("WARNING: peer checksums every %d frames, we every %d (TVC_NET_HASHN): no checksum comparisons",peer_hashn,tvc_np_hash_every());
  if(peer_memhash!=mh)nlog("WARNING: peer MEM1 hash at session start differs (%016llx): different save data / settings / build -> desync expected",(unsigned long long)peer_memhash);
  nlog("connected after %.1f s (peer side %d, peer delay %d)",(now_ms()-t0)/1000,peer_side,peer_delay);
  EnterCriticalSection(&cs);last_recv=now_ms();LeaveCriticalSection(&cs);det_pace_reset();return 1;}
@@ -276,11 +285,11 @@ static void step(void){
    if(loadable&&++since_stall>30&&sync_avg>=4.0){int n=(int)(sync_avg-1.5);if(n>4)n=4;double t0=now_ms();sleep_until(t0+n*FRAME_MS);
     st_stall++;st_stallfr+=(uint64_t)n;st_stallms+=now_ms()-t0;since_stall=0;sync_avg-=n;waited=1;}}}
  {static int tf=-2;if(tf==-2){const char*e=getenv("TVC_NET_TESTDESYNC");tf=e?atoi(e):-1;}   /* test: corrupt one RAM byte here */
-  if(cur==tf){uint32_t a=tvc_np_chunk_addr(tvc_np_chunk_of(cur))+0x80000u;*MP(a)^=0x5A;nlog("TEST: flipped RAM byte %08X at session frame %d",a,cur);}}
+  if(cur==tf){int nf=(cur+tvc_np_hash_every()-1)/tvc_np_hash_every()*tvc_np_hash_every();uint32_t a=tvc_np_chunk_addr(tvc_np_chunk_of(nf))+0x80000u;   /* the next checkpoint's chunk */*MP(a)^=0x5A;nlog("TEST: flipped RAM byte %08X at session frame %d",a,cur);}}
  {static int df=-2;static uint32_t da,dn;if(df==-2){const char*e=getenv("TVC_NET_DUMP");df=-1;if(e)sscanf(e,"%d:%x:%x",&df,&da,&dn);}   /* diag: frame:addr:len -> netdump_<frame>.bin */
   if(df>=0&&cur>=df&&cur<df+4){char nm[64];snprintf(nm,sizeof nm,"netdump_%d.bin",cur);FILE*f=fopen(nm,"wb");if(f){fwrite(MP(da),1,dn,f);fclose(f);}}}
- double ts0=now_ms();save_frame(cur);double ts1=now_ms();
- TvcNpFrameInputs in=inputs_for(cur);
+ double ts0=now_ms();int rl0=rl_get();save_frame(cur,rl0);double ts1=now_ms();
+ TvcNpFrameInputs in=inputs_for(cur,rl0);
  send_input();
  compare_hashes();double ts2=now_ms();pf_save=ts1-ts0;pf_misc=ts2-ts1;pf_pre=ts0-t;
  if(waited)det_pace_reset();
