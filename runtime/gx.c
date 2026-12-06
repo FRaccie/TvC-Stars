@@ -83,3 +83,4 @@ int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g
 void gx_drain(void){if(gsync)return;while(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)!=gw_local)YieldProcessor();}
 void gx_state(void(*f)(void*,size_t)){gx_drain();f(g_cp,sizeof g_cp);f(g_bp,sizeof g_bp);f(g_xf,sizeof g_xf);f(fifo,sizeof fifo);f(&fl,sizeof fl);
  f((void*)&pe_stat,sizeof pe_stat);f((void*)&pe_token,sizeof pe_token);f(&wgp_sh,sizeof wgp_sh);f(&wgp_s5,sizeof wgp_s5);g_xf_dirty=1;}
+uint64_t gx_backlog(void){return gsync?0:gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE);}

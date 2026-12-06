@@ -112,7 +112,7 @@ static bool extract_payload() {
     fclose(f); fclose(o); if (left) { DeleteFileW(zip.c_str()); return step_fail(L"No hay espacio suficiente en el disco."); }
     rmtree(dest + L"\\fuente");   // stale sources from an older version
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); uint32_t n = 0;
-    int rc = run(L"\"" + wstring(sys) + L"\\tar.exe\" -xvf \"" + zip + L"\" -C \"" + dest + L"\" --strip-components=1", L"", [&](const std::string& l) {
+    int rc = run(L"\"" + wstring(sys) + L"\\tar.exe\" -mxvf \"" + zip + L"\" -C \"" + dest + L"\" --strip-components=1", L"", [&](const std::string& l) {
         if (l.size() > 2 && l[0] == 'x' && l[1] == ' ') { n++; if ((n & 63) == 0) { set_prog(0.03f + 0.09f * std::min(1.f, (float)n / std::max(1u, pay_files))); set_detail(u2w(l.substr(2))); } } });
     DeleteFileW(zip.c_str()); if (rc != 0) return step_fail(L"No se pudieron extraer los archivos (¿espacio libre?).");
     return true;
@@ -132,7 +132,7 @@ static bool build(bool update) {
     set_status(L"Traduciendo el código del juego a C…", L"Unos minutos; el progreso avanza a saltos.", -1);
     rmtree(SRC + L"\\gen"); if (run0(PY + L" tools\\emit.py \"" + data + L"\\sys\\main.dol\" gen", SRC) != 0 || run0(PY + L" tools\\postpatch.py gen", SRC) != 0) return step_fail(L"Falló la traducción del código.");
     set_status(L"Compilando la versión para PC…", L"Puede tardar 10-20 minutos; es normal.", 0.22f);
-    if (run0(L"cmake -S . -B \"" + WK + L"\\build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++", SRC) != 0) return step_fail(L"Falló la preparación de la compilación.");
+    if (run0(L"cmake -S . -B \"" + WK + L"\\build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_SUPPRESS_REGENERATION=ON", SRC) != 0) return step_fail(L"Falló la preparación de la compilación.");
     int rc = run(L"cmake --build \"" + WK + L"\\build\"", SRC, [](const std::string& l) { int a, b; if (l[0] == '[' && sscanf(l.c_str(), "[%d/%d]", &a, &b) == 2 && b > 0) {
         set_prog(0.22f + 0.73f * a / b); size_t p = l.find_last_of("/\\ "); set_detail(L"Compilando " + std::to_wstring(a) + L" de " + std::to_wstring(b) + L"  ·  " + u2w(p == std::string::npos ? l : l.substr(p + 1))); } });
     if (rc != 0) return step_fail(L"Falló la compilación.");
@@ -167,7 +167,7 @@ static DWORD WINAPI worker(LPVOID p) {
     SHCreateDirectoryExW(0, dest.c_str(), 0); logpath = dest + L"\\instalacion.log"; glog = _wfopen(logpath.c_str(), L"w");
     bool ok = (!pay_off || extract_payload()) && build(update); if (ok) finish_install();
     if (glog) { fclose(glog); glog = 0; }
-    if (ok) { set_status(update ? L"¡Actualizado!" : L"¡Listo para jugar!", L"Accesos directos «TvC Stars» y «TvC Stars Online» en el escritorio.", 1); mode = DONE; }
+    if (ok) { set_status(update ? L"¡Actualizado!" : L"¡Listo para jugar!", L"Accesos en el escritorio. Opcional: «Vídeos HD» reescala los vídeos con IA (30-90 min).", 1); mode = DONE; }
     else { set_status(cancel ? L"Instalación cancelada" : L"No se pudo completar", cancel ? L"" : fail_msg, -2); mode = FAIL; }
     InvalidateRect(hwnd, 0, FALSE); CoUninitialize(); return 0;
 }
@@ -243,7 +243,7 @@ static Font *fTitle, *fSub, *fLabel, *fText, *fBtn, *fBig, *fSmall, *fStatus;
 static void text(Graphics& g, const wstring& s, Font* f, Color c, RectF r, StringAlignment ha = StringAlignmentNear, StringAlignment va = StringAlignmentCenter) {
     StringFormat sf; sf.SetAlignment(ha); sf.SetLineAlignment(va); sf.SetTrimming(StringTrimmingEllipsisPath); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(c); g.DrawString(s.c_str(), -1, f, r, &sf, &b); }
 
-enum { B_MIN, B_CLOSE, B_ISO, B_DIR, B_INSTALL, B_UPDATE, B_UNINST, B_GH, B_TW, B_PT, B_LOG, B_FOLDER, B_BACK, B_N };
+enum { B_MIN, B_CLOSE, B_ISO, B_DIR, B_INSTALL, B_UPDATE, B_UNINST, B_GH, B_TW, B_PT, B_LOG, B_FOLDER, B_BACK, B_VIDEO, B_N };
 struct Btn { RectF r; bool on; };
 static Btn bt[B_N];
 static void layout() {
@@ -253,7 +253,7 @@ static void layout() {
     bt[B_ISO] = {RectF(W - 48 - 120, 264, 120, 40), idle}; bt[B_DIR] = {RectF(W - 48 - 120, 356, 120, 40), idle};
     bt[B_INSTALL] = {RectF(48, 440, 300, 58), mode != WORK}; bt[B_UPDATE] = {RectF(364, 440, 180, 58), idle}; bt[B_UNINST] = {RectF(560, 440, 180, 58), idle};
     bt[B_LOG] = {RectF(364, 440, 180, 58), mode == FAIL && !logpath.empty()}; bt[B_FOLDER] = {RectF(364, 440, 180, 58), mode == DONE && !inst_dir.empty()};
-    bt[B_BACK] = {RectF(560, 440, 180, 58), mode == DONE || mode == FAIL};
+    bt[B_BACK] = {RectF(560, 440, 180, 58), mode == DONE || mode == FAIL}; bt[B_VIDEO] = {RectF(756, 440, 116, 58), mode == DONE && !inst_dir.empty()};
     bt[B_GH] = {RectF(W - 48 - 3 * 118 - 2 * 10, H - 52, 118, 34), true}; bt[B_TW] = {RectF(W - 48 - 2 * 118 - 10, H - 52, 118, 34), true}; bt[B_PT] = {RectF(W - 48 - 118, H - 52, 118, 34), true};
 }
 static bool can_install() { return pay_off && iso_ok == 1 && !dest.empty(); }
@@ -312,7 +312,7 @@ static void paint(HDC dc) {
         text(g, de, fSmall, C(0x9AA0C4), RectF(72, 348, W - 144, 40), StringAlignmentNear, StringAlignmentNear);
         if (mode == WORK) text(g, L"Puedes seguir usando el PC. No cierres esta ventana.", fSmall, C(0x6C7298), RectF(72, 386, W - 144, 20), StringAlignmentNear);
         if (mode == DONE) draw_btn(g, B_INSTALL, L"¡JUGAR!", 0); if (mode == FAIL) draw_btn(g, B_INSTALL, L"Reintentar", 0, can_install() || !inst_dir.empty());
-        if (bt[B_LOG].on) draw_btn(g, B_LOG, L"Ver registro", 1); if (bt[B_FOLDER].on) draw_btn(g, B_FOLDER, L"Abrir carpeta", 1); if (bt[B_BACK].on) draw_btn(g, B_BACK, L"Volver", 1);
+        if (bt[B_LOG].on) draw_btn(g, B_LOG, L"Ver registro", 1); if (bt[B_FOLDER].on) draw_btn(g, B_FOLDER, L"Abrir carpeta", 1); if (bt[B_BACK].on) draw_btn(g, B_BACK, L"Volver", 1); if (bt[B_VIDEO].on) draw_btn(g, B_VIDEO, L"Vídeos HD", 1);
     }
     { Pen sep(C(0x23263C), 1); g.DrawLine(&sep, 48.f, H - 70, W - 48, H - 70); }
     text(g, L"Proyecto de fans sin ánimo de lucro.\nNo incluye ningún archivo del juego.", fSmall, C(0x6C7298), RectF(48, H - 58, 360, 44), StringAlignmentNear);
@@ -339,6 +339,7 @@ static void click(int id) {
     case B_LOG: ShellExecuteW(0, L"open", logpath.c_str(), 0, 0, SW_SHOWNORMAL); break;
     case B_FOLDER: ShellExecuteW(0, L"open", inst_dir.c_str(), 0, 0, SW_SHOWNORMAL); break;
     case B_BACK: mode = IDLE; break;
+    case B_VIDEO: ShellExecuteW(0, L"open", (inst_dir + L"\\Mejorar_videos.bat").c_str(), 0, inst_dir.c_str(), SW_SHOWNORMAL); break;
     case B_GH: ShellExecuteW(0, L"open", URL_GH, 0, 0, SW_SHOWNORMAL); break;
     case B_TW: ShellExecuteW(0, L"open", URL_TW, 0, 0, SW_SHOWNORMAL); break;
     case B_PT: ShellExecuteW(0, L"open", URL_PT, 0, 0, SW_SHOWNORMAL); break;

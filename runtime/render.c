@@ -232,7 +232,7 @@ static void prof(void){static int pf=-1;if(pf<0)pf=getenv("TVC_PROF")!=0;if(!pf)
   double gly=(g_gly_tb-lg_)/60750.0,spc=(g_spc_tb-ls_)/60750.0,txt=(g_tex_tb-lt_)/60750.0;lg_=g_gly_tb;ls_=g_spc_tb;lt_=g_tex_tb;
   if(dv>1)fprintf(stderr,"[miss] tex %.1f glyph %.1f spec %.1f cpubusy %u/%ums vis=%u gxreal %.1fms texnew %u (%ukpx) draws %u irq %.1f ax %.1f disc %.1f\n",txt,gly,spc,bs,as,dv,busy,g_texnew,g_texpx/1000,g_ndraw,(g_irq_tb-li)/60750.0,(g_ax_tb-la)/60750.0,(g_di_tb-ld2)/60750.0);
   li=g_irq_tb;la=g_ax_tb;ld2=g_di_tb;ls=g_swap_tb;g_ndraw=0;}lt=t;lb=g_gxb;g_texnew=g_texpx=g_ncopy=0;}
-void r_copy(uint32_t v){if(!rb)return;r_flush();
+uint32_t g_npresent;void r_copy(uint32_t v){if(!rb)return;r_flush();
  if(!(v&0x4000))efb_to_tex();
  if(v&0x4000){uint32_t s=g_bp[0x49],d=g_bp[0x4A];int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
   present(x,y,w,h);
@@ -242,7 +242,7 @@ void r_copy(uint32_t v){if(!rb)return;r_flush();
   {uint64_t tp0=rt_tb();
    {static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;if(!(g_vi_ext&&np)){extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per)pace_wait(tgt);}}
    prof();g_swap_tb+=rt_tb()-tp0;}
-  {uint64_t t0=rt_tb();rb->swap();g_swap_tb+=rt_tb()-t0;}
+  {uint64_t t0=rt_tb();rb->swap();g_swap_tb+=rt_tb()-t0;g_npresent++;}
   {static int pc=-1;if(pc<0)pc=getenv("TVC_PACE")!=0;if(pc){static uint64_t lt,h[8];static int n;uint64_t t=rt_tb();if(lt){double ms=(t-lt)/60750.0;int b=ms<12?0:ms<15?1:ms<16?2:ms<17.5?3:ms<20?4:ms<30?5:ms<40?6:7;h[b]++;}lt=t;if(++n%600==0){fprintf(stderr,"[pace] <12:%llu <15:%llu <16:%llu <17.5:%llu <20:%llu <30:%llu <40:%llu more:%llu\n",h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]);memset(h,0,sizeof h);}}}
   {static DWORD lt;static int fc;fc++;DWORD now=GetTickCount();if(now-lt>=1000){char tt[96];snprintf(tt,96,"TvC - %d fps",fc*1000/(int)(now-lt?now-lt:1));SetWindowTextA(hwnd,tt);
    if(getenv("TVC_FPS")){extern volatile uint32_t g_vi_cnt;static uint32_t lv;extern uint64_t g_si_max,g_si_tot;fprintf(stderr,"[fps] %d vi %u si %.2fms max %.2fms\n",fc,g_vi_cnt-lv,g_si_tot/60750.0,g_si_max/60750.0);g_si_max=0;g_si_tot=0;lv=g_vi_cnt;}fc=0;lt=now;}}

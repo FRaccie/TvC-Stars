@@ -64,7 +64,8 @@ static VkSemaphore acq_sem[NF],ren_sem[8];static int acquired,acq_waited;static 
 typedef struct{int kind;uint64_t serial;VkImage img;VkImageView view;AL al;VkPipeline p;VkBuffer b;VkDeviceMemory m;}GB;static GB*gb;static int ngb,gbcap;
 static void garbage(GB g){g.serial=cur_serial;if(ngb==gbcap){gbcap=gbcap?gbcap*2:256;gb=realloc(gb,gbcap*sizeof(GB));}gb[ngb++]=g;}
 static void collect(void){int j=0;for(int i=0;i<ngb;i++){GB*g=&gb[i];if(g->serial<=done_serial){if(g->view)vkDestroyImageView(dev,g->view,0);if(g->img)vkDestroyImage(dev,g->img,0);if(g->al.s)blk_free(g->al);}else gb[j++]=*g;}ngb=j;}
-static void wait_slot(int s){if(fr[s].serial>done_serial){vkWaitForFences(dev,1,&fr[s].f,VK_TRUE,~0ull);if(fr[s].serial>done_serial)done_serial=fr[s].serial;}}
+static int vk_nerr;static void vk_err(const char*w,VkResult r){if(vk_nerr++<8){fprintf(stderr,"[vk] %s failed: %d%s\n",w,(int)r,r==VK_ERROR_DEVICE_LOST?" (device lost: driver reset the GPU)":"");fflush(stderr);}}
+static void wait_slot(int s){if(fr[s].serial>done_serial){VkResult e=vkWaitForFences(dev,1,&fr[s].f,VK_TRUE,5000000000ull);if(e)vk_err("fence wait",e);if(fr[s].serial>done_serial)done_serial=fr[s].serial;}}
 static void wait_serial(uint64_t s){for(int i=0;i<NF;i++)if(fr[i].serial&&fr[i].serial<=s)wait_slot(i);if(done_serial<s)done_serial=s;}
 static void cb_begin(void){VkCommandBufferBeginInfo bi={VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};vkResetCommandBuffer(cb,0);vkBeginCommandBuffer(cb,&bi);}
 static void end_rp(void);static void invalidate(void);
@@ -72,7 +73,7 @@ static void submit(int last){end_rp();vkEndCommandBuffer(cb);VkPipelineStageFlag
  VkSubmitInfo si={VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
  if(acquired&&!acq_waited){si.waitSemaphoreCount=1;si.pWaitSemaphores=&acq_sem[fi];si.pWaitDstStageMask=&ws;acq_waited=1;}
  if(last&&acquired){si.signalSemaphoreCount=1;si.pSignalSemaphores=&ren_sem[ai];}
- vkResetFences(dev,1,&fr[fi].f);vkQueueSubmit(q,1,&si,fr[fi].f);fr[fi].serial=cur_serial++;}
+ vkResetFences(dev,1,&fr[fi].f);{VkResult e=vkQueueSubmit(q,1,&si,fr[fi].f);if(e<0)vk_err("submit",e);}fr[fi].serial=cur_serial++;}
 /* submit what is recorded and wait (ring overflow, screenshot) */
 static void flush_wait(void){submit(0);wait_slot(fi);cb_begin();invalidate();}
 
@@ -381,7 +382,7 @@ static void vk_present(int x,int y,int w,int h,int winw,int winh,int dx,int dy,i
 static void vk_swap(void){if(!acquired){/* nothing presented (minimized): just flush the work */submit(0);}
  else{barrier(sc_img[ai],VK_IMAGE_ASPECT_COLOR_BIT,sc_lay[ai],VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,0,1);submit(1);
   VkPresentInfoKHR pi={VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&ren_sem[ai];pi.swapchainCount=1;pi.pSwapchains=&sc;pi.pImageIndices=&ai;
-  VkResult r=vkQueuePresentKHR(q,&pi);if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR)sc_w=0;acquired=0;}
+  VkResult r=vkQueuePresentKHR(q,&pi);if(r<0&&r!=VK_ERROR_OUT_OF_DATE_KHR)vk_err("present",r);if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR)sc_w=0;acquired=0;}
  fi=(fi+1)%NF;cb=fr[fi].cb;wait_slot(fi);collect();cb_begin();invalidate();
  {static DWORD ls;DWORD now=GetTickCount();if(pc_new>0&&now-ls>15000){ls=now;InterlockedExchange(&pc_new,0);pcache_save();}}}
 static VkBuffer rb_buf;static VkDeviceMemory rb_mem;static uint8_t*rb_ptr;static VkDeviceSize rb_size;
