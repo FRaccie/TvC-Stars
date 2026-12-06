@@ -23,12 +23,15 @@ static void switch_to(int i){if(i==cur)return;cur=i;g_curc=th[i].c;g_curfi=i;Swi
 /* ---- HLE entry points ---- */
 void hle_OSSaveContext(Ctx*c){uint32_t x=c->r[3];bind_cur(x);st32(x+4,c->r[1]);st32(x+8,c->r[2]);st32(x+0x34,c->r[13]);st32(x+0x84,c->lr);c->r[3]=0;}
 static int in_irq_[64];static int nlive=1;
+/* fiber generation: bumped on every fiber create and free. A snapshot holds th[] (host fiber/Ctx pointers) and per-fiber
+   contexts/stacks for the fibers alive at the save, so state.c refuses a load when this differs from the save's value */
+static uint32_t fib_gen;uint32_t os_fiber_gen(void){return fib_gen;}
 void hle_OSLoadContext(Ctx*c){uint32_t x=c->r[3];st16(x+0x1A2,ld16(x+0x1A2)&~2u);int i=find(x);
  if(i==cur)return;
  if(i<0){for(i=1;i<nth&&th[i].fiber;i++);   /* first free slot (released by hook_OSCreateThread), else a new one */
   if(i==nth){if(nth==64){fprintf(stderr,"too many threads\n");ExitProcess(4);}nth++;}nlive++;
   fprintf(stderr,"[os] new fiber %d (%d live) ctx=%08X pc=%08X sp=%08X cur=%d curctx=%08X\n",i,nlive,x,ld32(x+0x198),ld32(x+4),cur,th[cur].ctx);th[i].ctx=x;ctxbind(x,i);th[i].c=_aligned_malloc(sizeof(Ctx),64);memset(th[i].c,0,sizeof(Ctx));load_ctx(th[i].c,x);
-  in_irq_[i]=0;th[i].fiber=CreateFiberEx(64<<10,8<<20,0,fiber_main,&th[i]);}
+  in_irq_[i]=0;th[i].fiber=CreateFiberEx(64<<10,8<<20,0,fiber_main,&th[i]);fib_gen++;}
  switch_to(i);}
 /* OSCreateThread (hle.txt hook, runs before the original): the OSThread at r3 is being (re)initialised. If an older
    thread with the same OSThread struct still has a fiber (it finished or was cancelled; e.g. the THP player's static
@@ -37,7 +40,7 @@ void hle_OSLoadContext(Ctx*c){uint32_t x=c->r[3];st16(x+0x1A2,ld16(x+0x1A2)&~2u)
 void hook_OSCreateThread(Ctx*c){uint32_t x=c->r[3];int i=find(x);if(i<0||i==cur)return;
  if(i==0){unbind(x);return;}   /* the main thread's fiber is never freed */
  fprintf(stderr,"[os] free fiber %d ctx=%08X (thread re-created)\n",i,x);
- DeleteFiber(th[i].fiber);_aligned_free(th[i].c);th[i].fiber=0;th[i].c=0;th[i].ctx=0;in_irq_[i]=0;nlive--;
+ DeleteFiber(th[i].fiber);_aligned_free(th[i].c);th[i].fiber=0;th[i].c=0;th[i].ctx=0;in_irq_[i]=0;nlive--;fib_gen++;
  for(int k=0;k<nmp;)if(mp[k].fi==i)mp[k]=mp[--nmp];else k++;}
 /* ---- interrupts ---- */
 static uint64_t dec_deadline;static int dec_armed;

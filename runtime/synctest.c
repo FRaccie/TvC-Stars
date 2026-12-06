@@ -51,7 +51,7 @@ static int started,fm,maxf=-1,resim_left,rb_from,rb_to,rb_depth,rb_bad,boundary,
 static FILE*o;static double t_last,t_load0;
 /* stats */
 static struct{uint64_t n;double sum,max;}sv,hs,fr,ld[MAXD+1],rs[MAXD+1];
-static uint64_t n_rb,n_rb_m2,n_mis,n_mis_frames,n_m2_frames,n_frames,n_rb_disc,n_rb_ipc,n_rb_nand,n_mis_disc,n_ld_fail[3],n_nodirty,n_verify_bad,n_boundary_skip;
+static uint64_t n_rb,n_rb_m2,n_mis,n_mis_frames,n_m2_frames,n_frames,n_rb_disc,n_rb_ipc,n_rb_nand,n_mis_disc,n_ld_fail[4],n_nodirty,n_verify_bad,n_boundary_skip;
 static int maxd_seen;
 static void st(void*s_,double v){struct{uint64_t n;double sum,max;}*s=s_;s->n++;s->sum+=v;if(v>s->max)s->max=v;}
 static uint32_t xr(void){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return seed;}
@@ -86,8 +86,8 @@ static void full_hash(uint64_t*out){for(uint32_t i=0;i<NP;i++)out[i]=hbytes(MP(p
 
 static void write_cost(void){FILE*f=fopen("synctest_cost.txt","w");if(!f)return;
  fprintf(f,"frames: %llu new (first-pass) frames, %llu in mode 2; rollbacks %llu (%llu in mode 2), max depth %d\n",(unsigned long long)n_frames,(unsigned long long)n_m2_frames,(unsigned long long)n_rb,(unsigned long long)n_rb_m2,maxd_seen);
- fprintf(f,"mismatches: %llu rollbacks with divergence, %llu frames diverged; %llu load failures (-1:%llu -2:%llu), %llu skipped at scene boundary; pages changed without dirty mark: %llu; load verify failures: %llu\n",
-  (unsigned long long)n_mis,(unsigned long long)n_mis_frames,(unsigned long long)(n_ld_fail[1]+n_ld_fail[2]),(unsigned long long)n_ld_fail[1],(unsigned long long)n_ld_fail[2],(unsigned long long)n_boundary_skip,(unsigned long long)n_nodirty,(unsigned long long)n_verify_bad);
+ fprintf(f,"mismatches: %llu rollbacks with divergence, %llu frames diverged; %llu load failures (-1:%llu -2:%llu -3:%llu), %llu skipped at scene boundary; pages changed without dirty mark: %llu; load verify failures: %llu\n",
+  (unsigned long long)n_mis,(unsigned long long)n_mis_frames,(unsigned long long)(n_ld_fail[1]+n_ld_fail[2]+n_ld_fail[3]),(unsigned long long)n_ld_fail[1],(unsigned long long)n_ld_fail[2],(unsigned long long)n_ld_fail[3],(unsigned long long)n_boundary_skip,(unsigned long long)n_nodirty,(unsigned long long)n_verify_bad);
  fprintf(f,"rollbacks spanning disc reads: %llu (with divergence %llu), spanning NAND requests: %llu, starting with an IPC reply in flight: %llu\n",(unsigned long long)n_rb_disc,(unsigned long long)n_mis_disc,(unsigned long long)n_rb_nand,(unsigned long long)n_rb_ipc);
  fprintf(f,"state_save: avg %.3f ms max %.3f ms (n=%llu); synctest hashing overhead avg %.3f ms max %.3f ms\n",sv.n?sv.sum/sv.n:0,sv.max,(unsigned long long)sv.n,hs.n?hs.sum/hs.n:0,hs.max);
  fprintf(f,"normal frame (hook to hook, no load in between): avg %.2f ms max %.2f ms (n=%llu)\n",fr.n?fr.sum/fr.n:0,fr.max,(unsigned long long)fr.n);
@@ -125,7 +125,7 @@ static int rollback(uint32_t mode,uint32_t sub,int pre){int d=0;
  if(d<=0)return 0;
  int T=fm-d;Rec*t=&frec[T%R];
  double tl=now_ms();int rr=state_load(t->id);double tl1=now_ms();
- if(rr<0){n_ld_fail[-rr]++;if(n_ld_fail[-rr]<20){fprintf(o,"frame %d: state_load(frame %d, id %d) -> %d%s (mode %d sub %d)\n",fm,T,t->id,rr,rr==-2?" (current fiber differs from the one at save)":"",(int)mode,(int)sub);fflush(o);}return 0;}
+ if(rr<0){n_ld_fail[-rr]++;if(n_ld_fail[-rr]<20){fprintf(o,"frame %d: state_load(frame %d, id %d) -> %d%s (mode %d sub %d)\n",fm,T,t->id,rr,rr==-2?" (current fiber differs from the one at save)":rr==-3?" (guest thread fiber created/freed since the save)":"",(int)mode,(int)sub);fflush(o);}return 0;}
  n_rb++;if(mode==2)n_rb_m2++;if(d>maxd_seen)maxd_seen=d;st(&ld[d],tl1-tl);t_load0=tl;
  int disc=0,nand=0;for(int g=T+1;g<=fm-pre;g++){disc+=frec[g%R].disc;nand+=frec[g%R].nand;}if(disc)n_rb_disc++;if(nand)n_rb_nand++;if(t->ipc_inflight)n_rb_ipc++;
  if(disc||nand||t->ipc_inflight){static int nl;if(nl++<40){fprintf(o,"frame %d: rollback %d frames across %d disc reads, %d NAND requests, %u IPC replies in flight at target\n",fm,d,disc,nand,t->ipc_inflight);fflush(o);}}

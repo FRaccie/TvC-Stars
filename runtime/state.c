@@ -24,12 +24,12 @@ typedef struct{uint8_t*d;size_t n,cap;}Buf;
 static void*bput(Buf*b,const void*s,size_t n){if(b->n+n>b->cap){size_t c=b->cap?b->cap:65536;while(c<b->n+n)c*=2;b->d=realloc(b->d,c);b->cap=c;}
  void*o=b->d+b->n;if(s)memcpy(o,s,n);b->n+=n;return o;}
 
-typedef struct{int id,cur;Buf undo;Buf misc;uint32_t nundo,stackbytes,misc_core;}Slot;
+typedef struct{int id,cur;Buf undo;Buf misc;uint32_t nundo,stackbytes,misc_core,fgen;}Slot;
 static Slot slots[STATE_SLOTS];static int s_head=-1,s_count,s_nextid;   /* s_head = newest */
 static int inited;
 
 /* ---- external runtime state (os.c / runtime.c accessors) ---- */
-int os_nth(void);int os_cur(void);void*os_fiber(int i);Ctx*os_fiber_ctx(int i);void os_state_blobs(void(*cb)(void*,size_t));uint32_t*rt_spr_regs(void);
+int os_nth(void);int os_cur(void);void*os_fiber(int i);Ctx*os_fiber_ctx(int i);void os_state_blobs(void(*cb)(void*,size_t));uint32_t os_fiber_gen(void);uint32_t*rt_spr_regs(void);
 
 /* Win32 FIBER layout (x64, undocumented but stable since Vista): +0x10 StackBase, +0x18 StackLimit, +0x20 DeallocationStack,
    +0x30 CONTEXT. Verified at runtime; fiber host restore is disabled if the check fails. */
@@ -140,7 +140,7 @@ int state_save(void){if(!inited)init();
     while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(q,sh+l*LN,LN);memcpy(sh+l*LN,h+l*LN,LN);q+=LN;}
     s->nundo++;}}}
  last_dirty=nd;
- s->stackbytes=misc_save(&s->misc,&s->misc_core);s->cur=os_cur();s->id=s_nextid++;
+ s->stackbytes=misc_save(&s->misc,&s->misc_core);s->cur=os_cur();s->fgen=os_fiber_gen();s->id=s_nextid++;
  s_head=k;if(s_count<STATE_SLOTS)s_count++;return s->id;}
 /* ---- introspection for synctest ---- */
 void state_newest_changed(void(*cb)(uint32_t addr)){if(s_head<0)return;Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
@@ -153,6 +153,10 @@ int state_load(int id){if(!inited||!s_count)return -1;
  /* ids are monotonic but not contiguous in the ring (a load pops newer slots, later saves get fresh ids): search */
  int k=-1;for(int i=0;i<s_count;i++){int j=(s_head-i+STATE_SLOTS)%STATE_SLOTS;if(slots[j].id==id){k=j;break;}if(slots[j].id<id)break;}
  if(k<0)return -1;if(slots[k].cur!=os_cur())return -2;
+ /* a guest thread fiber was created or freed since the save: the snapshot's th[], fiber contexts and stacks describe other
+    fibers (and the number of saved contexts depends on the slots in use), so nothing may be written back. Checked before
+    any memory is touched; the ring is left as it was */
+ if(slots[k].fgen!=os_fiber_gen()){static int logged;if(!logged){logged=1;fprintf(stderr,"[state] load refused: guest thread fiber created/freed since the save (fiber generation %u at save, %u now); further refusals not logged\n",slots[k].fgen,os_fiber_gen());}return -3;}
  /* 1: blocks written since the newest save -> back to the newest save (shadow) */
  for(int r=0;r<2;r++){uint32_t p0=r?M2_FIRST:0,p1=r?M2_FIRST+M2_PAGES:M1_PAGES;
   for(uint32_t g=p0;g<p1;g+=4){const __m128i*v=(const __m128i*)(g_dirty+(size_t)g*BPP);

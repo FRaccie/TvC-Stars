@@ -35,6 +35,7 @@ int tvc_np_save(int s,int frame){if(s<0||s>=nslot){failure="save: bad slot";retu
  int id=state_save();slot[s].used=1;slot[s].frame=frame;slot[s].id=id;slot[s].hash=tvc_np_is_checkpoint(frame)?tvc_np_checkpoint_hash(frame):0;return 1;}
 int tvc_np_load(int s){if(s<0||s>=nslot||!slot[s].used){failure="load: slot empty or invalidated by an earlier load";return 0;}
  int r=state_load(slot[s].id);if(r==-2){failure="load refused: a different guest thread is running than at the save";return 0;}
+ if(r==-3){failure="load refused: a guest thread was created or ended since the save";return 0;}
  if(r<0){failure="load failed: save no longer held by state.c";return 0;}
  for(int i=0;i<nslot;i++)if(slot[i].used&&slot[i].id>slot[s].id)slot[i].used=0;   /* state.c dropped every newer save */
  return 1;}
