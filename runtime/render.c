@@ -25,7 +25,7 @@ static GLuint st_lf,st_lp,st_lv;
 #define UPR(p) (st_lp=0,glUseProgram(p))
 #define BVA(v) (st_lv=0,glBindVertexArray(v))
 GLF(void,glBlitFramebuffer,(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum))GLF(void,glActiveTexture,(GLenum))
-GLF(void,glBlendFuncSeparate,(GLenum,GLenum,GLenum,GLenum))GLF(void,glBlendEquation,(GLenum))GLF(void,glGenRenderbuffers,(GLsizei,GLuint*))GLF(void,glBindRenderbuffer,(GLenum,GLuint))GLF(void,glRenderbufferStorageMultisample,(GLenum,GLsizei,GLenum,GLsizei,GLsizei))GLF(void,glFramebufferRenderbuffer,(GLenum,GLenum,GLenum,GLuint))GLF(GLenum,glCheckFramebufferStatus,(GLenum))GLF(void,glBlendColor,(GLfloat,GLfloat,GLfloat,GLfloat))GLF(void,glBindBufferBase,(GLenum,GLuint,GLuint))
+GLF(void,glBlendFuncSeparate,(GLenum,GLenum,GLenum,GLenum))GLF(void,glBlendEquation,(GLenum))GLF(void,glGenRenderbuffers,(GLsizei,GLuint*))GLF(void,glBindRenderbuffer,(GLenum,GLuint))GLF(void,glRenderbufferStorageMultisample,(GLenum,GLsizei,GLenum,GLsizei,GLsizei))GLF(void,glFramebufferRenderbuffer,(GLenum,GLenum,GLenum,GLuint))GLF(GLenum,glCheckFramebufferStatus,(GLenum))GLF(void,glBlendColor,(GLfloat,GLfloat,GLfloat,GLfloat))GLF(void,glBindBufferBase,(GLenum,GLuint,GLuint))typedef struct __GLsync*GLsync;GLF(void,glBufferStorage,(GLenum,GLsizeiptr,const void*,GLuint))GLF(GLsync,glFenceSync,(GLenum,GLuint))GLF(GLenum,glClientWaitSync,(GLsync,GLuint,uint64_t))GLF(void,glDeleteSync,(GLsync))GLF(void,glBindBufferRange,(GLenum,GLuint,GLuint,GLintptr,GLsizeiptr))
 GLF(void,glGenQueries,(GLsizei,GLuint*))GLF(void,glBeginQuery,(GLenum,GLuint))GLF(void,glEndQuery,(GLenum))GLF(void,glGetQueryObjectuiv,(GLuint,GLenum,GLuint*))GLF(void*,glMapBufferRange,(GLenum,intptr_t,intptr_t,GLbitfield))GLF(GLboolean,glUnmapBuffer,(GLenum))GLF(GLuint,glGetUniformBlockIndex,(GLuint,const GLchar*))GLF(void,glUniformBlockBinding,(GLuint,GLuint,GLuint))
 GLF(HGLRC,wglCreateContextAttribsARB,(HDC,HGLRC,const int*))GLF(BOOL,wglSwapIntervalEXT,(int))
 static void*glp(const char*n){void*p=(void*)wglGetProcAddress(n);if(!p){fprintf(stderr,"[gl] missing %s\n",n);}return p;}
@@ -142,7 +142,7 @@ static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAd
  if(!fo||!fw)return 0;OAH o;memset(&o,0,sizeof o);o.hDc=GetDC(0);if(fo(&o)!=0)return 0;WVB w={o.hAdapter,0,o.src};
  SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);int n=0;for(;;){if(!vs_k||fw(&w)!=0){g_vi_ext=0;Sleep(5);continue;}g_vi_ext=1;if(++n>=vs_k){n=0;InterlockedExchange(&g_vi_req,1);{static int nv;static uint64_t t0;uint64_t rt_tb(void);uint64_t t=rt_tb();if(!t0)t0=t;if(++nv==240){double sec=(t-t0)/60750000.0;if(sec<3.88||sec>4.12){vs_k=0;g_vi_ext=0;fprintf(stderr,"[pace] vblank clock gives %.1f VI/s: using the internal timer\n",240/sec);return 0;}nv=0;t0=t;}}}}}
 static void apply_vsync(int on){(void)on;if(wglSwapIntervalEXT)wglSwapIntervalEXT(0);/* never block the GX thread: presents are paced to the VI/vblank instead (DWM composes tear-free) */}
-void r_init(void){scale=cfg_scale;pace_init();if(vs_k&&!getenv("TVC_NOVBL"))CreateThread(0,0,vbl_thread,0,0,0);if(cfg_widescreen)winw=1280,winh=720;WNDCLASSA wc={0};wc.lpfnWndProc=wp;wc.hInstance=GetModuleHandleA(0);wc.lpszClassName="tvc";wc.hCursor=LoadCursor(0,IDC_ARROW);RegisterClassA(&wc);
+void r_init(void){scale=cfg_scale;if(!getenv("TVC_NOMSCAP")){int mx=scale>=6?2:scale>=4?4:8;if(cfg_msaa>mx){fprintf(stderr,"[r] msaa %d -> %d (scale %d)\n",cfg_msaa,mx,scale);cfg_msaa=mx;}}pace_init();if(vs_k&&!getenv("TVC_NOVBL"))CreateThread(0,0,vbl_thread,0,0,0);if(cfg_widescreen)winw=1280,winh=720;WNDCLASSA wc={0};wc.lpfnWndProc=wp;wc.hInstance=GetModuleHandleA(0);wc.lpszClassName="tvc";wc.hCursor=LoadCursor(0,IDC_ARROW);RegisterClassA(&wc);
  RECT rc={0,0,winw,winh};AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,0);
  hwnd=CreateWindowA("tvc","TvC native",WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,rc.right-rc.left,rc.bottom-rc.top,0,0,wc.hInstance,0);
  hdc=GetDC(hwnd);PIXELFORMATDESCRIPTOR pfd={sizeof pfd,1,PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER,PFD_TYPE_RGBA,32};pfd.cDepthBits=24;
@@ -152,7 +152,7 @@ void r_init(void){scale=cfg_scale;pace_init();if(vs_k&&!getenv("TVC_NOVBL"))Crea
  L(glCreateShader);L(glShaderSource);L(glCompileShader);L(glGetShaderiv);L(glGetShaderInfoLog);L(glCreateProgram);L(glAttachShader);L(glLinkProgram);L(glDeleteProgram);L(glDetachShader);L(glDeleteShader);L(glUseProgram);
  L(glGetUniformLocation);L(glUniform4fv);L(glUniform2fv);L(glUniform1i);L(glUniform1iv);L(glUniform4iv);L(glGenBuffers);L(glBindBuffer);L(glBufferData);L(glGenVertexArrays);L(glBindVertexArray);
  L(glVertexAttribPointer);L(glVertexAttribIPointer);L(glEnableVertexAttribArray);L(glGenSamplers);L(glBindSampler);L(glSamplerParameteri);L(glSamplerParameterf);L(glGenFramebuffers);L(glBindFramebuffer);L(glFramebufferTexture2D);L(glBlitFramebuffer);
- L(glActiveTexture);L(glBlendFuncSeparate);L(glBlendEquation);L(glBlendColor);L(glUniform3fv);L(glUniform2f);L(glUniform1f);L(glGenRenderbuffers);L(glBindRenderbuffer);L(glRenderbufferStorageMultisample);L(glFramebufferRenderbuffer);L(glCheckFramebufferStatus);L(glBindBufferBase);L(glMapBufferRange);L(glGenQueries);L(glBeginQuery);L(glEndQuery);L(glGetQueryObjectuiv);L(glUnmapBuffer);L(glGetUniformBlockIndex);L(glUniformBlockBinding);L(wglSwapIntervalEXT);
+ L(glActiveTexture);L(glBlendFuncSeparate);L(glBlendEquation);L(glBlendColor);L(glUniform3fv);L(glUniform2f);L(glUniform1f);L(glGenRenderbuffers);L(glBindRenderbuffer);L(glRenderbufferStorageMultisample);L(glFramebufferRenderbuffer);L(glCheckFramebufferStatus);L(glBindBufferBase);L(glBufferStorage);L(glFenceSync);L(glClientWaitSync);L(glDeleteSync);L(glBindBufferRange);L(glMapBufferRange);L(glGenQueries);L(glBeginQuery);L(glEndQuery);L(glGetQueryObjectuiv);L(glUnmapBuffer);L(glGetUniformBlockIndex);L(glUniformBlockBinding);L(wglSwapIntervalEXT);
  apply_vsync(cfg_vsync);if(cfg_fullscreen)toggle_fs();
  glGenTextures(1,&efb_col);glBindTexture(GL_TEXTURE_2D,efb_col);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,640*scale,528*scale,0,GL_RGBA,GL_UNSIGNED_BYTE,0);
  glGenTextures(1,&efb_dep);glBindTexture(GL_TEXTURE_2D,efb_dep);glTexImage2D(GL_TEXTURE_2D,0,0x81A6/*DEPTH24*/,640*scale,528*scale,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,0);
@@ -203,8 +203,24 @@ static void decode(int f,uint32_t cnt,const uint8_t*p,uint32_t base){uint32_t lo
   for(int i=0;i<8;i++){t=(hi>>(2*i))&3;if(!t)continue;open_attr(t,4+i,&sp);if(t==1)src=sp;o->t[i][0]=comp(tf[i],ts[i]);if(tc[i])o->t[i][1]=comp(tf[i],ts[i]);close_attr(t,&sp);}
   p=sp;}}
 /* ---------- draw ---------- */
-static GLint U(const char*n){static struct{GLuint p;const char*n;GLint l;}uc[16384];uint32_t h=(uint32_t)(((uintptr_t)n>>3)*2654435761u^prog*40503u)&16383;
- for(int t=0;t<64;t++){uint32_t q=(h+t)&16383;if(uc[q].p==prog&&uc[q].n==n)return uc[q].l;if(!uc[q].p){uc[q].p=prog;uc[q].n=n;uc[q].l=glGetUniformLocation(prog,n);return uc[q].l;}}return glGetUniformLocation(prog,n);}
+
+/* persistent-mapped streaming rings (3 fenced segments) */
+typedef struct{GLuint b;GLenum t;uint8_t*m;uint32_t sz,ofs,seg;GLsync f[3];}RING;
+static RING rg_v,rg_i,rg_x;static int rg_ok=-1;
+static void rg_init(RING*r,GLenum t,uint32_t sz){r->t=t;r->sz=sz;glGenBuffers(1,&r->b);glBindBuffer(t,r->b);glBufferStorage(t,sz,0,0x0002|0x0040|0x0080);r->m=(uint8_t*)glMapBufferRange(t,0,sz,0x0002|0x0040|0x0080);}
+static uint32_t rg_put(RING*r,const void*d,uint32_t n,uint32_t al){uint32_t o=(r->ofs+al-1)&~(al-1);uint32_t ss=r->sz/3;
+ if(o+n>r->sz)o=r->sz;uint32_t ns=o/ss;if(ns>2)ns=3;
+ if(ns!=r->seg){for(uint32_t k=r->seg;k!=ns&&k<3;k++){if(r->f[k])glDeleteSync(r->f[k]);r->f[k]=glFenceSync(0x9117,0);}
+  if(ns>2){ns=0;o=0;}
+  if(r->f[ns]){uint64_t t0=rt_tb();glClientWaitSync(r->f[ns],1,~0ull);{double ms=(double)(rt_tb()-t0)/60750.0;if(ms>2)fprintf(stderr,"[ring] %c wait %.1fms\n",r->t==0x8892?(char)86:r->t==0x8893?(char)73:(char)88,ms);}glDeleteSync(r->f[ns]);r->f[ns]=0;}r->seg=ns;}
+ memcpy(r->m+o,d,n);r->ofs=o+n;return o;}
+static struct UCE{GLuint p;const char*n;GLint l;uint16_t len;uint8_t d[256];}uc[16384];static struct UCE*u_e;static int u_nocache=-1;
+static GLint U(const char*n){uint32_t h=(uint32_t)(((uintptr_t)n>>3)*2654435761u^prog*40503u)&16383;u_e=0;
+ for(int t=0;t<64;t++){uint32_t q=(h+t)&16383;if(uc[q].p==prog&&uc[q].n==n){u_e=&uc[q];return uc[q].l;}if(!uc[q].p){uc[q].p=prog;uc[q].n=n;uc[q].l=glGetUniformLocation(prog,n);uc[q].len=0xFFFF;u_e=&uc[q];return uc[q].l;}}return glGetUniformLocation(prog,n);}
+/* returns 1 if the value differs from what this program last received */
+static int u_chg(const void*v,uint32_t b){if(u_nocache<0)u_nocache=getenv("TVC_NOUCACHE")!=0;if(u_nocache||!u_e||b>256)return 1;if(u_e->len==b&&!memcmp(u_e->d,v,b))return 0;u_e->len=(uint16_t)b;memcpy(u_e->d,v,b);return 1;}
+#define UCV(fn,nm,c,v,sz) do{GLint l_=U(nm);if(u_chg(v,(uint32_t)((c)*(sz))))fn(l_,c,v);}while(0)
+#define UC1(nm,x) do{int x_=(x);GLint l_=U(nm);if(u_chg(&x_,4))glUniform1i(l_,x_);}while(0)
 static int s11(uint32_t v){return (v&0x400)?(int)v-0x800:(int)v;}
 uint32_t g_tevr[2][8];
 GLuint tex_get(uint32_t addr,int w,int h,int fmt,int tlo,int tlf,int nl,int*fresh);
@@ -365,24 +381,24 @@ uint32_t g_nfl,g_nubo,g_nvtx;void r_flush(void){if(!bi){bv=0;return;}uint32_t cn
  {uint32_t ac=g_bp[0xF3];int at=!(((ac>>16)&7)==7&&((ac>>19)&7)==7);if(((g_bp[0x43]>>6)&1)&&at)g_feat[8]++;if((g_bp[0]>>19)&1)g_feat[9]++;if((g_bp[0x41]>>1)&1&&!(g_bp[0x41]&1))g_feat[10]++;if((g_bp[0x43]&7)!=0)g_feat[11]++;if((g_bp[0x42]>>8)&1)g_feat[12]++;}
  {uint32_t ac=g_bp[0xF3];int at=!(((ac>>16)&7)==7&&((ac>>19)&7)==7);static int nz=-1;if(nz<0)nz=getenv("TVC_NOEARLYZ")!=0;{int ez=!nz&&((g_bp[0x43]>>6)&1)&&at;prog=progs[ez];GLuint sp=spec_pick(ez);if(sp)prog=sp;}}
  {if(st_lf!=dfbo){glBindFramebuffer(0x8D40,dfbo);st_lf=dfbo;}if(st_lp!=prog){glUseProgram(prog);st_lp=prog;}if(st_lv!=vao){glBindVertexArray(vao);st_lv=vao;}}apply_state();bound=0;uint64_t T2=rt_tb();g_pt[1]+=T2-T1;
- {extern volatile int g_xf_dirty;static float xff[0x700];g_nfl++;if(g_xf_dirty){g_nubo++;g_xf_dirty=0;memcpy(xff,g_xf,sizeof xff);glBindBuffer(0x90D2,ubo);glBufferData(0x90D2,sizeof xff,xff,0x88E0);glBindBufferBase(0x90D2,0,ubo);}}
+ {extern volatile int g_xf_dirty;static float xff[0x700];g_nfl++;if(g_xf_dirty){g_nubo++;g_xf_dirty=0;memcpy(xff,g_xf,sizeof xff);if(rg_ok>0){uint32_t o=rg_put(&rg_x,xff,sizeof xff,256);glBindBufferRange(0x90D2,0,rg_x.b,o,sizeof xff);}else{glBindBuffer(0x90D2,ubo);glBufferData(0x90D2,sizeof xff,xff,0x88E0);glBindBufferBase(0x90D2,0,ubo);}}}
  float pj[8]={fx(g_xf[0x1020]),fx(g_xf[0x1021]),fx(g_xf[0x1022]),fx(g_xf[0x1023]),fx(g_xf[0x1024]),fx(g_xf[0x1025]),(float)(g_xf[0x1026]&1),0};
- glUniform4fv(U("proj"),2,pj);{float z2[2]={fx(g_xf[0x101C]),fx(g_xf[0x101F])};glUniform2fv(U("zp"),1,z2);}
- int chv[8]={(int)g_xf[0x100E],(int)g_xf[0x1010],0,0,(int)g_xf[0x100F],(int)g_xf[0x1011],0,0};{static int nl=-1;if(nl<0)nl=getenv("TVC_NOLIGHT")!=0;if(nl)for(int i=0;i<8;i++)chv[i]&=~2;}glUniform4iv(U("ch"),2,chv);
+ UCV(glUniform4fv,"proj",2,pj,16);{float z2[2]={fx(g_xf[0x101C]),fx(g_xf[0x101F])};UCV(glUniform2fv,"zp",1,z2,8);}
+ int chv[8]={(int)g_xf[0x100E],(int)g_xf[0x1010],0,0,(int)g_xf[0x100F],(int)g_xf[0x1011],0,0};{static int nl=-1;if(nl<0)nl=getenv("TVC_NOLIGHT")!=0;if(nl)for(int i=0;i<8;i++)chv[i]&=~2;}UCV(glUniform4iv,"ch",2,chv,16);
  float am[8],mt[8];for(int i=0;i<2;i++)for(int k=0;k<4;k++){am[i*4+k]=((g_xf[0x100A+i]>>(24-8*k))&255)/255.f;mt[i*4+k]=((g_xf[0x100C+i]>>(24-8*k))&255)/255.f;}
- glUniform4fv(U("amb"),2,am);glUniform4fv(U("mat"),2,mt);
- int tgv[32];for(int i=0;i<8;i++){tgv[i*4]=g_xf[0x1040+i];tgv[i*4+1]=g_xf[0x1050+i];tgv[i*4+2]=tgv[i*4+3]=0;}glUniform4iv(U("tg"),8,tgv);
- uint32_t lo=g_cp[0x50];int cfg[4]={(int)(g_xf[0x103F]&15),(((lo>>13)&3)?1:0)|(((lo>>15)&3)?2:0),(int)(g_xf[0x1012]&1),0};glUniform4iv(U("cfg"),1,cfg);
+ UCV(glUniform4fv,"amb",2,am,16);UCV(glUniform4fv,"mat",2,mt,16);
+ int tgv[32];for(int i=0;i<8;i++){tgv[i*4]=g_xf[0x1040+i];tgv[i*4+1]=g_xf[0x1050+i];tgv[i*4+2]=tgv[i*4+3]=0;}UCV(glUniform4iv,"tg",8,tgv,16);
+ uint32_t lo=g_cp[0x50];int cfg[4]={(int)(g_xf[0x103F]&15),(((lo>>13)&3)?1:0)|(((lo>>15)&3)?2:0),(int)(g_xf[0x1012]&1),0};UCV(glUniform4iv,"cfg",1,cfg,16);
  /* TEV */
  int ns=((g_bp[0]>>10)&15)+1,tv[64];
  for(int st=0;st<ns;st++){uint32_t ord=g_bp[0x28+st/2]>>((st&1)*12);uint32_t ks=g_bp[0xF6+st/2];
   tv[st*4]=g_bp[0xC0+st*2];tv[st*4+1]=g_bp[0xC1+st*2];tv[st*4+2]=ord&0x3FF;tv[st*4+3]=(st&1)?(((ks>>14)&31)|((ks>>19)&31)<<5):(((ks>>4)&31)|((ks>>9)&31)<<5);
   if(tv[st*4+2]>>6&1){int tm=ord&7;if(!(bound&(1<<tm))){bind_tex(tm);bound|=1<<tm;}}}
- uint64_t T3=rt_tb();g_pt[2]+=T3-T2;{int ni=(g_bp[0]>>16)&7;for(int i=0;i<ni&&i<4;i++){int tm=(g_bp[0x27]>>(6*i))&7;if(!(bound&(1<<tm))){bind_tex(tm);bound|=1<<tm;}}}glUniform4iv(U("tev"),ns,tv);
+ uint64_t T3=rt_tb();g_pt[2]+=T3-T2;{int ni=(g_bp[0]>>16)&7;for(int i=0;i<ni&&i<4;i++){int tm=(g_bp[0x27]>>(6*i))&7;if(!(bound&(1<<tm))){bind_tex(tm);bound|=1<<tm;}}}UCV(glUniform4iv,"tev",ns,tv,16);
  int cr[16],kr[16];for(int i=0;i<4;i++){for(int t=0;t<2;t++){uint32_t ra=g_tevr[t][2*i],bg=g_tevr[t][2*i+1];int*d=t?kr:cr;
   if(t){d[i*4]=ra&0xFF;d[i*4+3]=(ra>>12)&0xFF;d[i*4+2]=bg&0xFF;d[i*4+1]=(bg>>12)&0xFF;}else{d[i*4]=s11(ra&0x7FF);d[i*4+3]=s11((ra>>12)&0x7FF);d[i*4+2]=s11(bg&0x7FF);d[i*4+1]=s11((bg>>12)&0x7FF);}}}
- glUniform4iv(U("creg"),4,cr);glUniform4iv(U("kreg"),4,kr);memcpy(cr_dbg,cr,sizeof cr_dbg);memcpy(kr_dbg,kr,sizeof kr_dbg);
- int sw[16];for(int i=0;i<4;i++){uint32_t a2=g_bp[0xF6+2*i],b2=g_bp[0xF7+2*i];sw[i*4]=a2&3;sw[i*4+1]=(a2>>2)&3;sw[i*4+2]=b2&3;sw[i*4+3]=(b2>>2)&3;}glUniform4iv(U("swp"),4,sw);
+ UCV(glUniform4iv,"creg",4,cr,16);UCV(glUniform4iv,"kreg",4,kr,16);memcpy(cr_dbg,cr,sizeof cr_dbg);memcpy(kr_dbg,kr,sizeof kr_dbg);
+ int sw[16];for(int i=0;i<4;i++){uint32_t a2=g_bp[0xF6+2*i],b2=g_bp[0xF7+2*i];sw[i*4]=a2&3;sw[i*4+1]=(a2>>2)&3;sw[i*4+2]=b2&3;sw[i*4+3]=(b2>>2)&3;}UCV(glUniform4iv,"swp",4,sw,16);
  int mi[4]={ns,(int)g_bp[0xF3],0,0};{static int na=-1;if(na<0)na=getenv("TVC_NOATEST")!=0;if(na)mi[1]=0x3F0000;}{static int sa=-1;if(sa<0)sa=getenv("TVC_SHOWA")!=0;if(sa&&ns==11){mi[2]=1;mi[1]=0x3F0000;}}{static int hl=-2,hz,hb;if(hl==-2){const char*e=getenv("TVC_HL");hl=-1;if(e)sscanf(e,"%d,%x,%x",&hl,&hz,&hb);}if(hl==ns&&(int)(g_bp[0x40]&0xFFFFFF)==hz&&(int)(g_bp[0x41]&0xFFFFFF)==hb){mi[2]=2;static int dn;if(g_frames==6600&&dn++<400&&getenv("TVC_HLDUMP")){Vtx*v0=&vb[0];int tm=v0->mi[1];
  fprintf(stderr,"[hl] posbase=%08X nrmbase=%08X vcd=%06X/%06X vat=%08X p0=%g,%g,%g cnt=%u tg0=%08X post0=%08X dual=%d c=%06X a=%06X ord=%06X ch0c=%X ch0a=%X mat=%08X amb=%08X nrm=%g,%g,%g tm=%d pm=%d\n",g_cp[0xA0],g_cp[0xA1],g_cp[0x50],g_cp[0x60],g_cp[0x70],v0->pos[0],v0->pos[1],v0->pos[2],cnt,g_xf[0x1040],g_xf[0x1050],g_xf[0x1012]&1,g_bp[0xC0],g_bp[0xC1],g_bp[0x28],g_xf[0x100E],g_xf[0x1010],g_xf[0x100C],g_xf[0x100A],v0->nrm[0],v0->nrm[1],v0->nrm[2],tm,v0->mi[0]);
  for(int k=0;k<3;k++)fprintf(stderr,"[hl] tm r%d %g %g %g %g\n",k,fx(g_xf[tm*4+k*4]),fx(g_xf[tm*4+k*4+1]),fx(g_xf[tm*4+k*4+2]),fx(g_xf[tm*4+k*4+3]));
@@ -391,30 +407,33 @@ uint32_t g_nfl,g_nubo,g_nvtx;void r_flush(void){if(!bi){bv=0;return;}uint32_t cn
  fprintf(stderr,"[dv] ns=%d mi=%d cp30=%08X vcd=%06X p0=%g,%g,%g n0=%g,%g,%g M=",ns,v0->mi[0],g_cp[0x30],g_cp[0x50],v0->pos[0],v0->pos[1],v0->pos[2],v0->nrm[0],v0->nrm[1],v0->nrm[2]);for(int k=0;k<12;k++)fprintf(stderr,"%g ",fx(g_xf[m+k]));
  fprintf(stderr," P=%g %g %g %g %g %g\n",fx(g_xf[0x1020]),fx(g_xf[0x1021]),fx(g_xf[0x1022]),fx(g_xf[0x1023]),fx(g_xf[0x1024]),fx(g_xf[0x1025]));}}
 {extern int cfg_outline;float ol[3]={0,0,0};uint32_t vcd=g_cp[0x50];if(cfg_outline>0&&ns==1&&(g_bp[0x40]&0xFFFFFF)==7&&(g_bp[0x41]&0xFFFFFF)==0x34AD&&(g_bp[0xC0]&0xFFFFFF)==0x08F8AF&&!(g_xf[0x100E]&2)&&((vcd>>11)&3)){
-  float sx=fx(g_xf[0x101A]),sy=fx(g_xf[0x101B]);ol[0]=cfg_outline*0.01f*(scale>1?scale:1)*0.5f;ol[1]=fabsf(2*sx*scale);ol[2]=fabsf(2*sy*scale);}glUniform3fv(U("olp"),1,ol);}
-glUniform4iv(U("misc"),1,mi);if(ns>=9)g_hlprev=ns;
- {int iv[16];for(int i=0;i<16;i++)iv[i]=(int)(g_bp[0x10+i]&0x1FFFFF);glUniform1iv(U("ind"),16,iv);glUniform1i(U("iref"),(int)g_bp[0x27]);{static int nb=-1;if(nb<0)nb=getenv("TVC_NOBIC")!=0;glUniform1i(U("bic"),nb?0:(int)bicmask);}
-  int ss[8]={(int)(g_bp[0x25]&15),(int)((g_bp[0x25]>>4)&15),(int)((g_bp[0x25]>>8)&15),(int)((g_bp[0x25]>>12)&15),(int)(g_bp[0x26]&15),(int)((g_bp[0x26]>>4)&15),(int)((g_bp[0x26]>>8)&15),(int)((g_bp[0x26]>>12)&15)};glUniform1iv(U("iss"),8,ss);
+  float sx=fx(g_xf[0x101A]),sy=fx(g_xf[0x101B]);ol[0]=cfg_outline*0.01f*(scale>1?scale:1)*0.5f;ol[1]=fabsf(2*sx*scale);ol[2]=fabsf(2*sy*scale);}UCV(glUniform3fv,"olp",1,ol,12);}
+UCV(glUniform4iv,"misc",1,mi,16);if(ns>=9)g_hlprev=ns;
+ {int iv[16];for(int i=0;i<16;i++)iv[i]=(int)(g_bp[0x10+i]&0x1FFFFF);UCV(glUniform1iv,"ind",16,iv,4);UC1("iref",(int)g_bp[0x27]);{static int nb=-1;if(nb<0)nb=getenv("TVC_NOBIC")!=0;UC1("bic",nb?0:(int)bicmask);}
+  int ss[8]={(int)(g_bp[0x25]&15),(int)((g_bp[0x25]>>4)&15),(int)((g_bp[0x25]>>8)&15),(int)((g_bp[0x25]>>12)&15),(int)(g_bp[0x26]&15),(int)((g_bp[0x26]>>4)&15),(int)((g_bp[0x26]>>8)&15),(int)((g_bp[0x26]>>12)&15)};UCV(glUniform1iv,"iss",8,ss,4);
   int mr[24];for(int m=0;m<3;m++){uint32_t r0=g_bp[0x06+3*m],r1=g_bp[0x07+3*m],r2=g_bp[0x08+3*m];int sc=(int)(((r0>>22)&3)|(((r1>>22)&3)<<2)|(((r2>>22)&3)<<4));
    mr[m*8+0]=s11(r0&0x7FF);mr[m*8+1]=s11(r1&0x7FF);mr[m*8+2]=s11(r2&0x7FF);mr[m*8+3]=17-sc;mr[m*8+4]=s11((r0>>11)&0x7FF);mr[m*8+5]=s11((r1>>11)&0x7FF);mr[m*8+6]=s11((r2>>11)&0x7FF);mr[m*8+7]=17-sc;}
-  glUniform4iv(U("imr"),6,mr);int td[32];for(int t=0;t<8;t++){int b2=t<4?t:0x20+t-4;uint32_t im=g_bp[0x88+b2];td[t*4]=(int)(im&0x3FF)+1;td[t*4+1]=(int)((im>>10)&0x3FF)+1;td[t*4+2]=td[t*4+3]=0;}glUniform4iv(U("tdim"),8,td);}
+  UCV(glUniform4iv,"imr",6,mr,16);int td[32];for(int t=0;t<8;t++){int b2=t<4?t:0x20+t-4;uint32_t im=g_bp[0x88+b2];td[t*4]=(int)(im&0x3FF)+1;td[t*4+1]=(int)((im>>10)&0x3FF)+1;td[t*4+2]=td[t*4+3]=0;}UCV(glUniform4iv,"tdim",8,td,16);}
  {uint32_t p3=g_bp[0xF1];int ft=(p3>>21)&7;int fi[4]={ft==0?0:(ft|((p3>>20)&1)<<3),(int)(g_bp[0xEF]&0xFFFFFF),(int)(g_bp[0xF0]&31),(int)(g_bp[0xF2]&0xFFFFFF)};
   uint32_t a=((g_bp[0xEE]>>19)&1)<<31|((g_bp[0xEE]>>11)&255)<<23|(g_bp[0xEE]&0x7FF)<<12,c=((p3>>19)&1)<<31|((p3>>11)&255)<<23|(p3&0x7FF)<<12;float ff[2]={fx(a),fx(c)};
-  {static int nf=-1;if(nf<0)nf=getenv("TVC_NOFOG")!=0;if(nf)fi[0]=0;}{static int lg;if(fi[0]&&lg<3&&getenv("TVC_FOGLOG")){lg++;fprintf(stderr,"[fog] t=%d b=%d sh=%d col=%06X a=%g c=%g\n",fi[0],fi[1],fi[2],fi[3],ff[0],ff[1]);}}glUniform4iv(U("fogi"),1,fi);glUniform2fv(U("fogf"),1,ff);}
- {static int tm=-1;if(tm<0){const char*e=getenv("TVC_TEXOFF");tm=e?(int)strtol(e,0,16):0;}extern uint32_t g_frames;glUniform1i(U("toff"),((g_frames/30)&1)?tm:0);}
+  {static int nf=-1;if(nf<0)nf=getenv("TVC_NOFOG")!=0;if(nf)fi[0]=0;}{static int lg;if(fi[0]&&lg<3&&getenv("TVC_FOGLOG")){lg++;fprintf(stderr,"[fog] t=%d b=%d sh=%d col=%06X a=%g c=%g\n",fi[0],fi[1],fi[2],fi[3],ff[0],ff[1]);}}UCV(glUniform4iv,"fogi",1,fi,16);UCV(glUniform2fv,"fogf",1,ff,8);}
+ {static int tm=-1;if(tm<0){const char*e=getenv("TVC_TEXOFF");tm=e?(int)strtol(e,0,16):0;}extern uint32_t g_frames;UC1("toff",((g_frames/30)&1)?tm:0);}
  uint64_t T4=rt_tb();g_pt[3]+=T4-T3;
  #define SB (32u<<20)
  static uint32_t vofs=SB,iofs=SB;uint32_t vsz=(uint32_t)(cnt*sizeof(Vtx)),isz=n*4;
+ if(rg_ok<0){rg_ok=!getenv("TVC_NORING");if(rg_ok){rg_init(&rg_v,0x8892,64u<<20);rg_init(&rg_i,0x8893,32u<<20);rg_init(&rg_x,0x90D2,16u<<20);if(!rg_v.m||!rg_i.m||!rg_x.m)rg_ok=0;}}
+ uintptr_t vb0;if(rg_ok){glBindBuffer(0x8892,rg_v.b);vb0=rg_put(&rg_v,vb,vsz,64);}else{
  glBindBuffer(0x8892,vbo);if(vofs+vsz>SB){glBufferData(0x8892,SB,0,0x88E0);vofs=0;}
  {void*m=glMapBufferRange(0x8892,vofs,vsz,0x0002|0x0004|0x0020);memcpy(m,vb,vsz);glUnmapBuffer(0x8892);}
- uintptr_t vb0=vofs;vofs=(vofs+vsz+63)&~63u;
+ vb0=vofs;vofs=(vofs+vsz+63)&~63u;}
  glVertexAttribPointer(0,3,GL_FLOAT,0,sizeof(Vtx),(void*)(vb0+0));glVertexAttribPointer(1,3,GL_FLOAT,0,sizeof(Vtx),(void*)(vb0+12));
  glVertexAttribPointer(2,4,GL_UNSIGNED_BYTE,1,sizeof(Vtx),(void*)(vb0+24));glVertexAttribPointer(3,4,GL_UNSIGNED_BYTE,1,sizeof(Vtx),(void*)(vb0+28));
  for(int i=0;i<4;i++)glVertexAttribPointer(4+i,4,GL_FLOAT,0,sizeof(Vtx),(void*)(vb0+32+16*i));
  for(int i=0;i<3;i++)glVertexAttribIPointer(8+i,4,GL_UNSIGNED_BYTE,sizeof(Vtx),(void*)(vb0+96+4*i));
  {static int en;if(!en){en=1;for(int i=0;i<11;i++)glEnableVertexAttribArray(i);}}
+ uintptr_t ib0;if(rg_ok){glBindBuffer(0x8893,rg_i.b);ib0=rg_put(&rg_i,ib,isz,64);}else{
  glBindBuffer(0x8893,ibo);if(iofs+isz>SB){glBufferData(0x8893,SB,0,0x88E0);iofs=0;}
- {void*m=glMapBufferRange(0x8893,iofs,isz,0x0002|0x0004|0x0020);memcpy(m,ib,isz);glUnmapBuffer(0x8893);}
+ {void*m=glMapBufferRange(0x8893,iofs,isz,0x0002|0x0004|0x0020);memcpy(m,ib,isz);glUnmapBuffer(0x8893);}ib0=iofs;iofs=(iofs+isz+63)&~63u;}
  {extern volatile int g_f11;extern volatile int g_autolog;if(g_f11==1){int hit=g_autolog>0;for(int t=0;t<8;t++)if(bound&(1<<t)){int b2=t<4?t:0x20+t-4;uint32_t im=g_bp[0x88+b2];int w=(im&0x3FF)+1,h=((im>>10)&0x3FF)+1,f=(im>>20)&15;if(f==14&&w<=64&&h<=64)hit=1;}
  if(hit){static FILE*lf;if(!lf)lf=fopen("f11.txt","a");if(lf){fprintf(lf,"draw idx=%u ns=%d gen=%06X chans=%X ch0c=%X ch0a=%X ch1c=%X ch1a=%X mat=%08X amb=%08X dual=%d ntex=%X z=%06X blend=%06X alpha=%06X\n",n,((g_bp[0]>>10)&15)+1,g_bp[0]&0xFFFFFF,g_xf[0x1009],g_xf[0x100E],g_xf[0x1010],g_xf[0x100F],g_xf[0x1011],g_xf[0x100C],g_xf[0x100A],g_xf[0x1012]&1,g_xf[0x103F],g_bp[0x40]&0xFFFFFF,g_bp[0x41]&0xFFFFFF,g_bp[0xF3]&0xFFFFFF);
   for(int st=0;st<((g_bp[0]>>10)&15)+1;st++)fprintf(lf," s%d c=%06X a=%06X ord=%06X ind=%06X k=%06X\n",st,g_bp[0xC0+st*2]&0xFFFFFF,g_bp[0xC1+st*2]&0xFFFFFF,g_bp[0x28+st/2]&0xFFFFFF,g_bp[0x10+st]&0xFFFFFF,g_bp[0xF6+st/2]&0xFFFFFF);
@@ -422,8 +441,8 @@ glUniform4iv(U("misc"),1,mi);if(ns>=9)g_hlprev=ns;
   for(int r=0;r<4;r++)fprintf(lf," creg%d %d %d %d %d kreg %d %d %d %d\n",r,cr_dbg[r*4],cr_dbg[r*4+1],cr_dbg[r*4+2],cr_dbg[r*4+3],kr_dbg[r*4],kr_dbg[r*4+1],kr_dbg[r*4+2],kr_dbg[r*4+3]);
   for(int k=0;k<3&&k<(int)cnt;k++){Vtx*v=&vb[k];fprintf(lf," v%d mi=%d,%d,%d uv0=%g,%g col0=%08X nrm=%g,%g,%g\n",k,v->mi[0],v->mi[1],v->mi[2],v->t[0][0],v->t[0][1],*(uint32_t*)v->c0,v->nrm[0],v->nrm[1],v->nrm[2]);}
   {int m=vb[0].mi[1]*4;fprintf(lf," texmtx0(%d):",vb[0].mi[1]);for(int k=0;k<8;k++)fprintf(lf," %g",fx(g_xf[m+k]));fprintf(lf,"\n");}fflush(lf);}}}}
-{static GLuint q;if(st_on){if(!q)glGenQueries(1,&q);glBeginQuery(0x8914,q);}glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,(void*)(uintptr_t)iofs);for(int u=0;u<8;u++)if(bound&(1<<u))glBindSampler(u,0);if(st_on){GLuint r=0;glEndQuery(0x8914);glGetQueryObjectuiv(q,0x8866,&r);{static int on=-1;static uint32_t last[64],own[64];if(on<0)on=getenv("TVC_PICK")!=0;if(on){int ch=0,ov=0;for(int k=0;k<64;k++){uint32_t c=0;int X=200+(k&7)*34,Y=100+(k>>3)*40;glReadPixels(X*scale,(528-Y)*scale,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&c);if(c!=last[k]){ch++;if(own[k]>=300&&cnt<300)ov++;own[k]=cnt;}last[k]=c;}if(ch)fprintf(stderr,"[pk] ch=%d over_model=%d cnt=%u ns=%d alpha=%06X blend=%06X zm=%06X fmt=%d tex=%08X\n",ch,ov,cnt,ns,g_bp[0xF3],g_bp[0x41],g_bp[0x40],(int)((g_bp[0x88]>>20)&15),(g_bp[0x94]&0xFFFFFF)<<5);}}fprintf(stderr,"[st]   samples=%u err=%X",r,glGetError());if(!r){Vtx*v0=&vb[0];int m=v0->mi[0];float*M=(float*)&g_xf[m*4];float e[3];for(int k=0;k<3;k++)e[k]=M[k*4]*v0->pos[0]+M[k*4+1]*v0->pos[1]+M[k*4+2]*v0->pos[2]+M[k*4+3];fprintf(stderr," M=%g,%g,%g,%g|%g,%g,%g,%g|%g,%g,%g,%g",M[0],M[1],M[2],M[3],M[4],M[5],M[6],M[7],M[8],M[9],M[10],M[11]);fprintf(stderr," p=%g,%g,%g mi=%d eye=%g,%g,%g proj=%08X,%08X,%08X,%08X,%08X,%08X,%u vp=%.0f,%.0f,%.0f,%.0f",v0->pos[0],v0->pos[1],v0->pos[2],m,e[0],e[1],e[2],g_xf[0x1020],g_xf[0x1021],g_xf[0x1022],g_xf[0x1023],g_xf[0x1024],g_xf[0x1025],g_xf[0x1026],fx(g_xf[0x101A]),fx(g_xf[0x101B]),fx(g_xf[0x101D]),fx(g_xf[0x101E]));{int in=0,mm[64]={0};float*pj=(float*)&g_xf[0x1020];for(uint32_t i=0;i<cnt&&i<20000;i++){Vtx*q=&vb[i];int mq=q->mi[0];mm[(mq/3)&63]++;float*Q=(float*)&g_xf[mq*4],E[3];for(int k=0;k<3;k++)E[k]=Q[k*4]*q->pos[0]+Q[k*4+1]*q->pos[1]+Q[k*4+2]*q->pos[2]+Q[k*4+3];
- float w=-E[2],X=(pj[0]*E[0]+pj[1]*E[2])/w,Y=(pj[2]*E[1]+pj[3]*E[2])/w;if(w>0&&fabsf(X)<1&&fabsf(Y)<1)in++;}fprintf(stderr," in=%d/%u mis:",in,cnt);for(int k=0;k<64;k++)if(mm[k])fprintf(stderr," %d:%d",k*3,mm[k]);}}fprintf(stderr,"\n");}}iofs=(iofs+isz+63)&~63u;g_pt[4]+=rt_tb()-T4;}
+{static GLuint q;if(st_on){if(!q)glGenQueries(1,&q);glBeginQuery(0x8914,q);}glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,(void*)ib0);for(int u=0;u<8;u++)if(bound&(1<<u))glBindSampler(u,0);if(st_on){GLuint r=0;glEndQuery(0x8914);glGetQueryObjectuiv(q,0x8866,&r);{static int on=-1;static uint32_t last[64],own[64];if(on<0)on=getenv("TVC_PICK")!=0;if(on){int ch=0,ov=0;for(int k=0;k<64;k++){uint32_t c=0;int X=200+(k&7)*34,Y=100+(k>>3)*40;glReadPixels(X*scale,(528-Y)*scale,1,1,GL_RGBA,GL_UNSIGNED_BYTE,&c);if(c!=last[k]){ch++;if(own[k]>=300&&cnt<300)ov++;own[k]=cnt;}last[k]=c;}if(ch)fprintf(stderr,"[pk] ch=%d over_model=%d cnt=%u ns=%d alpha=%06X blend=%06X zm=%06X fmt=%d tex=%08X\n",ch,ov,cnt,ns,g_bp[0xF3],g_bp[0x41],g_bp[0x40],(int)((g_bp[0x88]>>20)&15),(g_bp[0x94]&0xFFFFFF)<<5);}}fprintf(stderr,"[st]   samples=%u err=%X",r,glGetError());if(!r){Vtx*v0=&vb[0];int m=v0->mi[0];float*M=(float*)&g_xf[m*4];float e[3];for(int k=0;k<3;k++)e[k]=M[k*4]*v0->pos[0]+M[k*4+1]*v0->pos[1]+M[k*4+2]*v0->pos[2]+M[k*4+3];fprintf(stderr," M=%g,%g,%g,%g|%g,%g,%g,%g|%g,%g,%g,%g",M[0],M[1],M[2],M[3],M[4],M[5],M[6],M[7],M[8],M[9],M[10],M[11]);fprintf(stderr," p=%g,%g,%g mi=%d eye=%g,%g,%g proj=%08X,%08X,%08X,%08X,%08X,%08X,%u vp=%.0f,%.0f,%.0f,%.0f",v0->pos[0],v0->pos[1],v0->pos[2],m,e[0],e[1],e[2],g_xf[0x1020],g_xf[0x1021],g_xf[0x1022],g_xf[0x1023],g_xf[0x1024],g_xf[0x1025],g_xf[0x1026],fx(g_xf[0x101A]),fx(g_xf[0x101B]),fx(g_xf[0x101D]),fx(g_xf[0x101E]));{int in=0,mm[64]={0};float*pj=(float*)&g_xf[0x1020];for(uint32_t i=0;i<cnt&&i<20000;i++){Vtx*q=&vb[i];int mq=q->mi[0];mm[(mq/3)&63]++;float*Q=(float*)&g_xf[mq*4],E[3];for(int k=0;k<3;k++)E[k]=Q[k*4]*q->pos[0]+Q[k*4+1]*q->pos[1]+Q[k*4+2]*q->pos[2]+Q[k*4+3];
+ float w=-E[2],X=(pj[0]*E[0]+pj[1]*E[2])/w,Y=(pj[2]*E[1]+pj[3]*E[2])/w;if(w>0&&fabsf(X)<1&&fabsf(Y)<1)in++;}fprintf(stderr," in=%d/%u mis:",in,cnt);for(int k=0;k<64;k++)if(mm[k])fprintf(stderr," %d:%d",k*3,mm[k]);}}fprintf(stderr,"\n");}}g_pt[4]+=rt_tb()-T4;}
 /* ---------- EFB copy / present ---------- */
 typedef struct{uint32_t addr,stamp,w,h;GLuint tex;}EC;static EC ec[256];static uint32_t ec_n,ec_stamp=0xEFB00000u;static GLuint ec_fbo;
 GLuint efb_lookup(uint32_t addr){addr&=0x1FFFFFFF;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==addr&&ld32(addr|0x80000000u)==ec[i].stamp)return ec[i].tex;return 0;}

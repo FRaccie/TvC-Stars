@@ -79,7 +79,17 @@ static void setup_lowmem(const char*sys){
 void rt_game_prio(int proc){if(getenv("TVC_NOPRIO"))return;if(proc)SetPriorityClass(GetCurrentProcess(),ABOVE_NORMAL_PRIORITY_CLASS);
  typedef HANDLE(WINAPI*AV)(const char*,DWORD*);static AV av;static int ld;if(!ld){ld=1;HMODULE m=LoadLibraryA("avrt.dll");if(m)av=(AV)GetProcAddress(m,"AvSetMmThreadCharacteristicsA");}
  DWORD ix=0;if(av)av("Games",&ix);}
-HANDLE g_cpu_th;int main(int argc,char**argv){g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
+/* ask hybrid-GPU systems for the dedicated GPU (NVIDIA Optimus / AMD switchable) */
+__declspec(dllexport) DWORD NvOptimusEnablement=1;__declspec(dllexport) int AmdPowerXpressRequestHighPerformance=1;
+/* Windows per-app graphics preference = high performance; relaunch once if it was just set */
+static void gpu_pref(void){if(getenv("TVC_NOGPUPREF")||getenv("TVC_GPUREL"))return;wchar_t exe[1024];if(!GetModuleFileNameW(0,exe,1024))return;
+ const wchar_t*key=L"Software\\Microsoft\\DirectX\\UserGpuPreferences";wchar_t cur[256];DWORD sz=sizeof cur;
+ if(RegGetValueW(HKEY_CURRENT_USER,key,exe,RRF_RT_REG_SZ,0,cur,&sz)==ERROR_SUCCESS&&wcsstr(cur,L"GpuPreference=2;"))return;
+ const wchar_t*v=L"GpuPreference=2;";if(RegSetKeyValueW(HKEY_CURRENT_USER,key,exe,REG_SZ,v,(DWORD)((wcslen(v)+1)*2))!=ERROR_SUCCESS)return;
+ fprintf(stderr,"[gpu] preferencia de alto rendimiento guardada, reiniciando\n");SetEnvironmentVariableA("TVC_GPUREL","1");
+ STARTUPINFOW si={sizeof si};si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE);si.hStdError=GetStdHandle(STD_ERROR_HANDLE);
+ PROCESS_INFORMATION pi;if(!CreateProcessW(exe,GetCommandLineW(),0,0,TRUE,0,0,0,&si,&pi))return;WaitForSingleObject(pi.hProcess,INFINITE);DWORD rc=0;GetExitCodeProcess(pi.hProcess,&rc);ExitProcess(rc);}
+HANDLE g_cpu_th;int main(int argc,char**argv){gpu_pref();g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
  void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}{int net_init(int,char**,const char*);net_init(argc,argv,root);}ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
  static Ctx c;memset(&c,0,sizeof c);os_set_main_ctx(&c);g_mainc=&c;printf("entry %08X, %u functions\n",e,g_fn_count);rt_call(&c,e);printf("returned from entry\n");return 0;}
 
