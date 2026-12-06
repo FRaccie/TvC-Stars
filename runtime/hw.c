@@ -98,5 +98,6 @@ void mmio_w(uint32_t a,uint32_t v,int sz){
   si_w(a,v);return;}
  logacc("W",a,v);}
 uint32_t g_ipc_ctrl_dbg(void){return ipc_ctrl;}
+uint32_t hw_ipc_inflight(void){return (rqt-rqh)+((ipc_ctrl&4)?1:0);}   /* IPC replies queued or not yet acked by the PPC */
 /* rollback (state.c): emulated hardware state that lives outside guest RAM / MMIO backing */
 void hw_state_blobs(void(*cb)(void*,size_t)){cb(&ipc_ctrl,4);cb(rq,sizeof rq);cb(&rqh,4);cb(&rqt,4);cb(rqd,sizeof rqd);cb(&ipc_relaunch,sizeof ipc_relaunch);cb((void*)&dspcr,2);cb(dmq,sizeof dmq);cb(&dmh,4);cb(&dmt,4);cb(&cpu_mail,4);cb(&cmdlist_next,4);cb(&aidma_ms,4);cb(&aidma_acc,4);cb(&upload_left,4);cb(&boot_param,4);cb(&rom_wait,4);cb(&det_ms_acc,4);cb(&g_vi_line,4);}
