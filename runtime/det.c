@@ -56,6 +56,7 @@ static void ft_vi(void){if(fton<0){fton=getenv("TVC_FTSTAT")!=0;if(fton)ftf=fope
    ft_line("win",&ftw[0],gx,sw);ft_line("all",&ftw[1],0,0);ft_line("fight",&ftw[2],0,0);fflush(ftf);memset(&ftw[0],0,sizeof ftw[0]);}}
  else{ft_gx0=g_gx_tb;ft_sw0=g_swap_tb;}
  ft_last=t;ft_wait=0;}
+FILE*det_ftstat_file(void){return fton>0?ftf:0;}   /* render.c present stats (render thread; stdio locks the stream) */
 static void ft_late(double late){if(fton<=0)return;for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;ftw[k].lsum+=late;if(late>ftw[k].lmax)ftw[k].lmax=late;}}
 static void pace(void){double now=hr_now_ms(),tw0=now;
  if(!pinit){pinit=1;pbase=now;pn=0;return;}pn++;
