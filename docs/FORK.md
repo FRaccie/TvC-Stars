@@ -32,8 +32,22 @@ The rename is fork-only. Pull requests meant for upstream are branched from `ori
 | Start menu `Actualizar o desinstalar TvC Stars` | `Update or uninstall TvC Stars` | shortcut |
 | `%TEMP%\TvC_Stars_Instalador_<ver>.exe` | `%TEMP%\TvC_Stars_Installer_<ver>.exe` | updater download |
 
-Not renamed: `DATA`, `nand`, `nand_online`, `textures`, `videos`, `dump`, `pads`, `tvc.ini`, `TvC_Stars`, C identifiers,
-comments, log text and the Spanish UI text of the installer and the in-game menu.
+Not renamed: `DATA`, `nand`, `nand_online`, `textures`, `videos`, `dump`, `pads`, `tvc.ini` and its keys, `TvC_Stars`,
+C identifiers, comments and log text.
+
+## UI translation
+
+A separate commit after the rename translates the text the player sees to English. It only changes strings:
+
+- `tools/installer.cpp`: window title, buttons, cards, progress and status lines, error messages, dialogs.
+- `runtime/menu.cpp`: the F1 options menu (tabs, labels, values, help lines, key hints, restart banner). The language
+  names stay in their own language (Español, Français, ...).
+- `runtime/net.c`: online console messages and message boxes. `runtime/render.c`: the "no OpenGL/Vulkan" error box.
+- `echo` / prompt lines of `Play_Online.bat`, `Enhance_Videos.bat` and `build.bat`.
+- `dist/README.txt`, `dist/textures/README.txt`, `package/README.txt`.
+
+Left in Spanish: `README.md` prose (only its path names were changed) and stderr log lines such as
+`[gpu] preferencia ...`.
 
 ## Compatibility with installs that use the old names
 
@@ -71,7 +85,7 @@ Branches:
 - `fork-english`: where the rename was made (merge it into `fork-main` once).
 - Upstream PR branches: always from `origin/main`, never from `fork-main`.
 
-Keep the rename as one commit (plus this document), so it is easy to see, redo or drop:
+Keep the fork changes as a few isolated commits (rename, UI translation, this document), so each is easy to see, redo or drop:
 
 ```powershell
 git fetch origin
@@ -97,6 +111,13 @@ Upstream changes to these files touch the renamed names or lines next to them:
 | `runtime/render.c` | the F12 screenshot line (`screenshots` instead of `capturas`). It is one long line, so any upstream change to the screenshot code conflicts. |
 | `README.md` | lines that name `juego\nand`, `Jugar.bat`, `Jugar_diagnostico.bat`, the screenshot folder and `pack_installer.sh`. |
 | `.gitignore` | `game/` and `screenshots/` lines. |
+| `runtime/menu.cpp` | (UI commit) the label / help / value string tables and key hints. A new upstream option adds a row to `label_of()` and `help_of()`: translate it. |
+| `runtime/net.c` | (UI commit) the `printf` / `fail()` / `MessageBoxA` lines; most are long one-liners, so any upstream change to the online code there conflicts. |
+| `tools/installer.cpp` | (UI commit) almost every status / error line; upstream wording changes conflict line by line. |
+| `dist/*.txt`, `package/README.txt`, `.bat` echo lines | (UI commit) translated text; re-translate upstream's new lines. |
+
+The rename and the UI translation are separate commits so either can be dropped or redone on its own. When merging,
+resolve a conflict in a translated line by taking upstream's new code and translating its new strings again.
 
 After a merge, check for new Spanish path names (the `juego` / `herramientas` / `fuente` / `trabajo` / `LEEME` /
 `Jugar` / `Mejorar` hits in the fallback code of the `.bat` files and `tools/installer.cpp` are expected):
