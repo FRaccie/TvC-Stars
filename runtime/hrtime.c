@@ -8,6 +8,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "hrtime.h"
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -31,3 +33,15 @@ void hr_sleep(double ms){HANDLE h=timer();if(h&&arm(h,ms)){WaitForSingleObject(h
 int hr_wait_event(HANDLE ev,double ms){HANDLE h=timer();
  if(h&&arm(h,ms)){HANDLE w[2]={ev,h};DWORD r=WaitForMultipleObjects(2,w,FALSE,INFINITE);if(r==WAIT_OBJECT_0)CancelWaitableTimer(h);return r==WAIT_OBJECT_0;}
  return WaitForSingleObject(ev,ms<1?1:(DWORD)ms)==WAIT_OBJECT_0;}
+/* Thread boost (tvc.ini boost=1, default): the game (CPU) thread and the render thread join the MMCSS "Games" task
+   (the multimedia scheduler keeps them ahead of normal background work) and run at above-normal priority, so other
+   programs (browser, Discord, updates) cannot take their core away mid-frame. MMCSS registrations are reverted at exit. */
+int cfg_boost=1;
+typedef HANDLE(WINAPI*AVSET)(LPCWSTR,LPDWORD);typedef BOOL(WINAPI*AVREV)(HANDLE);
+static HANDLE mm[8];static int nmm;static AVREV avrev;
+static void mm_revert(void){for(int i=0;i<nmm;i++)if(mm[i]&&avrev)avrev(mm[i]);nmm=0;}
+void hr_boost_thread(const char*who){{const char*e=getenv("TVC_BOOST");if(e)cfg_boost=atoi(e);}if(!cfg_boost)return;
+ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
+ static AVSET avset;static int tried;if(!tried){tried=1;HMODULE m=LoadLibraryA("avrt.dll");if(m){avset=(AVSET)(void*)GetProcAddress(m,"AvSetMmThreadCharacteristicsW");avrev=(AVREV)(void*)GetProcAddress(m,"AvRevertMmThreadCharacteristics");}if(avset)atexit(mm_revert);}
+ DWORD idx=0;HANDLE h=avset?avset(L"Games",&idx):0;if(h&&nmm<8)mm[nmm++]=h;
+ fprintf(stderr,"[boost] %s thread: above normal%s\n",who,h?", MMCSS Games":" (MMCSS unavailable)");}
