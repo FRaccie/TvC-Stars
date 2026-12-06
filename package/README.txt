@@ -1,34 +1,34 @@
-TvC Stars - port nativo para PC de Tatsunoko vs. Capcom: Ultimate All-Stars
-==========================================================================
+TvC Stars - native PC port of Tatsunoko vs. Capcom: Ultimate All-Stars
+======================================================================
 
-Este paquete NO incluye el juego. Necesitas tu propia copia original
-(version europea, codigo STKP08) en formato ISO, RVZ o WBFS.
+This package does NOT include the game. You need your own original copy
+(European version, code STKP08) as an ISO, RVZ or WBFS file.
 
-1. INSTALAR
-   Abre "TvC_Stars_Installer.exe", elige tu copia del juego (o arrastrala
-   a la ventana) y la carpeta, y pulsa INSTALAR. Tarda 10-25 minutos:
-   extrae el juego, lo traduce y lo compila en tu PC.
-   No hace falta instalar ningun programa: todo va incluido.
-   "Actualizar" y "Desinstalar" estan en el mismo instalador y en
-   Inicio -> TvC Stars -> "Update or uninstall TvC Stars".
+1. INSTALL
+   Open "TvC_Stars_Installer.exe", choose your copy of the game (or drag it
+   onto the window) and the folder, and press INSTALL. It takes 10-25 minutes:
+   it extracts the game, translates it and compiles it on your PC.
+   Nothing else needs to be installed: everything is included.
+   "Update" and "Uninstall" are in the same installer and in
+   Start -> TvC Stars -> "Update or uninstall TvC Stars".
 
-2. JUGAR
-   Acceso "TvC Stars" del escritorio (o carpeta TvC_Stars -> Play.bat).
-   F1 = menu de opciones, F11 = pantalla completa, F12 = captura.
+2. PLAY
+   "TvC Stars" shortcut on the desktop (or folder TvC_Stars -> Play.bat).
+   F1 = options menu, F11 = fullscreen, F12 = screenshot.
 
-3. JUGAR ONLINE (contra un amigo)
-   Acceso "TvC Stars Online" (o TvC_Stars -> Play_Online.bat)
-   - Uno elige "Crear partida" y pasa el codigo de sala al otro.
-   - El otro elige "Unirse" y escribe el codigo.
-   Ambos necesitais haber instalado la misma version.
-   Si tu rival no consigue conectar, quien crea la partida debe activar
-   UPnP en su router o abrir el puerto UDP 7777 hacia su PC.
+3. PLAY ONLINE (against a friend)
+   "TvC Stars Online" shortcut (or TvC_Stars -> Play_Online.bat)
+   - One player chooses "Host a match" and gives the room code to the other.
+   - The other chooses "Join" and types the code.
+   Both of you need the same version installed.
+   If your opponent cannot connect, the host must enable UPnP on the
+   router or forward UDP port 7777 to their PC.
 
-4. OPCIONAL: VIDEOS EN ALTA CALIDAD
-   "Enhance_Videos.bat" reescala con IA los videos del juego (necesita
-   una tarjeta grafica moderna, 30-90 minutos). En el juego, F9 alterna
-   entre el video mejorado y el original.
+4. OPTIONAL: HIGH-QUALITY VIDEOS
+   "Enhance_Videos.bat" AI-upscales the game videos (needs a modern
+   graphics card, 30-90 minutes). In the game, F9 switches between the
+   enhanced and the original video.
 
-Herramientas incluidas (todas libres): LLVM/Clang (llvm-mingw), CMake,
-Ninja, Python, DolphinTool (Dolphin Emulator, GPLv2), FFmpeg (GPL),
-Real-ESRGAN ncnn (BSD). Sus licencias estan en la carpeta tools.
+Included tools (all free): LLVM/Clang (llvm-mingw), CMake, Ninja, Python,
+DolphinTool (Dolphin Emulator, GPLv2), FFmpeg (GPL), Real-ESRGAN ncnn (BSD).
+Their licenses are in the tools folder.

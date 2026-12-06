@@ -1,42 +1,42 @@
-﻿TATSUNOKO VS. CAPCOM - port nativo para PC
-==========================================
+﻿TATSUNOKO VS. CAPCOM - native PC port
+=====================================
 
-JUGAR
-  Doble clic en Play.bat.
+PLAY
+  Double-click Play.bat.
 
-MANDOS
-  DualSense / DualShock 4, Xbox y Switch Pro funcionan directamente (sin programas extra).
-  Disposicion como el mando Clasico de Wii:
-    Cuadrado / X / Y(Switch)  = Golpe flojo
-    Triangulo / Y / X(Switch) = Golpe medio
-    Circulo / B / A(Switch)   = Golpe fuerte  (OK en menus)
-    Cruz / A / B(Switch)      = Ayudante / cambio  (Atras en menus)
-    R1 / RB / R  = L+M+H      L2 / LT / ZL = Golpe fuerte      L1 / LB / L = Provocacion
-  Los iconos de los menus se adaptan al mando conectado (tvc.ini: pads=auto|ps|xbox|switch).
-  Si cambias los botones dentro del juego, "DEFAULT SETTINGS" vuelve a esta disposicion.
+CONTROLLERS
+  DualSense / DualShock 4, Xbox and Switch Pro work out of the box (no extra programs).
+  Layout like the Wii Classic Controller:
+    Square / X / Y(Switch)    = Light attack
+    Triangle / Y / X(Switch)  = Medium attack
+    Circle / B / A(Switch)    = Heavy attack  (OK in menus)
+    Cross / A / B(Switch)     = Partner / switch  (Back in menus)
+    R1 / RB / R  = L+M+H      L2 / LT / ZL = Heavy attack      L1 / LB / L = Taunt
+  Menu icons follow the connected controller (tvc.ini: pads=auto|ps|xbox|switch).
+  If you change the buttons inside the game, "DEFAULT SETTINGS" goes back to this layout.
 
-  Teclado J1: flechas, A S D F (golpes), Q W E, Enter = Start.
-  Teclado J2: teclado numerico.
+  Keyboard P1: arrows, A S D F (attacks), Q W E, Enter = Start.
+  Keyboard P2: numeric keypad.
 
-MENU DE OPCIONES
-  F1 (o boton Select/View/Create del mando) abre el menu: resolucion, pantalla completa,
-  antialiasing, filtros, idioma, etc. El juego se pausa mientras esta abierto.
+OPTIONS MENU
+  F1 (or the controller's Select/View/Create button) opens the menu: resolution, fullscreen,
+  antialiasing, filters, language, etc. The game pauses while it is open.
 
-CAPTURAS
-  F12 guarda una captura en la carpeta screenshots.
+SCREENSHOTS
+  F12 saves a screenshot in the screenshots folder.
 
-TEXTURAS HD
-  Packs de Dolphin en la carpeta textures.
+HD TEXTURES
+  Dolphin packs go in the textures folder.
 
-PANTALLAS DE 144/165 Hz
-  refresh=1 (por defecto) pone la pantalla a 120 Hz mientras juegas para que vaya suave.
-  Si tu Windows ya esta a 60/120/240 Hz no se cambia nada.
+144/165 Hz DISPLAYS
+  refresh=1 (default) switches the display to 120 Hz while you play so it runs smoothly.
+  If Windows is already at 60/120/240 Hz nothing is changed.
 
-PROBLEMAS DE FLUIDEZ
-  Juega con Play_Diagnostics.bat; se crea diag.txt con informacion de rendimiento.
+STUTTERING
+  Play with Play_Diagnostics.bat; it writes diag.txt with performance information.
 
-ARCHIVOS
-  tvc.ini       configuracion (se puede editar con el Bloc de notas)
-  game\DATA     datos del juego
-  game\nand     partida guardada
-  (las instalaciones anteriores usan la carpeta juego; se sigue usando si no hay game)
+FILES
+  tvc.ini       settings (can be edited with Notepad)
+  game\DATA     game data
+  game\nand     save data
+  (older installs use the juego folder; it is still used when there is no game folder)

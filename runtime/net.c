@@ -67,8 +67,8 @@ static int stun_map(uint32_t*ip,uint16_t*port){static const char*S[][2]={{"stun.
 /* host: the guest's reply code typed in the console -> we send packets to it so both routers open (UDP hole punching) */
 static volatile LONG punch_ok;static struct sockaddr_in punch_to;
 static DWORD WINAPI read_reply(void*a){(void)a;char l[128];while(fgets(l,sizeof l,stdin)){uint32_t ip;uint16_t pt;char*e=strpbrk(l,"\r\n");if(e)*e=0;if(!l[0])continue;
-  if(rdcode(l,&ip,&pt)){punch_to.sin_family=AF_INET;punch_to.sin_port=htons(pt);punch_to.sin_addr.s_addr=htonl(ip);InterlockedExchange(&punch_ok,1);printf("[online] Conectando con tu rival...\n");}
-  else printf("[online] Ese codigo no es valido, revisalo y vuelve a escribirlo:\n");}return 0;}
+  if(rdcode(l,&ip,&pt)){punch_to.sin_family=AF_INET;punch_to.sin_port=htons(pt);punch_to.sin_addr.s_addr=htonl(ip);InterlockedExchange(&punch_ok,1);printf("[online] Connecting to your opponent...\n");}
+  else printf("[online] That code is not valid, check it and type it again:\n");}return 0;}
 /* ---- save files ---- */
 static const char*SF[2]={"title/00010000/53544b50/data/backup.bin","title/00010000/53544b50/data/banner.bin"};
 static int rdf(const char*root,const char*sub,const char*rel,uint8_t**b){char p[1024];snprintf(p,1024,"%s/../%s/%s",root,sub,rel);FILE*f=fopen(p,"rb");if(!f)return 0;fseek(f,0,SEEK_END);long n=ftell(f);fseek(f,0,SEEK_SET);*b=malloc(n>0?n:1);fread(*b,1,n,f);fclose(f);return (int)n;}
@@ -88,46 +88,46 @@ int net_init(int argc,char**argv,const char*root){int mode=0;const char*arg=0;
  for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--host")){mode=1;if(i+1<argc&&argv[i+1][0]!='-')arg=argv[++i];}else if(!strcmp(argv[i],"--join")&&i+1<argc){mode=2;arg=argv[++i];}else if(!strcmp(argv[i],"--delay")&&i+1<argc)delay=atoi(argv[++i]);}
  if(!mode)return 0;if(delay<1)delay=1;if(delay>8)delay=8;
  WSADATA w;WSAStartup(MAKEWORD(2,2),&w);sk=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);uint64_t eh=exe_hash(root)^(uint64_t)NET_VER*0x9E3779B97F4A7C15ull;setvbuf(stdout,0,_IONBF,0);
- if(mode==1){uint16_t port=(uint16_t)(arg?atoi(arg):7777);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);if(bind(sk,(struct sockaddr*)&a,sizeof a))fail("No se pudo abrir el puerto UDP (¿ya hay otra partida abierta?).");
-  printf("[online] Abriendo el puerto %u en el router (UPnP)...\n",port);UPA u={port,0,0};HANDLE t=CreateThread(0,0,upnp_th,&u,0,0);WaitForSingleObject(t,8000);
-  uint32_t ext=0;uint16_t eport=port;{uint32_t sip;uint16_t sp;if(stun_map(&sip,&sp)){ext=htonl(sip);eport=sp;}else{if(u.ok&&u.ext&&u.ext!=INADDR_NONE)ext=u.ext;printf("[online] AVISO: no llega respuesta de internet; el cortafuegos o el antivirus pueden estar bloqueando tvc.exe.\n");}}
+ if(mode==1){uint16_t port=(uint16_t)(arg?atoi(arg):7777);struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);if(bind(sk,(struct sockaddr*)&a,sizeof a))fail("Could not open the UDP port (is another match already open?).");
+  printf("[online] Opening port %u on the router (UPnP)...\n",port);UPA u={port,0,0};HANDLE t=CreateThread(0,0,upnp_th,&u,0,0);WaitForSingleObject(t,8000);
+  uint32_t ext=0;uint16_t eport=port;{uint32_t sip;uint16_t sp;if(stun_map(&sip,&sp)){ext=htonl(sip);eport=sp;}else{if(u.ok&&u.ext&&u.ext!=INADDR_NONE)ext=u.ext;printf("[online] WARNING: no reply from the internet; the firewall or antivirus may be blocking tvc.exe.\n");}}
   uint32_t li=local_ip();char code[16],lcode[16];mkcode(ntohl(ext),eport,code);mkcode(ntohl(li),port,lcode);
-  printf("\n  ==========================================\n   Codigo de sala:  %s   (copiado)\n   En tu misma red local usa:  %s\n  ==========================================\n\n[online] Esperando al rival...\n\n   Si en unos segundos no conecta, tu rival vera un\n   \"codigo de respuesta\": escribelo aqui y pulsa Intro.\n\n",ext?code:"(sin IP publica)",lcode);clip(ext?code:lcode);
+  printf("\n  ==========================================\n   Room code:  %s   (copied)\n   On the same local network use:  %s\n  ==========================================\n\n[online] Waiting for the opponent...\n\n   If it does not connect within a few seconds, your opponent\n   will see a \"reply code\": type it here and press Enter.\n\n",ext?code:"(no public IP)",lcode);clip(ext?code:lcode);
   CloseHandle(CreateThread(0,0,read_reply,0,0,0));
   uint8_t b[1500];struct sockaddr_in f;for(;;){if(punch_ok){uint8_t pk=P_PUNCH;sendto(sk,(const char*)&pk,1,0,(struct sockaddr*)&punch_to,sizeof punch_to);}int n=recvp(b,sizeof b,200,&f);if(n>=(int)sizeof(PHello)&&b[0]==P_HELLO){PHello*h=(PHello*)b;peer=f;
-    if(h->ver!=NET_VER||h->exe!=eh){uint8_t by=P_BYE;sendp(&by,1);printf("[online] El rival tiene otra version del juego o del port. Rechazado.\n");continue;}break;}}
-  printf("[online] Rival conectado. Enviando partida guardada...\n");
+    if(h->ver!=NET_VER||h->exe!=eh){uint8_t by=P_BYE;sendp(&by,1);printf("[online] The opponent has a different version of the game or the port. Rejected.\n");continue;}break;}}
+  printf("[online] Opponent connected. Sending the save data...\n");
   uint8_t*fb[2]={0,0};int fs[2];for(int i=0;i<2;i++)fs[i]=rdf(root,g_nand,SF[i],&fb[i]);
   PWelcome wm={P_WELCOME,NET_VER,(uint8_t)delay,(uint8_t)cfg_lang,(uint8_t)cfg_widescreen,{(uint32_t)fs[0],(uint32_t)fs[1]}};
   for(int i=0;i<2;i++)wrf(root,SF[i],fb[i],fs[i]);
   /* welcome, then each 1 KB chunk until acked */
   for(int k=0;k<50;k++){sendp(&wm,sizeof wm);int n=recvp(b,sizeof b,200,0);if(n>0&&b[0]==P_FILEACK)break;}
   for(int i=0;i<2;i++)for(uint32_t o=0;o<(uint32_t)fs[i];o+=1024){PFile pf={P_FILE,(uint8_t)i,o,(uint16_t)((uint32_t)fs[i]-o<1024?(uint32_t)fs[i]-o:1024)};memcpy(pf.d,fb[i]+o,pf.n);
-    for(int k=0;;k++){if(k>100)fail("Se perdio la conexion al enviar la partida guardada.");sendp(&pf,6+2+pf.n+0);int n=recvp(b,sizeof b,150,0);if(n>=6&&b[0]==P_FILEACK&&b[1]==i&&*(uint32_t*)(b+2)==o)break;}}
+    for(int k=0;;k++){if(k>100)fail("Connection lost while sending the save data.");sendp(&pf,6+2+pf.n+0);int n=recvp(b,sizeof b,150,0);if(n>=6&&b[0]==P_FILEACK&&b[1]==i&&*(uint32_t*)(b+2)==o)break;}}
   for(int k=0;k<20;k++){uint8_t g=P_GO;sendp(&g,1);int n=recvp(b,sizeof b,100,0);if(n>0&&b[0]==P_GO)break;}
  }else{uint32_t ip;uint16_t port;char hs[64];if(strchr(arg,'.')){snprintf(hs,64,"%s",arg);char*c=strchr(hs,':');port=c?(uint16_t)atoi(c+1):7777;if(c)*c=0;ip=ntohl(inet_addr(hs));}
-  else if(!rdcode(arg,&ip,&port))fail("Codigo de sala no valido.");
+  else if(!rdcode(arg,&ip,&port))fail("Invalid room code.");
   peer.sin_family=AF_INET;peer.sin_port=htons(port);peer.sin_addr.s_addr=htonl(ip);struct sockaddr_in a={0};a.sin_family=AF_INET;bind(sk,(struct sockaddr*)&a,sizeof a);
   {uint32_t sip;uint16_t sp;char rc[16];if(stun_map(&sip,&sp)){mkcode(sip,sp,rc);clip(rc);
-    printf("\n  ==========================================\n   Tu codigo de respuesta:  %s   (copiado)\n   Si no conecta solo, pasaselo al anfitrion\n   para que lo escriba en su ventana.\n  ==========================================\n\n",rc);}
-   else printf("\n[online] AVISO: no se pudo obtener tu codigo de respuesta (no llega respuesta de internet).\n         Causa probable: el cortafuegos o el antivirus bloquean tvc.exe. Permitelo y vuelve a intentarlo.\n\n");}
-  printf("[online] Conectando con la sala (se reintenta durante 5 minutos)...\n");PHello h={P_HELLO,NET_VER,eh};uint8_t b[1500];PWelcome wm;int got=0;
-  for(int k=0;k<1500&&!got;k++){sendp(&h,sizeof h);int n=recvp(b,sizeof b,200,0);if(n>0&&b[0]==P_BYE)fail("El anfitrion tiene otra version del juego o del port.");if(n>=(int)sizeof wm&&b[0]==P_WELCOME){memcpy(&wm,b,sizeof wm);got=1;}}
-  if(!got)fail("No se pudo conectar. Comprueba el codigo y que el anfitrion este esperando.");
+    printf("\n  ==========================================\n   Your reply code:  %s   (copied)\n   If it does not connect by itself, give it to the host\n   to type into their window.\n  ==========================================\n\n",rc);}
+   else printf("\n[online] WARNING: could not get your reply code (no reply from the internet).\n         Likely cause: the firewall or antivirus is blocking tvc.exe. Allow it and try again.\n\n");}
+  printf("[online] Connecting to the room (retrying for 5 minutes)...\n");PHello h={P_HELLO,NET_VER,eh};uint8_t b[1500];PWelcome wm;int got=0;
+  for(int k=0;k<1500&&!got;k++){sendp(&h,sizeof h);int n=recvp(b,sizeof b,200,0);if(n>0&&b[0]==P_BYE)fail("The host has a different version of the game or the port.");if(n>=(int)sizeof wm&&b[0]==P_WELCOME){memcpy(&wm,b,sizeof wm);got=1;}}
+  if(!got)fail("Could not connect. Check the code and that the host is waiting.");
   delay=wm.delay;cfg_lang=wm.lang;cfg_widescreen=wm.wide;uint8_t*fb[2]={malloc(wm.sz[0]+1),malloc(wm.sz[1]+1)};uint32_t have[2]={0,0};
-  printf("[online] Recibiendo partida guardada del anfitrion...\n");
-  for(int k=0;;k++){int n=recvp(b,sizeof b,3000,0);if(n<=0)fail("Se perdio la conexion al recibir la partida guardada.");
+  printf("[online] Receiving the save data from the host...\n");
+  for(int k=0;;k++){int n=recvp(b,sizeof b,3000,0);if(n<=0)fail("Connection lost while receiving the save data.");
    if(b[0]==P_WELCOME){uint8_t ak[6]={P_FILEACK,0xFF};sendp(ak,6);continue;}
    if(b[0]==P_FILE){PFile*pf=(PFile*)b;if(pf->file<2&&pf->off+pf->n<=wm.sz[pf->file]){memcpy(fb[pf->file]+pf->off,pf->d,pf->n);if(pf->off+pf->n>have[pf->file])have[pf->file]=pf->off+pf->n;}uint8_t ak[6]={P_FILEACK,pf->file};memcpy(ak+2,&pf->off,4);sendp(ak,6);}
    if(b[0]==P_GO&&have[0]>=wm.sz[0]&&have[1]>=wm.sz[1]){uint8_t g=P_GO;for(int i=0;i<5;i++)sendp(&g,1);break;}}
   for(int i=0;i<2;i++)wrf(root,SF[i],fb[i],(int)wm.sz[i]);}
  g_net=mode;peer_ok=1;g_nand="nand_online";cfg_p2=1;_putenv("TVC_DET=1");
- u_long nb=1;ioctlsocket(sk,FIONBIO,&nb);printf("[online] Conectado. Retardo %d fotogramas. Eres el jugador %d.\n",delay,mode);return 1;}
+ u_long nb=1;ioctlsocket(sk,FIONBIO,&nb);printf("[online] Connected. Delay %d frames. You are player %d.\n",delay,mode);return 1;}
 /* ---- per-frame exchange (CPU thread, at the game's read of pad 0) ---- */
 static void pump(void){uint8_t b[1500];for(;;){struct sockaddr_in f;int al=sizeof f;int n=recvfrom(sk,(char*)b,sizeof b,0,(struct sockaddr*)&f,&al);if(n<=0)break;
  if(b[0]==P_INPUT&&n>=(int)sizeof(PInput)){PInput*p=(PInput*)b;for(int i=0;i<p->n&&i<8;i++){uint32_t fr=p->frame-i;if(fr>p->frame)break;rem[fr&0xFFFF]=p->in[i];haverem[fr&0xFFFF]=1;if(fr>remmax)remmax=fr;}
   if(p->hf){hr[(p->hf/120)&63]=p->h;hrf[(p->hf/120)&63]=p->hf;}}
- else if(b[0]==P_BYE){MessageBoxA(0,"El rival ha salido de la partida.","TvC online",MB_ICONINFORMATION);ExitProcess(0);}}}
+ else if(b[0]==P_BYE){MessageBoxA(0,"The opponent left the match.","TvC online",MB_ICONINFORMATION);ExitProcess(0);}}}
 static uint32_t lastsent;static uint32_t hf_last;static uint64_t h_last;
 static void send_inputs(uint32_t upto){PInput p={P_INPUT,upto,8};for(int i=0;i<8;i++){uint32_t fr=upto-i;p.in[i]=(fr<=upto)?loc[fr&0xFFFF]:0;}p.hf=hf_last;p.h=h_last;sendp(&p,sizeof p);}
 /* f = game frame; local = this machine's pad (h<<32|l); returns pads for P1/P2 */
@@ -138,7 +138,7 @@ void net_frame(uint32_t f,uint64_t local,uint64_t*p1,uint64_t*p2){
  if(f%120==0){const uint64_t*m=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=m[i];h*=1099511628211ull;}hl[(f/120)&63]=h;hlf[(f/120)&63]=f;hf_last=f;h_last=h;}
  uint32_t t0=GetTickCount();int k=0;
  while(f>delay&&!(haverem[f&0xFFFF]&&remmax>=f)){pump();if(haverem[f&0xFFFF]&&remmax>=f)break;if(++k%50==0)send_inputs(lastsent);Sleep(0);
-  if(GetTickCount()-t0>10000){MessageBoxA(0,"Se ha perdido la conexion con el rival.","TvC online",MB_ICONERROR);ExitProcess(0);}}
+  if(GetTickCount()-t0>10000){MessageBoxA(0,"Lost the connection to the opponent.","TvC online",MB_ICONERROR);ExitProcess(0);}}
  {static uint32_t wt,wn,w5;uint32_t d=GetTickCount()-t0;wt+=d;if(d>=5)w5++;if(++wn%600==0){fprintf(stderr,"[online] f=%u wait avg %.2fms >=5ms:%u\n",f,wt/600.0,w5);wt=0;w5=0;}}
  pump();uint64_t r=f>delay?rem[f&0xFFFF]:0,l=loc[f&0xFFFF];haverem[(f-delay*4)&0xFFFF]=0;
  {uint32_t s=(f/120)&63;if(hlf[s]==hrf[s]&&hlf[s]&&hl[s]!=hr[s]&&!desync){desync=1;fprintf(stderr,"[online] DESYNC at frame %u\n",hlf[s]);}}

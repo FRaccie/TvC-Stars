@@ -115,7 +115,7 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
         const float sx = px + bw + 0.4f * u + text_w(g, L"PC", fBrand) + 2.2f * u;
         Gdiplus::SolidBrush sep(Color(60, 255, 255, 255));
         g.FillRectangle(&sep, sx, hy - 2.2f * u, std::max(1.f, 0.18f * u), 4.4f * u);
-        text(g, L"OPCIONES", fSub, kDim, sx + 2.0f * u, hy);
+        text(g, L"OPTIONS", fSub, kDim, sx + 2.0f * u, hy);
         text(g, pg.status, fSmall, kFaint, pr, hy, 2);
     }
     const float sy = Y + 13.4f * u;
@@ -162,11 +162,11 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
         // label + "reinicio" badge (amber dot when it is waiting for the restart)
         text(g, r.label, fRow, sel ? Color(255, 255, 255, 255) : kText, px, cy);
         if (r.restart) {
-            const float bx = px + text_w(g, r.label, fRow) + 1.6f * u, bw = text_w(g, L"REINICIO", fBadge) + 1.8f * u, bh = 2.4f * u;
+            const float bx = px + text_w(g, r.label, fRow) + 1.6f * u, bw = text_w(g, L"RESTART", fBadge) + 1.8f * u, bh = 2.4f * u;
             const Color bc = sel ? Color(220, 255, 255, 255) : (r.pending ? kAmber : Color(255, 120, 130, 150));
             stroke_round(g, bc, std::max(1.f, 0.14f * u), bx, cy - bh / 2, bw, bh, bh / 2);
             if (r.pending) { Gdiplus::SolidBrush d(bc); fill_round(g, d, bx, cy - bh / 2, bw, bh, bh / 2); }
-            text(g, L"REINICIO", fBadge, r.pending ? Color(255, 24, 18, 10) : bc, bx + bw / 2, cy, 1);
+            text(g, L"RESTART", fBadge, r.pending ? Color(255, 24, 18, 10) : bc, bx + bw / 2, cy, 1);
         }
         // value
         if (r.kind == MenuRow::Toggle) {
@@ -176,7 +176,7 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
             const float kr = sh / 2 - 0.45f * u, kx = r.on ? sx + sw - sh / 2 : sx + sh / 2;
             Gdiplus::SolidBrush knob(r.on && sel ? kAccent : Color(255, 250, 250, 252));
             g.FillEllipse(&knob, kx - kr, cy - kr, 2 * kr, 2 * kr);
-            text(g, r.on ? L"Sí" : L"No", fVal, sel ? kText : (r.on ? kText : kDim), sx - 1.6f * u, cy, 2);
+            text(g, r.on ? L"On" : L"Off", fVal, sel ? kText : (r.on ? kText : kDim), sx - 1.6f * u, cy, 2);
         } else if (r.kind == MenuRow::Action) {
             const float bw = text_w(g, r.value, fVal) + 4.4f * u, bh = 5.0f * u, bx = pr - bw;
             if (sel) { Gdiplus::SolidBrush b(Color(255, 255, 255, 255)); fill_round(g, b, bx, cy - bh / 2, bw, bh, 1.0f * u); }
@@ -212,7 +212,7 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
         fill_round(g, b, px - 1.0f * u, by, pr - px + 2.0f * u, 4.6f * u, 1.0f * u);
         Gdiplus::SolidBrush d(kAmber);
         g.FillEllipse(&d, px + 0.6f * u, by + 1.6f * u, 1.4f * u, 1.4f * u);
-        text(g, L"Hay cambios que se aplican al reiniciar:  Sistema  ›  Aplicar cambios", fSmall, kAmber, px + 3.0f * u, by + 2.3f * u);
+        text(g, L"Some changes apply after a restart:  System  ›  Apply changes", fSmall, kAmber, px + 3.0f * u, by + 2.3f * u);
     }
     // controls
     {
@@ -227,16 +227,16 @@ bool host_menu_bitmap(const MenuPage& pg, int w, int h, uint32_t* out) {
             x += text_w(g, what, fSmall) + after;
         };
         if (pg.pad) {
-            hint({{L"", 3}}, L"Elegir y cambiar");
-            hint({{L"L1", 0}, {L"R1", 0}}, L"Pestaña");
-            hint({{L"", 1}}, L"Aceptar");
-            hint({{L"", 2}}, L"Cerrar");
+            hint({{L"", 3}}, L"Select and change");
+            hint({{L"L1", 0}, {L"R1", 0}}, L"Tab");
+            hint({{L"", 1}}, L"OK");
+            hint({{L"", 2}}, L"Close");
         } else {
-            hint({{L"↑", 0}, {L"↓", 0}}, L"Elegir");
-            hint({{L"←", 0}, {L"→", 0}}, L"Cambiar");
-            hint({{L"Q", 0}, {L"E", 0}}, L"Pestaña");
-            hint({{L"Intro", 0}}, L"Aceptar");
-            hint({{L"F1", 0}, {L"Esc", 0}}, L"Cerrar");
+            hint({{L"↑", 0}, {L"↓", 0}}, L"Select");
+            hint({{L"←", 0}, {L"→", 0}}, L"Change");
+            hint({{L"Q", 0}, {L"E", 0}}, L"Tab");
+            hint({{L"Enter", 0}}, L"OK");
+            hint({{L"F1", 0}, {L"Esc", 0}}, L"Close");
         }
     }
     g.Flush(Gdiplus::FlushIntentionSync);
@@ -256,7 +256,7 @@ int r_is_fullscreen(void);
 enum { oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit, oRenderer, oCount };
 static const int kOrder[] = {oScale, oFull, oAspect, oVsync, oRenderer, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit};
 static const int kTabStart[] = {0, 4, 11, 16};
-static const wchar_t* const kTabs[] = {L"Pantalla", L"Gráficos", L"Juego", L"Sistema"};
+static const wchar_t* const kTabs[] = {L"Display", L"Graphics", L"Game", L"System"};
 static const int kTabs_n = 4, kCount = int(sizeof kOrder / sizeof kOrder[0]);
 static volatile int mOpen;
 static volatile LONG mDirty = 1;
@@ -315,45 +315,45 @@ static const wchar_t* value_of(int id) {
     case oScale: { static const wchar_t* n[] = {L"", L"480p", L"960p", L"1440p", L"1920p (4K)", L"2400p", L"2880p (5K)"}; swprintf(b, 48, L"%dx · %ls", cfg_scale, n[std::clamp(cfg_scale, 1, 6)]); return b; }
     case oAspect: return cfg_widescreen ? L"16:9" : L"4:3";
     case oRenderer: return cfg_renderer == 1 ? L"Vulkan" : cfg_renderer == 2 ? L"DirectX 11" : L"OpenGL";
-    case oMsaa: if (cfg_msaa <= 1) return L"Desactivado"; swprintf(b, 48, L"%dx MSAA", cfg_msaa); return b;
-    case oAniso: if (cfg_aniso <= 1) return L"Desactivado"; swprintf(b, 48, L"%dx", cfg_aniso); return b;
-    case oFilter: return cfg_filter == 1 ? L"Nitidez" : cfg_filter == 2 ? L"CRT" : L"Ninguno";
+    case oMsaa: if (cfg_msaa <= 1) return L"Off"; swprintf(b, 48, L"%dx MSAA", cfg_msaa); return b;
+    case oAniso: if (cfg_aniso <= 1) return L"Off"; swprintf(b, 48, L"%dx", cfg_aniso); return b;
+    case oFilter: return cfg_filter == 1 ? L"Sharpen" : cfg_filter == 2 ? L"CRT" : L"None";
     case oSharp: swprintf(b, 48, L"%d %%", cfg_sharp); return b;
     case oOutline: if (!cfg_outline) return L"Original"; swprintf(b, 48, L"%d %%", cfg_outline); return b;
     case oLang: return cfg_lang == 5 ? L"Español" : cfg_lang == 4 ? L"Français" : cfg_lang == 3 ? L"Deutsch" : cfg_lang == 6 ? L"Italiano" : L"English";
-    case oJoy1: case oJoy2: { int j = joy[id == oJoy2]; if (j < 0) return L"No"; swprintf(b, 48, L"Mando %d", j + 1); return b; }
-    case oIcons: return cfg_padicons == 1 ? L"PlayStation" : cfg_padicons == 0 ? L"Xbox" : cfg_padicons == 2 ? L"Switch" : L"Automático";
-    case oApply: return L"Reiniciar";
-    case oQuit: return L"Salir";
+    case oJoy1: case oJoy2: { int j = joy[id == oJoy2]; if (j < 0) return L"Off"; swprintf(b, 48, L"Controller %d", j + 1); return b; }
+    case oIcons: return cfg_padicons == 1 ? L"PlayStation" : cfg_padicons == 0 ? L"Xbox" : cfg_padicons == 2 ? L"Switch" : L"Automatic";
+    case oApply: return L"Restart";
+    case oQuit: return L"Quit";
     }
     return L"";
 }
 static const wchar_t* label_of(int id) {
-    static const wchar_t* L_[] = {L"Resolución interna", L"Pantalla completa (sin bordes)", L"Formato de imagen", L"Sincronización vertical", L"Antialiasing", L"Filtrado anisotrópico",
-        L"Filtro de pantalla", L"Intensidad de nitidez", L"Grosor del contorno", L"Texturas HD", L"Idioma", L"Jugador 2", L"Mando DirectInput J1", L"Mando DirectInput J2",
-        L"Iconos de botones", L"Aplicar cambios", L"Salir del juego", L"Motor gráfico"};
+    static const wchar_t* L_[] = {L"Internal resolution", L"Fullscreen (borderless)", L"Aspect ratio", L"Vertical sync", L"Antialiasing", L"Anisotropic filtering",
+        L"Screen filter", L"Sharpening strength", L"Outline thickness", L"HD textures", L"Language", L"Player 2", L"DirectInput controller P1", L"DirectInput controller P2",
+        L"Button icons", L"Apply changes", L"Quit game", L"Renderer"};
     return L_[id];
 }
 static const wchar_t* help_of(int id) {
     static const wchar_t* H[] = {
-        L"Resolución a la que se dibuja el juego (la Wii usa 1x). Más alta = más nítido, pero exige más a la tarjeta gráfica.",
-        L"Alterna entre ventana y pantalla completa. También con F11 o Alt+Intro.",
-        L"16:9 panorámico o 4:3 como en una tele antigua. El juego adapta menús y cámara.",
-        L"Sincroniza con el refresco del monitor para evitar cortes en la imagen. El juego siempre va a 60 fps.",
-        L"Suaviza los bordes dentados de personajes y escenarios. 4x es un buen equilibrio.",
-        L"Mantiene nítidas las texturas vistas en ángulo, como el suelo de los escenarios.",
-        L"Nitidez: realza detalles sin halos. CRT: líneas de escaneo como una tele de tubo. Ninguno: imagen original.",
-        L"Cuánto realza los detalles el filtro de nitidez.",
-        L"Grosor de las líneas de los personajes (estilo cel-shading). 100 % imita el aspecto de la Wii en una tele.",
-        L"Carga packs de texturas en alta resolución de Dolphin desde la carpeta textures, junto al ejecutable.",
-        L"Idioma de textos y menús del juego.",
-        L"Activa el segundo jugador: segundo mando Xbox o teclado numérico.",
-        L"Usa un mando PlayStation o genérico (DirectInput) para el jugador 1. Desactívalo con mandos Xbox para no duplicar.",
-        L"Usa un mando PlayStation o genérico (DirectInput) para el jugador 2.",
-        L"Iconos de botones que muestra el juego. Automático los elige según el mando; con adaptadores (8BitDo) elige tu mando a mano. Requiere reiniciar.",
-        L"Guarda la configuración y reinicia el juego para aplicar las opciones marcadas con REINICIO.",
-        L"Cierra el juego. La configuración ya está guardada.",
-        L"Vulkan: más rápido y gasta menos GPU (recomendado). DirectX 11 y OpenGL: alternativas si Vulkan da problemas. Requiere reiniciar."};
+        L"Resolution the game is drawn at (the Wii uses 1x). Higher = sharper, but more work for the graphics card.",
+        L"Switches between window and fullscreen. Also with F11 or Alt+Enter.",
+        L"16:9 widescreen or 4:3 like an old TV. The game adapts menus and camera.",
+        L"Syncs to the monitor refresh to avoid tearing. The game always runs at 60 fps.",
+        L"Smooths jagged edges on characters and stages. 4x is a good balance.",
+        L"Keeps textures seen at an angle sharp, like the stage floors.",
+        L"Sharpen: brings out detail without halos. CRT: scanlines like a tube TV. None: original image.",
+        L"How much the sharpen filter brings out detail.",
+        L"Thickness of the character outlines (cel-shading style). 100 % matches the look of the Wii on a TV.",
+        L"Loads Dolphin high-resolution texture packs from the textures folder next to the executable.",
+        L"Language of the game texts and menus.",
+        L"Enables player 2: second Xbox controller or the numeric keypad.",
+        L"Uses a PlayStation or generic (DirectInput) controller for player 1. Turn it off with Xbox controllers to avoid double input.",
+        L"Uses a PlayStation or generic (DirectInput) controller for player 2.",
+        L"Button icons the game shows. Automatic picks them from the controller; with adapters (8BitDo) pick your controller by hand. Needs a restart.",
+        L"Saves the settings and restarts the game to apply the options marked RESTART.",
+        L"Closes the game. The settings are already saved.",
+        L"Vulkan: faster and lighter on the GPU (recommended). DirectX 11 and OpenGL: alternatives if Vulkan has problems. Needs a restart."};
     return H[id];
 }
 extern "C" int menu_open(void) { return mOpen; }
@@ -424,7 +424,7 @@ extern "C" const uint32_t* menu_frame(int winw, int winh, int* pw, int* ph, int*
         } else if (id >= oApply) { r.kind = MenuRow::Action; r.value = value_of(id); }
         else r.value = value_of(id);
         r.restart = needs_restart(id); r.pending = r.restart && *var(id) != start[id];
-        if (id == oSharp && cfg_filter != 1) r.note = L"solo con Nitidez";
+        if (id == oSharp && cfg_filter != 1) r.note = L"only with Sharpen";
     }
     MenuPage pg;
     for (int i = 0; i < kTabs_n; ++i) pg.tabs[i] = kTabs[i];

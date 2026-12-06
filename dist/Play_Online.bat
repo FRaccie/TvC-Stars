@@ -6,30 +6,30 @@ if not exist "game\DATA\sys\main.dol" if exist "juego\DATA\sys\main.dol" set "GD
 netsh advfirewall firewall show rule name="TvC Stars online" >nul 2>&1
 if not errorlevel 1 goto menu
 echo.
-echo   Primera vez: Windows pedira permiso para que el juego pueda conectarse
-echo   por internet (regla del cortafuegos). Acepta la ventana que aparecera.
+echo   First time: Windows will ask for permission so the game can connect
+echo   over the internet (firewall rule). Accept the window that appears.
 powershell -NoProfile -Command "Start-Process netsh -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList ('advfirewall firewall add rule name=\"TvC Stars online\" dir=in action=allow protocol=UDP enable=yes profile=any program=\"' + (Resolve-Path 'tvc.exe').Path + '\"')"
 :menu
 echo.
 echo   TATSUNOKO VS CAPCOM - ONLINE
 echo   ============================
-echo   1. Crear partida (seras el jugador 1)
-echo   2. Unirse a una partida (seras el jugador 2)
+echo   1. Host a match (you will be player 1)
+echo   2. Join a match (you will be player 2)
 echo.
-set /p op="  Elige 1 o 2: "
+set /p op="  Choose 1 or 2: "
 if "%op%"=="1" goto host
 if "%op%"=="2" goto join
-echo   Opcion no valida.
+echo   Invalid option.
 pause
 goto :eof
 :host
 echo.
-echo   Pasale a tu rival el codigo de sala que aparecera abajo.
+echo   Give your opponent the room code shown below.
 tvc.exe "%GD%\DATA\sys" --host 2>online_log.txt
 goto fin
 :join
 echo.
-set /p code="  Escribe el codigo de sala: "
+set /p code="  Type the room code: "
 tvc.exe "%GD%\DATA\sys" --join %code% 2>online_log.txt
 :fin
 pause

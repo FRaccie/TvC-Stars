@@ -57,7 +57,7 @@ void r_init(void){scale=cfg_scale;if(!getenv("TVC_NOMSCAP")){int mx=scale>=6?2:s
  {const char*e=getenv("TVC_RENDERER");int want=e?atoi(e):cfg_renderer;rb=0;
   if(want==1){if(rb_vk.init(hwnd,scale,cfg_msaa))rb=&rb_vk;else fprintf(stderr,"[r] Vulkan no disponible: uso OpenGL\n");}
   if(want==2){if(rb_dx.init(hwnd,scale,cfg_msaa))rb=&rb_dx;else fprintf(stderr,"[r] Direct3D 11 no disponible: uso OpenGL\n");}
-  if(!rb){if(!rb_gl.init(hwnd,scale,cfg_msaa)){MessageBoxA(hwnd,"No se pudo iniciar OpenGL 4.3 ni Vulkan 1.3.","TvC",MB_ICONERROR);ExitProcess(1);}rb=&rb_gl;}}
+  if(!rb){if(!rb_gl.init(hwnd,scale,cfg_msaa)){MessageBoxA(hwnd,"Could not start OpenGL 4.3 or Vulkan 1.3.","TvC",MB_ICONERROR);ExitProcess(1);}rb=&rb_gl;}}
  if(cfg_fullscreen)toggle_fs();
  fprintf(stderr,"[r] %s: %s\n",rb->name,rb->gpu());menu_set_gpu(rb->gpu());{void hires_init(void);hires_init();}}
 /* ---------- vertex decoding ---------- */
