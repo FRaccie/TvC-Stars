@@ -114,7 +114,9 @@ static bool extract_payload() {
     rmtree(dest + L"\\source"); rmtree(dest + L"\\fuente");   // stale sources from an older version ("fuente" = pre-rename name)
     if (exists(dest + L"\\herramientas") && !exists(dest + L"\\tools")) MoveFileExW((dest + L"\\herramientas").c_str(), (dest + L"\\tools").c_str(), 0);   // pre-rename tools folder: reuse it
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); uint32_t n = 0;
-    int rc = run(L"\"" + wstring(sys) + L"\\tar.exe\" -xvf \"" + zip + L"\" -C \"" + dest + L"\" --strip-components=1", L"", [&](const std::string& l) {
+    // -m: files get the extraction time. Zip times are the packer's local time without a time zone, so west of it they land in the
+    // future and ninja's regeneration check (build.ninja older than CMakeLists.txt) never settles: "still dirty after 100 tries".
+    int rc = run(L"\"" + wstring(sys) + L"\\tar.exe\" -xmvf \"" + zip + L"\" -C \"" + dest + L"\" --strip-components=1", L"", [&](const std::string& l) {
         if (l.size() > 2 && l[0] == 'x' && l[1] == ' ') { n++; if ((n & 63) == 0) { set_prog(0.03f + 0.09f * std::min(1.f, (float)n / std::max(1u, pay_files))); set_detail(u2w(l.substr(2))); } } });
     DeleteFileW(zip.c_str()); if (rc != 0) return step_fail(L"Could not extract the files (enough free space?).");
     rmtree(dest + L"\\herramientas"); for (const wchar_t* old : {L"LEEME.txt", L"Mejorar_videos.bat"}) DeleteFileW((dest + L"\\" + old).c_str());   // pre-rename names
