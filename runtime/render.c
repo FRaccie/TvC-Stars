@@ -241,7 +241,7 @@ extern uint32_t g_frames;uint64_t g_pt[6];uint64_t rt_tb(void);
 static uint32_t bv,bi;
 void r_flush(void);
 uint32_t g_feat[16];
-void r_draw(int prim,int f,uint32_t cnt,const uint8_t*p){extern uint32_t g_ndraw;g_ndraw++;{extern int g_resim;if(g_resim)return;}if(!hwnd||!cnt)return;g_feat[(prim>>3)&7]++;uint64_t T0=rt_tb();decode(f,cnt,p,bv);g_pt[0]+=rt_tb()-T0;
+void r_draw(int prim,int f,uint32_t cnt,const uint8_t*p){extern uint32_t g_ndraw;g_ndraw++;{extern int g_resim,g_gx_split;if(g_resim&&!g_gx_split)return;}if(!hwnd||!cnt)return;g_feat[(prim>>3)&7]++;uint64_t T0=rt_tb();decode(f,cnt,p,bv);g_pt[0]+=rt_tb()-T0;
  uint32_t n=bi,o=bv;if(icap<bi+cnt*6){icap=(bi+cnt*6)*2+64;ib=realloc(ib,icap*4);}
  switch(prim){case 0x80:case 0x88:for(uint32_t i=0;i+3<cnt;i+=4){ib[n++]=o+i;ib[n++]=o+i+1;ib[n++]=o+i+2;ib[n++]=o+i;ib[n++]=o+i+2;ib[n++]=o+i+3;}break;
  case 0x90:for(uint32_t i=0;i+2<cnt;i+=3){ib[n++]=o+i;ib[n++]=o+i+1;ib[n++]=o+i+2;}break;
@@ -285,7 +285,7 @@ static GLuint spec_pick(int early){
  uint64_t tc0=rt_tb();GLuint f=glCreateShader(0x8B30);const char*sp_=src;glShaderSource(f,1,&sp_,0);glCompileShader(f);GLuint pr=glCreateProgram();glAttachShader(pr,sp_vs);glAttachShader(pr,f);glLinkProgram(pr);
  {extern uint64_t g_spc_tb;g_spc_tb+=rt_tb()-tc0;}e->h=h;e->p=pr;e->st=1;sp_n++;if(!sp_par){GLint ok=0;sp_gpi(pr,0x8B82,&ok);e->st=ok?1:3;}return 0;}
 static int st_on;static int g_hlprev;static int cr_dbg[16],kr_dbg[16];volatile int g_f11;static int tn2(void){static int tn=-2;if(tn==-2){const char*e=getenv("TVC_TEVNS");tn=e?atoi(e):11;}return tn;}
-uint32_t g_nfl,g_nubo,g_nvtx;void r_flush(void){{extern int g_resim;if(g_resim)return;}if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;{static int sk=-1;if(sk<0){const char*e=getenv("TVC_SKIPV");sk=e?atoi(e):0;}if(sk&&cnt==(uint32_t)sk)return;}uint64_t T1=rt_tb();{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}
+uint32_t g_nfl,g_nubo,g_nvtx;void r_flush(void){{extern int g_resim,g_gx_split;if(g_resim&&!g_gx_split)return;}if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;{static int sk=-1;if(sk<0){const char*e=getenv("TVC_SKIPV");sk=e?atoi(e):0;}if(sk&&cnt==(uint32_t)sk)return;}uint64_t T1=rt_tb();{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}
  st_on=on&&g_frames==(uint32_t)on;if(st_on){int ns2=((g_bp[0]>>10)&15)+1,nind=(g_bp[0]>>16)&7;uint32_t ind=0;for(int i=0;i<ns2;i++)ind|=g_bp[0x10+i]?1u<<i:0;
   int fm[8];for(int t=0;t<8;t++){int b2=t<4?t:0x20+t-4;fm[t]=(g_bp[0x88+b2]>>20)&15;}
   if(((g_bp[0]>>10)&15)+1==tn2()){static int once;if(once++<6){fprintf(stderr,"[tev] cnt=%u ns=%d\n",cnt,ns2);fprintf(stderr,"[tev] genmode=%06X iref=%06X ss=%06X,%06X\n",g_bp[0],g_bp[0x27],g_bp[0x25],g_bp[0x26]);
@@ -384,9 +384,13 @@ uint32_t g_ndraw;uint64_t g_gxb;uint32_t g_texnew,g_texpx,g_ncopy;static void ef
    BFB(0x8D40,ec_fbo);glViewport(0,0,w*scale,h*scale);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glColorMask(1,1,1,1);
    UPR(cv_prog);glActiveTexture(0x84C0);glBindTexture(GL_TEXTURE_2D,cv_tmp);glUniform1i(glGetUniformLocation(cv_prog,"s"),0);glUniform1i(glGetUniformLocation(cv_prog,"mode"),mode);
    glUniform1i(glGetUniformLocation(cv_prog,"intens"),intens);glUniform1i(glGetUniformLocation(cv_prog,"noalpha"),noalpha);BVA(cv_vao);glDrawArrays(GL_TRIANGLES,0,3);BVA(vao);UPR(prog);}}
- e->addr=dst;{extern int g_det;uint32_t det_efb_stamp(void);e->stamp=g_det?det_efb_stamp():++ec_stamp;}st32(dst|0x80000000u,e->stamp);}
+ e->addr=dst;{extern int g_det,g_gx_split;extern uint32_t g_split_stamp;uint32_t det_efb_stamp(void);
+  if(g_gx_split){e->stamp=g_split_stamp;return;}   /* split det GX: the CPU side computed the stamp and wrote it to guest RAM (gx.c scopy) */
+  e->stamp=g_det?det_efb_stamp():++ec_stamp;}st32(dst|0x80000000u,e->stamp);}
 /* rollback resim frame (g_resim, TVC_RESIMDRAW): no GL work; write the guest-visible stamp exactly like efb_to_tex and keep the
    cached texture of the same destination valid (its content is from an earlier frame) */
+/* split det GX, copy in a resim frame (gx.c op 03): the CPU side already wrote the stamp to guest RAM */
+void efb_restamp(uint32_t dst,uint32_t st){for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){ec[i].stamp=st;break;}}
 static void efb_stamp_only(void){uint32_t dst=(g_bp[0x4B]&0xFFFFFF)<<5,st;{extern int g_det;uint32_t det_efb_stamp(void);st=g_det?det_efb_stamp():++ec_stamp;}
  for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){ec[i].stamp=st;break;}st32(dst|0x80000000u,st);}
 static const char*PFS="#version 430\nin vec2 uv;uniform sampler2D s;uniform int mode;uniform vec2 isz,osz;uniform float sh;out vec4 o;\n"
@@ -419,7 +423,7 @@ static void menu_draw(void){int w,h,x,y;const uint32_t*b=menu_frame(winw,winh,&w
  glEnable(GL_BLEND);glBlendEquation(0x8006);
  UPR(mn_prog);if(!pf_vao)glGenVertexArrays(1,&pf_vao);BVA(pf_vao);
  glViewport(x,winh-y-mn_h,mn_w,mn_h);glBlendFuncSeparate(GL_ONE,GL_ONE_MINUS_SRC_ALPHA,GL_ZERO,GL_ONE);glDrawArrays(GL_TRIANGLES,0,3);glDisable(GL_BLEND);bound=0;}
-void r_copy(uint32_t v){{extern int g_resim;if(g_resim){if(!(v&0x4000))efb_stamp_only();return;}}if(!hwnd)return;r_flush();if(dfbo!=efb_fbo){BFB(0x8CA8,ms_fbo);BFB(0x8CA9,efb_fbo);glDisable(GL_SCISSOR_TEST);glBlitFramebuffer(0,0,640*scale,528*scale,0,0,640*scale,528*scale,GL_COLOR_BUFFER_BIT,GL_NEAREST);}{static int fl=-1;if(fl<0)fl=getenv("TVC_FEAT")!=0;extern uint32_t g_frames;static uint32_t lf;if(fl&&g_frames%600==0&&g_frames!=lf){lf=g_frames;fprintf(stderr,"[feat] f=%u q=%u ?=%u tri=%u strip=%u fan=%u line=%u lstrip=%u pt=%u zloc_at=%u zfrz=%u logic=%u pf=%u dsta=%u\n",g_frames,g_feat[0],g_feat[1],g_feat[2],g_feat[3],g_feat[4],g_feat[5],g_feat[6],g_feat[7],g_feat[8],g_feat[9],g_feat[10],g_feat[11],g_feat[12]);memset(g_feat,0,sizeof g_feat);}}{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}if(on&&g_frames==(uint32_t)on)fprintf(stderr,"[cp] v=%06X pe=%06X src=%06X sz=%06X dst=%08X fmt=%d\n",v,g_bp[0x43],g_bp[0x49],g_bp[0x4A],(g_bp[0x4B]&0xFFFFFF)<<5,(int)(((v>>4)&7)|((v>>3)&1)<<3));}
+void r_copy(uint32_t v){{extern int g_resim,g_gx_split;if(g_resim&&!g_gx_split){if(!(v&0x4000))efb_stamp_only();return;}}if(!hwnd)return;r_flush();if(dfbo!=efb_fbo){BFB(0x8CA8,ms_fbo);BFB(0x8CA9,efb_fbo);glDisable(GL_SCISSOR_TEST);glBlitFramebuffer(0,0,640*scale,528*scale,0,0,640*scale,528*scale,GL_COLOR_BUFFER_BIT,GL_NEAREST);}{static int fl=-1;if(fl<0)fl=getenv("TVC_FEAT")!=0;extern uint32_t g_frames;static uint32_t lf;if(fl&&g_frames%600==0&&g_frames!=lf){lf=g_frames;fprintf(stderr,"[feat] f=%u q=%u ?=%u tri=%u strip=%u fan=%u line=%u lstrip=%u pt=%u zloc_at=%u zfrz=%u logic=%u pf=%u dsta=%u\n",g_frames,g_feat[0],g_feat[1],g_feat[2],g_feat[3],g_feat[4],g_feat[5],g_feat[6],g_feat[7],g_feat[8],g_feat[9],g_feat[10],g_feat[11],g_feat[12]);memset(g_feat,0,sizeof g_feat);}}{extern uint32_t g_frames;static int on=-1;if(on<0){const char*e=getenv("TVC_STATF");on=e?atoi(e):0;}if(on&&g_frames==(uint32_t)on)fprintf(stderr,"[cp] v=%06X pe=%06X src=%06X sz=%06X dst=%08X fmt=%d\n",v,g_bp[0x43],g_bp[0x49],g_bp[0x4A],(g_bp[0x4B]&0xFFFFFF)<<5,(int)(((v>>4)&7)|((v>>3)&1)<<3));}
 {static uint32_t sv[64];static int ns;static int fl=-1;if(fl<0)fl=getenv("TVC_FEAT")!=0;if(fl){uint32_t k=v&~0x800u;int f=0;for(int i=0;i<ns;i++)if(sv[i]==k)f=1;if(!f&&ns<64){sv[ns++]=k;fprintf(stderr,"[copy] v=%06X pf=%X yscale=%X\n",v,g_bp[0x43],g_bp[0x4E]);}}}
  if(!(v&0x4000))efb_to_tex();
  if(v&0x4000){BFB(0x8CA8,efb_fbo);BFB(0x8CA9,0);glDisable(GL_SCISSOR_TEST);
