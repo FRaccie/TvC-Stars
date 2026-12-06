@@ -85,18 +85,53 @@ void hle_DSPAddTask(Ctx*c){uint32_t t=c->r[3],cb=ld32(t+0x28);fprintf(stderr,"[d
 void os_dump(void){for(int i=0;i<nth;i++){Ctx*c=th[i].c;if(!c)continue;fprintf(stderr,"[os] fiber %d%s sp=%08X lr=%08X stack:",i,i==cur?"*":"",c->r[1],c->lr);
  uint32_t sp=c->r[1];for(int k=0;k<10&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}}
 
-/* ---- snapshots (rollback): guest memory + CPU contexts + thread stacks + HLE state, taken and restored from a helper stack ---- */
-typedef void(*STF)(void*,size_t);void hw_state(STF);void si_state(STF);void ax_state(STF);void gx_state(STF);
-static Th helper;static volatile int st_op,st_resumed;static uint8_t*sbuf;static size_t scap,slen,spos;
-static void put(void*p,size_t n){if(slen+n>scap){scap=(slen+n)*5/4+(1<<20);sbuf=realloc(sbuf,scap);if(!sbuf){fprintf(stderr,"snapshot memory\n");ExitProcess(5);}}memcpy(sbuf+slen,p,n);slen+=n;}
-static void get(void*p,size_t n){memcpy(p,sbuf+spos,n);spos+=n;}
+/* ---- snapshots (rollback) ----
+   MEM1/MEM2 are write-protected after each snapshot; the first write to a page (any thread) marks it dirty (st_veh).
+   A snapshot stores, for every page dirtied since the previous one, its previous contents (undo log) plus the small state:
+   HLE modules, HW registers, CPU contexts and guest thread stacks (restored from a helper stack). Ring of NS frames. */
+typedef void(*STF)(void*,size_t);void hw_state(STF);void si_state(STF);void ax_state(STF);void gx_state(STF);void gx_drain(void);
+#define NS 12
+#define NPG (6144+16384)
+typedef struct{uint32_t frame;int valid;uint8_t*sm;size_t slen,scap;uint32_t*pg;uint8_t*pd;int np,pcap;}SN;
+static SN sn[NS];static int sn_new=-1;static Th helper;static volatile int st_op,st_resumed;static SN*cur_sn;static size_t spos;
+static uint8_t*shadow;static volatile int st_track;static uint8_t dirty[NPG];static uint32_t dlist[NPG];static volatile LONG nd;static SRWLOCK dl=SRWLOCK_INIT;
+uint64_t g_st_save_tb,g_st_load_tb;uint32_t g_st_pages;
+static uint8_t*pg_ptr(int p){return p<6144?MP(0x80000000u+((uint32_t)p<<12)):MP(0x90000000u+((uint32_t)(p-6144)<<12));}
+static void pg_prot(int p,DWORD pr){DWORD o;if(p<6144){uint32_t off=(uint32_t)p<<12;VirtualProtect(MP(0x80000000u+off),4096,pr,&o);VirtualProtect(MP(0xC0000000u+off),4096,pr,&o);VirtualProtect(MP(off),4096,pr,&o);}
+ else{uint32_t off=(uint32_t)(p-6144)<<12;VirtualProtect(MP(0x90000000u+off),4096,pr,&o);VirtualProtect(MP(0xD0000000u+off),4096,pr,&o);}}
+static void prot_all(DWORD pr){DWORD o;VirtualProtect(MP(0x80000000u),24u<<20,pr,&o);VirtualProtect(MP(0xC0000000u),24u<<20,pr,&o);VirtualProtect(MP(0),24u<<20,pr,&o);
+ VirtualProtect(MP(0x90000000u),64u<<20,pr,&o);VirtualProtect(MP(0xD0000000u),64u<<20,pr,&o);}
+static int pg_of(uint32_t g){if(g>=0x80000000u&&g<0x81800000u)return (int)((g-0x80000000u)>>12);if(g>=0xC0000000u&&g<0xC1800000u)return (int)((g-0xC0000000u)>>12);if(g<0x01800000u)return (int)(g>>12);
+ if(g>=0x90000000u&&g<0x94000000u)return 6144+(int)((g-0x90000000u)>>12);if(g>=0xD0000000u&&g<0xD4000000u)return 6144+(int)((g-0xD0000000u)>>12);return -1;}
+static void mark(int p){AcquireSRWLockExclusive(&dl);if(!dirty[p]){dirty[p]=1;dlist[nd++]=(uint32_t)p;pg_prot(p,PAGE_READWRITE);}ReleaseSRWLockExclusive(&dl);}
+static LONG WINAPI st_veh(EXCEPTION_POINTERS*e){EXCEPTION_RECORD*r=e->ExceptionRecord;if(!st_track||r->ExceptionCode!=EXCEPTION_ACCESS_VIOLATION||r->ExceptionInformation[0]!=1)return EXCEPTION_CONTINUE_SEARCH;
+ uint64_t a=r->ExceptionInformation[1];if(a<(uint64_t)g_mem||a>=(uint64_t)g_mem+0x100000000ull)return EXCEPTION_CONTINUE_SEARCH;int p=pg_of((uint32_t)(a-(uint64_t)g_mem));if(p<0)return EXCEPTION_CONTINUE_SEARCH;
+ mark(p);return EXCEPTION_CONTINUE_EXECUTION;}
+/* host code about to write guest memory with the kernel (fread): make the pages writable and dirty first */
+void st_touch(uint32_t g,uint32_t n){if(!st_track||!n)return;for(uint32_t a=g&~4095u;a<g+n;a+=4096){int p=pg_of(a);if(p>=0&&!dirty[p])mark(p);}}
+static void put(void*p,size_t n){SN*e=cur_sn;if(e->slen+n>e->scap){e->scap=(e->slen+n)*5/4+(64<<10);e->sm=realloc(e->sm,e->scap);}memcpy(e->sm+e->slen,p,n);e->slen+=n;}
+static void get(void*p,size_t n){memcpy(p,cur_sn->sm+spos,n);spos+=n;}
 static void os_state(STF f){f(th,sizeof th);f(&nth,sizeof nth);f(&cur,sizeof cur);f(mp,sizeof mp);f(&nmp,sizeof nmp);f(in_irq_,sizeof in_irq_);f(&dec_deadline,8);f(&dec_armed,4);
  f((void*)&g_irq,4);f(&g_vt,8);f(&g_vt_evt,8);f(&vt_vi,8);f(&vt_ms,8);f(&rt0,8);f(&vt_nvi,4);}
-static void st_blocks(STF f){os_state(f);hw_state(f);si_state(f);ax_state(f);gx_state(f);
- f(MP(0x80000000u),24u<<20);f(MP(0x90000000u),64u<<20);f(MP(0xCC000000u),0x10000);f(MP(0xCD000000u),0x10000);f(MP(0xE0000000u),0x4000);
+static void st_small(STF f){os_state(f);hw_state(f);si_state(f);ax_state(f);gx_state(f);f(MP(0xCC000000u),0x10000);f(MP(0xCD000000u),0x10000);f(MP(0xE0000000u),0x4000);
  for(int i=0;i<nth;i++){if(th[i].c)f(th[i].c,sizeof(Ctx));if(th[i].sp)f(th[i].sp,(size_t)(th[i].hi-(uint8_t*)th[i].sp));}}
-static void st_helper(void*a){(void)a;for(;;){if(st_op==1){slen=0;st_blocks(put);}else{spos=0;st_blocks(get);st_resumed=1;g_curc=th[cur].c;g_curfi=cur;}
+static void st_helper(void*a){(void)a;for(;;){if(st_op==1){cur_sn->slen=0;st_small(put);}else{spos=0;st_small(get);st_resumed=1;g_curc=th[cur].c;g_curfi=cur;}
   teb_stack(th[cur].lo,th[cur].hi);fib_switch(&helper.sp,th[cur].sp);}}
 static void st_enter(void){if(!helper.sp){helper.entry=st_helper;fib_new(&helper,1u<<20);}teb_stack(helper.lo,helper.hi);fib_switch(&th[cur].sp,helper.sp);}
-int st_save(void){st_op=1;st_enter();int r=st_resumed;st_resumed=0;return r;}   /* 1 = execution resumed here from st_load */
-void st_load(void){if(!slen)return;st_op=2;st_enter();}
+/* snapshot of the state at this point, labelled 'frame'; returns 1 when execution comes back here through st_load */
+int st_save(uint32_t frame){uint64_t t0=rt_tb();gx_drain();
+ if(!st_track){shadow=malloc((size_t)NPG<<12);if(!shadow){fprintf(stderr,"[st] no memory\n");ExitProcess(5);}memcpy(shadow,MP(0x80000000u),24u<<20);memcpy(shadow+(24u<<20),MP(0x90000000u),64u<<20);
+  AddVectoredExceptionHandler(1,st_veh);nd=0;memset(dirty,0,sizeof dirty);prot_all(PAGE_READONLY);st_track=1;}
+ int k=(sn_new+1)%NS;SN*e=&sn[k];e->np=0;
+ AcquireSRWLockExclusive(&dl);int n=nd;
+ if(e->pcap<n){e->pcap=n+256;e->pg=realloc(e->pg,e->pcap*4);e->pd=realloc(e->pd,(size_t)e->pcap<<12);}
+ for(int i=0;i<n;i++){uint32_t p=dlist[i];e->pg[i]=p;memcpy(e->pd+((size_t)i<<12),shadow+((size_t)p<<12),4096);memcpy(shadow+((size_t)p<<12),pg_ptr((int)p),4096);dirty[p]=0;}
+ for(int i=0;i<n;i++)pg_prot((int)dlist[i],PAGE_READONLY);e->np=n;nd=0;ReleaseSRWLockExclusive(&dl);
+ e->frame=frame;e->valid=1;sn_new=k;cur_sn=e;st_op=1;g_st_pages=(uint32_t)n;g_st_save_tb+=rt_tb()-t0;st_enter();int r=st_resumed;st_resumed=0;return r;}
+/* back to the snapshot labelled 'frame' (must be one of the last NS); does not return */
+int st_have(uint32_t frame){for(int i=0;i<NS;i++)if(sn[i].valid&&sn[i].frame==frame)return 1;return 0;}
+void st_load(uint32_t frame){uint64_t t0=rt_tb();int g=-1;for(int i=0;i<NS;i++)if(sn[i].valid&&sn[i].frame==frame)g=i;if(g<0||!st_track)return;gx_drain();
+ AcquireSRWLockExclusive(&dl);
+ for(int i=0;i<nd;i++){uint32_t p=dlist[i];memcpy(pg_ptr((int)p),shadow+((size_t)p<<12),4096);pg_prot((int)p,PAGE_READONLY);dirty[p]=0;}nd=0;     /* back to the newest snapshot */
+ for(int k=sn_new;k!=g;k=(k+NS-1)%NS){SN*e=&sn[k];for(int i=e->np-1;i>=0;i--){uint32_t p=e->pg[i];pg_prot((int)p,PAGE_READWRITE);memcpy(pg_ptr((int)p),e->pd+((size_t)i<<12),4096);pg_prot((int)p,PAGE_READONLY);memcpy(shadow+((size_t)p<<12),e->pd+((size_t)i<<12),4096);}e->valid=0;}
+ ReleaseSRWLockExclusive(&dl);sn_new=g;cur_sn=&sn[g];st_op=2;g_st_load_tb+=rt_tb()-t0;st_enter();}
