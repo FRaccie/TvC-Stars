@@ -232,7 +232,12 @@ static void prof(void){static int pf=-1;if(pf<0)pf=getenv("TVC_PROF")!=0;if(!pf)
   double gly=(g_gly_tb-lg_)/60750.0,spc=(g_spc_tb-ls_)/60750.0,txt=(g_tex_tb-lt_)/60750.0;lg_=g_gly_tb;ls_=g_spc_tb;lt_=g_tex_tb;
   if(dv>1)fprintf(stderr,"[miss] tex %.1f glyph %.1f spec %.1f cpubusy %u/%ums vis=%u gxreal %.1fms texnew %u (%ukpx) draws %u irq %.1f ax %.1f disc %.1f\n",txt,gly,spc,bs,as,dv,busy,g_texnew,g_texpx/1000,g_ndraw,(g_irq_tb-li)/60750.0,(g_ax_tb-la)/60750.0,(g_di_tb-ld2)/60750.0);
   li=g_irq_tb;la=g_ax_tb;ld2=g_di_tb;ls=g_swap_tb;g_ndraw=0;}lt=t;lb=g_gxb;g_texnew=g_texpx=g_ncopy=0;}
-uint32_t g_npresent;void r_copy(uint32_t v){if(!rb)return;r_flush();
+uint32_t g_npresent;/* Vulkan device lost (seen on RTX 50 + driver 621): continue on Direct3D 11 instead of a frozen picture */
+static void rb_recover(void){extern volatile int g_rb_lost;if(!g_rb_lost||rb!=&rb_vk)return;g_rb_lost=0;void vk_lost_release(void);vk_lost_release();
+ fprintf(stderr,"[r] Vulkan device lost: switching to Direct3D 11\n");const RB*nr=rb_dx.init(hwnd,scale,cfg_msaa)?&rb_dx:rb_gl.init(hwnd,scale,cfg_msaa)?&rb_gl:0;if(!nr)return;rb=nr;
+ void tex_reset(void);tex_reset();void vid_tex_reset(void);vid_tex_reset();memset(ec,0,sizeof ec);memset(spc,0,sizeof spc);sp_init=0;sp_n=0;
+ fprintf(stderr,"[r] %s: %s\n",rb->name,rb->gpu());menu_set_gpu(rb->gpu());}
+void r_copy(uint32_t v){if(!rb)return;rb_recover();r_flush();
  if(!(v&0x4000))efb_to_tex();
  if(v&0x4000){uint32_t s=g_bp[0x49],d=g_bp[0x4A];int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
   extern volatile int g_noshow;if(!g_noshow){   /* rollback resimulation: frames are computed but not shown */
