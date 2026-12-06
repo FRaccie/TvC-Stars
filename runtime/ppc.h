@@ -62,7 +62,7 @@ void psq_st(Ctx*c,int fs,uint32_t ea,int w,int i);
    RC_RESTRICT: the Ctx is only reached through c while a generated function runs (callees get c; os.c delivers interrupts
    on the c passed to rt_poll), so guest-memory stores can't alias it and the compiler may keep guest registers in host
    registers between calls. MEMBASE: local copy of g_mem used by LD32/ST32/...; the build-time switches RC_NORESTRICT,
-   and RC_GLOBALMEM restore the previous code generation (measurement aid). */
+   RC_GLOBALMEM and RC_NOPSQINLINE restore the previous code generation (measurement aid). */
 #ifndef RC_NORESTRICT
 #define RC_RESTRICT restrict
 #else
@@ -85,8 +85,17 @@ void psq_st(Ctx*c,int fs,uint32_t ea,int w,int i);
 #define LDF64(a) ldf64b(RCM,a)
 #define STF32(a,f) stf32b(RCM,a,f)
 #define STF64(a,d) stf64b(RCM,a,d)
+/* psq_l/psq_st: inline the float (unquantized) case, which runtime.c ldq/stq handle as plain 32-bit float loads/stores for
+   GQR types 0-3; integer types 4-7 go to the out-of-line quantizer. ea is always a local variable in generated code. */
+#ifndef RC_NOPSQINLINE
+#define PSQ_LD(c,fd,ea,w,i) do{if(!((c)->gqr[i]&0x40000u)){double t0_=LDF32(ea);(c)->f[fd].ps0=t0_;(c)->f[fd].ps1=(w)?1.0:LDF32((ea)+4);}\
+ else psq_ld(c,fd,ea,w,i);}while(0)
+#define PSQ_ST(c,fs,ea,w,i) do{if(!((c)->gqr[i]&4u)){STF32(ea,(float)(c)->f[fs].ps0);if(!(w))STF32((ea)+4,(float)(c)->f[fs].ps1);}\
+ else psq_st(c,fs,ea,w,i);}while(0)
+#else
 #define PSQ_LD psq_ld
 #define PSQ_ST psq_st
+#endif
 void rt_call(Ctx*c,uint32_t addr);void rt_callx(Ctx*c,uint32_t addr,uint32_t site);
 void rt_fallthrough(Ctx*c,uint32_t addr);
 void rt_unimpl(Ctx*c,uint32_t addr,uint32_t w);
