@@ -76,11 +76,12 @@ static void gx_parse(const uint8_t*src,uint32_t n){uint64_t t0=rt_tb();
 #include <synchapi.h>
 static volatile int gsleep,cwait;static uint8_t*gring;static volatile uint64_t gw,gr;static uint64_t gw_local;static int gsync;
 void r_init(void);void r_swap_deferred(void);
-static DWORD WINAPI gx_thread(LPVOID p){(void)p;r_init();static uint8_t tmp[16384];int idle=0;
+static DWORD WINAPI gx_thread(LPVOID p){(void)p;{void hr_boost_thread(const char*);hr_boost_thread("render");}r_init();static uint8_t tmp[16384];int idle=0;
  for(;;){uint64_t w=__atomic_load_n(&gw,__ATOMIC_ACQUIRE),r=gr;
   if(w==r){if(++idle<2000){YieldProcessor();continue;}gsleep=1;if(__atomic_load_n(&gw,__ATOMIC_ACQUIRE)==r){uint64_t cw=r;WaitOnAddress((volatile void*)&gw,&cw,sizeof cw,4);}gsleep=0;continue;}idle=0;
   uint32_t n=(uint32_t)(w-r);if(n>sizeof tmp)n=sizeof tmp;if(n>sizeof fifo-fl-64)n=(uint32_t)(sizeof fifo-fl-64);
-  for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);if(cwait)WakeByAddressAll((void*)&gr);if(gsplit)r_swap_deferred();}}
+  for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);uint64_t dt=rt_tb()-t0;g_gxb+=dt;
+   if(gsplit&&dt>20*60750ull){static int nl;extern uint64_t g_spc_tb,g_tex_tb,g_gly_tb;static uint64_t ls,lt,lg;if(nl++<60)fprintf(stderr,"[gxslow] chunk %u B took %.1f ms: shader compile %.1f, texture %.1f, glyph %.1f (since last slow chunk)\n",n,dt/60750.0,(g_spc_tb-ls)/60750.0,(g_tex_tb-lt)/60750.0,(g_gly_tb-lg)/60750.0);ls=g_spc_tb;lt=g_tex_tb;lg=g_gly_tb;}}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);if(cwait)WakeByAddressAll((void*)&gr);if(gsplit)r_swap_deferred();}}
 /* ---- split det GX (det mode default; TVC_DETSYNCGX=1 keeps everything on the CPU thread) ----
    The CPU thread parses the FIFO into shadow registers (s_cp/s_bp/s_xf/s_tevr): command boundaries, PE finish/token
    status + interrupts and the EFB-copy stamp written into guest RAM all happen there, at the same FIFO write and virtual
@@ -104,10 +105,23 @@ static void fwd(const uint8_t*p,uint32_t n){extern int g_resim;if(g_resim)return
  if(resync){resync=0;static uint8_t b[5+sizeof s_cp+sizeof s_bp+sizeof s_xf+sizeof s_tevr];uint8_t*q=b+5;b[0]=0x02;put32(b+1,sizeof b-5);
   memcpy(q,s_cp,sizeof s_cp);q+=sizeof s_cp;memcpy(q,s_bp,sizeof s_bp);q+=sizeof s_bp;memcpy(q,s_xf,sizeof s_xf);q+=sizeof s_xf;memcpy(q,s_tevr,sizeof s_tevr);ring_put(b,sizeof b);}
  ring_put(p,n);}
-static void drain(void){if(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)==gw_local)return;uint64_t t0=rt_tb();g_gx_drains++;int k=0;
- for(;;){uint64_t r=__atomic_load_n(&gr,__ATOMIC_ACQUIRE);if(r==gw_local)break;if(++k<4000){YieldProcessor();continue;}cwait=1;
+static void drain_to(uint64_t tgt);static void drain(void){drain_to(gw_local);}
+/* Waits are bounded (DRAIN_MAX_MS): they only protect what the renderer shows (it reads guest RAM later than the CPU
+   wrote it), never guest-visible state, so a renderer stalled by the driver/GPU (seen: SwapBuffers and plain GL calls
+   blocking 100-300 ms with two GL windows on one PC) must not stall the game; the render thread then drops frames to
+   catch up (render.c r_skip). */
+#define DRAIN_MAX_MS 3.0
+uint32_t g_gx_drain_timeouts;volatile uint32_t g_xfb_fwd;
+static void drain_to(uint64_t tgt){if(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>=tgt)return;uint64_t t0=rt_tb();g_gx_drains++;int k=0;
+ for(;;){uint64_t r=__atomic_load_n(&gr,__ATOMIC_ACQUIRE);if(r>=tgt)break;if(rt_tb()-t0>(uint64_t)(DRAIN_MAX_MS*60750)){g_gx_drain_timeouts++;break;}if(++k<4000){YieldProcessor();continue;}cwait=1;
   if(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)==r)WaitOnAddress((volatile void*)&gr,&r,sizeof r,1);}
  cwait=0;g_gx_drain_tb+=rt_tb()-t0;}
+/* draw-done / draw-sync token: by default wait only until the renderer has consumed everything up to the PREVIOUS sync
+   point (one sync interval of pipelining, like the real GPU running behind the CPU: the guest double-buffers its GX data),
+   TVC_GXLAG=0: wait for everything up to this one */
+static uint64_t sync_prev;static int gxlag=-1;
+static void sync_drain(void){if(gxlag<0){const char*e=getenv("TVC_GXLAG");gxlag=e?atoi(e)!=0:1;}if(!gxlag){drain();return;}
+ uint64_t tgt=sync_prev;sync_prev=gw_local;drain_to(tgt);}
 static void scopy(uint32_t v){if(v&0x4000)return;                    /* EFB -> texture copy: stamp the destination (render.c efb_to_tex) */
  uint32_t dst=(s_bp[0x4B]&0xFFFFFF)<<5;int seen=0;for(int i=0;i<ncdst;i++)if(cdst[i]==dst){seen=1;break;}
  if(seen)drain();else if(ncdst<64)cdst[ncdst++]=dst;else{drain();ncdst=0;}
@@ -116,10 +130,10 @@ static void scopy(uint32_t v){if(v&0x4000)return;                    /* EFB -> t
 static void sbp_write(const uint8_t*p,uint32_t v){uint32_t reg=v>>24;
  if(reg==0xFE){s_bp[0xFE]=v&0xFFFFFF;fwd(p,5);return;}
  uint32_t m=s_bp[0xFE]?s_bp[0xFE]:0xFFFFFF,nv=(s_bp[reg]&~m)|(v&m);s_bp[reg]=nv;s_bp[0xFE]=0;if(reg>=0xE0&&reg<=0xE7)s_tevr[(nv>>23)&1][reg-0xE0]=nv;
- if(reg==0x45){if(!g_pe_early){drain();pe_stat|=8;g_irq=1;rt_wake();}}
- else if(reg==0x47){drain();pe_token=(uint16_t)v;}
- else if(reg==0x48){drain();pe_token=(uint16_t)v;pe_stat|=4;g_irq=1;rt_wake();}
- else if(reg==0x52)scopy(v);
+ if(reg==0x45){if(!g_pe_early){sync_drain();pe_stat|=8;g_irq=1;rt_wake();}}
+ else if(reg==0x47){sync_drain();pe_token=(uint16_t)v;}
+ else if(reg==0x48){sync_drain();pe_token=(uint16_t)v;pe_stat|=4;g_irq=1;rt_wake();}
+ else if(reg==0x52){scopy(v);extern int g_resim;if((v&0x4000)&&!g_resim)__atomic_add_fetch(&g_xfb_fwd,1,__ATOMIC_RELEASE);}
  fwd(p,5);}
 static uint32_t scmd(const uint8_t*p,uint32_t n,int depth);
 static void srun_dl(uint32_t addr,uint32_t size,int depth){const uint8_t*p=MP(addr&0x3FFFFFFFu|0x80000000u);uint32_t o=0;

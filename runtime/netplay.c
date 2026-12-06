@@ -189,11 +189,12 @@ static void rollback_to(int g){int s=g%nslot;
  if(tvc_np_slot_frame(s)!=g||!tvc_np_load(s)){const char*why=tvc_np_state_failure();
   nlog("cannot roll back to frame %d (%s; mode %d): accepting the misprediction, expect a desync",g,tvc_np_slot_frame(s)!=g?"no save of that frame":why?why:"?",(int)tvc_np_scene_mode());
   tvc_np_clear_failure();st_rbfail++;used[g%RING]=rin[g%RING];last_verified=g;return;}
- double t0=now_ms();int depth=cur-g;if(st_rb<200)nlog("rollback at %d to %d (depth %d, mode %d)",cur,g,depth,(int)tvc_np_scene_mode());st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
+ double t0=now_ms();int depth=cur-g;extern uint64_t g_gx_drain_tb;uint64_t dr0=g_gx_drain_tb;st_rb++;st_rbfr+=(uint64_t)depth;if((uint64_t)depth>st_rbmax)st_rbmax=(uint64_t)depth;win_rb++;win_rbfr+=(uint64_t)depth;
  for(int f=g+1;f<=cur;f++)lh[f%RING].valid=0;
  last_verified=g-1;
  for(int f=g;f<cur;f++){if(f>g)save_frame(f);TvcNpFrameInputs in=inputs_for(f);tvc_np_advance(&in,TVC_NP_RESIM);}
- double d=now_ms()-t0;st_rbms+=d;if(d>st_rbms_max)st_rbms_max=d;}
+ double d=now_ms()-t0;st_rbms+=d;if(d>st_rbms_max)st_rbms_max=d;
+ if(st_rb<=200)nlog("rollback at %d to %d (depth %d, mode %d): resim %.1f ms (GX drain %.1f ms)",cur,g,depth,(int)tvc_np_scene_mode(),d,(g_gx_drain_tb-dr0)/60750.0);}
 
 static void finish(void){
  double t=now_ms()+1500;while(now_ms()<t){send_input();compare_hashes();Sleep(10);}   /* linger so the peer gets our last inputs */
@@ -240,11 +241,11 @@ static void play_offline(const char*why){nlog("%s: peer gone, continuing offline
   if(c_exit>=0&&cur>=c_exit)finish();tvc_np_advance(&in,TVC_NP_LIVE);cur++;}}
 
 /* one outer frame: the guest is parked at the top of `cur` (fresh) */
-static double t_adv,pf_wait0,pf_rb0,pf_stall0,pf_save,pf_misc,pf_pre;static int n_slowlog;
+static double t_adv,pf_wait0,pf_rb0,pf_stall0,pf_save,pf_misc,pf_pre;static uint64_t adv_dr0,adv_gx0;extern uint64_t g_gx_drain_tb,g_gx_tb;static int n_slowlog;
 static void step(void){
  double t=now_ms();if(cur>0){double ft=t-t_prev_top;
-  if(ft>50&&n_slowlog<300){n_slowlog++;nlog("slow frame %d (mode %d): %.1f ms = guest frame %.1f + session %.1f (wait %.1f, rollback %.1f, stall %.1f; before save %.1f, save %.1f, send+hash %.1f)",cur-1,(int)tvc_np_scene_mode(),ft,t-t_adv,t_adv-t_prev_top,
-   st_waitms-pf_wait0,st_rbms-pf_rb0,st_stallms-pf_stall0,pf_pre,pf_save,pf_misc);}   /* diagnostics: where a long frame went */
+  if(ft>50&&n_slowlog<300){n_slowlog++;nlog("slow frame %d (mode %d): %.1f ms = guest frame %.1f + session %.1f (wait %.1f, rollback %.1f, stall %.1f; before save %.1f, save %.1f, send+hash %.1f; guest: GX drain %.1f, GX parse %.1f)",cur-1,(int)tvc_np_scene_mode(),ft,t-t_adv,t_adv-t_prev_top,
+   st_waitms-pf_wait0,st_rbms-pf_rb0,st_stallms-pf_stall0,pf_pre,pf_save,pf_misc,(g_gx_drain_tb-adv_dr0)/60750.0,(g_gx_tb-adv_gx0)/60750.0);}   /* diagnostics: where a long frame went */
   pf_wait0=st_waitms;pf_rb0=st_rbms;pf_stall0=st_stallms;int b=ft<0?0:ft>100?100:(int)ft;hist_all[b]++;if(ft>ft_max_all)ft_max_all=ft;if(ft>win_ftmax)win_ftmax=ft;
   if(tvc_np_scene_mode()==2){hist_fight[b]++;ft_sum_fight+=ft;ft_n_fight++;if(ft>ft_max_fight)ft_max_fight=ft;}}
  t_prev_top=t;st_fresh++;
@@ -285,7 +286,7 @@ static void step(void){
  if(waited)det_pace_reset();
  if(cur>0&&cur%600==0)stats_window();
  if(c_exit>=0&&cur>=c_exit)finish();
- t_adv=now_ms();tvc_np_advance(&in,TVC_NP_LIVE);tvc_np_after_frame();cur++;}
+ t_adv=now_ms();adv_dr0=g_gx_drain_tb;adv_gx0=g_gx_tb;tvc_np_advance(&in,TVC_NP_LIVE);tvc_np_after_frame();cur++;}
 
 static void session_main(void*u){(void)u;
  if(!handshake()){g_det_script_direct=1;det_clear_input(0);det_clear_input(1);tvc_np_detach();}
