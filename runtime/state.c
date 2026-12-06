@@ -89,18 +89,31 @@ static void init(void){
  if(fiber_ok<0)fiber_ok=check_fiber_layout();inited=1;}
 
 static uint32_t last_dirty;
+/* undo record: page index (4), mask of changed 64-byte lines (8), then the old shadow contents of those lines.
+   Line granularity: a frame typically changes a few lines of most dirty pages, so only those are copied (twice). */
+#define LN 64u
+static inline int line_differs(const uint8_t*a,const uint8_t*b){const uint64_t*x=(const uint64_t*)a,*y=(const uint64_t*)b;uint64_t d=0;
+ for(int i=0;i<8;i++)d|=x[i]^y[i];return d!=0;}
+static inline uint32_t undo_rec_size(const uint8_t*q){uint64_t m;memcpy(&m,q+4,8);return 12+(uint32_t)__builtin_popcountll(m)*LN;}
+static void undo_apply(const uint8_t*q){uint32_t p;uint64_t m;memcpy(&p,q,4);memcpy(&m,q+4,8);q+=12;uint8_t*h=host_page(p),*sh=shadow_page(p);
+ while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(h+l*LN,q,LN);memcpy(sh+l*LN,q,LN);q+=LN;}}
 int state_save(void){if(!inited)init();
  int k=(s_head+1)%STATE_SLOTS;Slot*s=&slots[k];s->undo.n=0;s->nundo=0;
  uint32_t nd=0;
- FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;nd++;uint8_t*h=host_page(p),*sh=shadow_page(p);
-  if(!memcmp(h,sh,PG))continue;                      /* written but unchanged: no undo needed */
-  bput(&s->undo,&p,4);bput(&s->undo,sh,PG);memcpy(sh,h,PG);s->nundo++;}
+ for(uint32_t w=0;w<(M2_FIRST+M2_PAGES)/8;w++){uint64_t dw;memcpy(&dw,g_dirty+w*8,8);if(!dw)continue;   /* skip 8 clean pages at a time */
+  for(uint32_t p=w*8;p<w*8+8;p++){if(!g_dirty[p])continue;g_dirty[p]=0;if(p>=M1_PAGES&&p<M2_FIRST)continue;nd++;
+   uint8_t*h=host_page(p),*sh=shadow_page(p);uint64_t m=0;
+   for(uint32_t l=0;l<PG/LN;l++)if(line_differs(h+l*LN,sh+l*LN))m|=1ull<<l;
+   if(!m)continue;                                    /* written but unchanged: no undo needed */
+   uint8_t*q=bput(&s->undo,0,12+(size_t)__builtin_popcountll(m)*LN);memcpy(q,&p,4);memcpy(q+4,&m,8);q+=12;
+   while(m){int l=__builtin_ctzll(m);m&=m-1;memcpy(q,sh+l*LN,LN);memcpy(sh+l*LN,h+l*LN,LN);q+=LN;}
+   s->nundo++;}}
  last_dirty=nd;
  s->stackbytes=misc_save(&s->misc,&s->misc_core);s->cur=os_cur();s->id=s_nextid++;
  s_head=k;if(s_count<STATE_SLOTS)s_count++;return s->id;}
 /* ---- introspection for synctest ---- */
 void state_newest_changed(void(*cb)(uint32_t addr)){if(s_head<0)return;Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
- for(uint32_t i=0;i<s->nundo;i++){uint32_t p;memcpy(&p,q,4);q+=4+PG;cb(p<M1_PAGES?0x80000000u+p*PG:0x90000000u+(p-M2_FIRST)*PG);}}
+ for(uint32_t i=0;i<s->nundo;i++){uint32_t p;memcpy(&p,q,4);q+=undo_rec_size(q);cb(p<M1_PAGES?0x80000000u+p*PG:0x90000000u+(p-M2_FIRST)*PG);}}
 uint32_t state_newest_misc(const uint8_t**p){if(s_head<0)return 0;*p=slots[s_head].misc.d;return slots[s_head].misc_core;}
 const char*state_misc_group(uint32_t off,uint32_t*goff){int g=0;for(int i=0;i<ngrp;i++)if(grp_off[i]<=off)g=i;if(goff)*goff=off-grp_off[g];return ngrp?grp_name[g]:"?";}
 uint32_t state_last_dirty(void){return last_dirty;}
@@ -113,7 +126,7 @@ int state_load(int id){if(!inited||!s_count)return -1;
  FOR_PAGES(p){if(!g_dirty[p])continue;g_dirty[p]=0;memcpy(host_page(p),shadow_page(p),PG);}
  /* 2: unwind undo records newest .. k+1 */
  while(slots[s_head].id>id){Slot*s=&slots[s_head];uint8_t*q=s->undo.d;
-  for(uint32_t i=0;i<s->nundo;i++){uint32_t p;memcpy(&p,q,4);q+=4;memcpy(host_page(p),q,PG);memcpy(shadow_page(p),q,PG);q+=PG;}
+  for(uint32_t i=0;i<s->nundo;i++){undo_apply(q);q+=undo_rec_size(q);}
   s_head=(s_head-1+STATE_SLOTS)%STATE_SLOTS;s_count--;}
  misc_load(&slots[k].misc);
  return 0;}
@@ -160,8 +173,32 @@ s1=malloc(0x05800000);s2=malloc(0x05800000);o=fopen("statetest.txt","w");base=N;
   "draw sections that changed the rand seed (restored): %u; OS idles inside draw sections: %u\n",nn?nsum/nn:0,nmax,nn,rn?rsum/rn:0,rmax,rn,g_draw_rand_used-rand0,det_idle_frozen());fflush(o);}
  fm++;prev_resim=g_resim;t_end=now_ms();}
 
+/* ---- TVC_PERFSTAT=N (measurement aid): CPU cost of fight frames. Skips the first 120 fight frames, then measures N frames
+   (frame-top to frame-top: wall time and CPU-thread time from QueryThreadCycleTime), writes perfstat.txt and exits.
+   TVC_PERFSTAT_SAVE=1 also does a state_save() every frame (as netplay does) and reports its cost separately. ---- */
+#include <intrin.h>
+static int dcmp(const void*a,const void*b){double x=*(const double*)a,y=*(const double*)b;return x<y?-1:x>y;}
+static void perf_report(const char*nm,double*v,int n,FILE*o){double s=0;for(int i=0;i<n;i++)s+=v[i];qsort(v,n,sizeof*v,dcmp);
+ fprintf(o,"%-10s avg %7.3f  med %7.3f  p10 %7.3f  p90 %7.3f  p99 %7.3f ms\n",nm,s/n,v[n/2],v[n/10],v[n*9/10],v[n*99/100]);}
+static void perf_frame(void){static int n=-1,save,fm,k;static double*wall,*cpu,*sv;static uint64_t q0,c0,t0,qs,ts;static LARGE_INTEGER qf;
+ if(n<0){const char*e=getenv("TVC_PERFSTAT");n=e?atoi(e):0;save=getenv("TVC_PERFSTAT_SAVE")!=0;if(n>0){wall=malloc(n*8);cpu=malloc(n*8);sv=malloc(n*8);QueryPerformanceFrequency(&qf);}}
+ if(n<=0||ld32(0x80478594u)!=2)return;
+ LARGE_INTEGER q;QueryPerformanceCounter(&q);uint64_t cy;QueryThreadCycleTime(GetCurrentThread(),&cy);uint64_t t=__rdtsc();
+ if(fm==120){qs=q.QuadPart;ts=t;}
+ if(fm>120&&k<n){wall[k]=(q.QuadPart-q0)*1000.0/qf.QuadPart;cpu[k]=(double)(cy-c0);sv[k]=0;k++;}   /* frame cost, save excluded */
+ fm++;
+ if(save){uint64_t a=__rdtsc();state_save();uint64_t b=__rdtsc();if(fm>121&&k>0)sv[k-1]=(double)(b-a);}
+ if(k==n){double tscms=(double)(t-ts)/((q.QuadPart-qs)*1000.0/qf.QuadPart);for(int i=0;i<n;i++){cpu[i]/=tscms;sv[i]/=tscms;}
+  FILE*o=fopen("perfstat.txt","w");if(o){fprintf(o,"fight frames %d (after 120 warmup), tsc %.0f MHz\n",n,tscms/1000);perf_report("wall",wall,n,o);perf_report("cpu",cpu,n,o);if(save)perf_report("save",sv,n,o);fclose(o);}
+  _flushall();
+#ifdef TVC_PGO_GEN
+  {int __llvm_profile_write_file(void);__llvm_profile_write_file();}   /* instrumented build: TerminateProcess skips the atexit writer */
+#endif
+  TerminateProcess(GetCurrentProcess(),0);}
+ QueryPerformanceCounter(&q);QueryThreadCycleTime(GetCurrentThread(),&cy);q0=q.QuadPart;c0=cy;(void)t0;}
 void synctest_frame_top(Ctx*c);
 void state_frame_top(Ctx*c){(void)c;
+ perf_frame();
  synctest_frame_top(c);
  static int on=-1,N,K;if(on<0){const char*st=getenv("TVC_STATETEST");on=st?(atoi(st)==2?3:1):getenv("TVC_STATEPROF")?2:0;const char*e;N=(e=getenv("TVC_STATE_N"))?atoi(e):600;K=(e=getenv("TVC_STATE_K"))?atoi(e):30;if(K>=STATE_SLOTS)K=STATE_SLOTS-2;}
  if(!on||ld32(0x80478594u)!=2){if(on==3)g_resim=0;return;}

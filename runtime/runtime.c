@@ -15,8 +15,18 @@ if(e->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION){uint64_t a=e->
 extern const FnEntry g_fn_table[];extern const unsigned g_fn_count;
 static uint32_t g_spr[1024];uint32_t*rt_spr_regs(void){return g_spr;}
 static void fatal(const char*m,uint32_t a){fprintf(stderr,"FATAL: %s %08X\n",m,a);fflush(stderr);exit(1);}
-Fn rt_lookup(uint32_t a){unsigned lo=0,hi=g_fn_count;while(lo<hi){unsigned m=(lo+hi)/2;if(g_fn_table[m].addr<a)lo=m+1;else hi=m;}
+static Fn rt_lookup_bs(uint32_t a){unsigned lo=0,hi=g_fn_count;while(lo<hi){unsigned m=(lo+hi)/2;if(g_fn_table[m].addr<a)lo=m+1;else hi=m;}
  return (lo<g_fn_count&&g_fn_table[lo].addr==a)?g_fn_table[lo].fn:0;}
+/* indirect calls (bctrl/blrl: virtual calls, task callbacks) resolve through a direct-mapped table, one slot per code word
+   between the first and the last function start (~8 MB reserved, only touched pages get committed) */
+static Fn*fn_map;static uint32_t fn_lo,fn_n;
+static void fn_map_init(void){fn_lo=g_fn_table[0].addr;fn_n=((g_fn_table[g_fn_count-1].addr-fn_lo)>>2)+1;fn_map=calloc(fn_n,sizeof(Fn));
+ if(!fn_map){fn_n=0;return;}for(unsigned i=0;i<g_fn_count;i++)fn_map[(g_fn_table[i].addr-fn_lo)>>2]=g_fn_table[i].fn;}
+Fn rt_lookup(uint32_t a){
+#ifndef RT_LOOKUP_BSEARCH
+ if(__builtin_expect(!fn_map,0))fn_map_init();uint32_t d=a-fn_lo;if(!(d&3)&&(d>>2)<fn_n)return fn_map[d>>2];
+#endif
+ return rt_lookup_bs(a);}
 void rt_call(Ctx*c,uint32_t a){Fn f=rt_lookup(a);if(!f){fprintf(stderr,"in f_%08X lr=%08X ",g_lastfn,c->lr);fatal("call to unknown address",a);}f(c);}
 void rt_callx(Ctx*c,uint32_t a,uint32_t site){Fn f=rt_lookup(a);if(!f){fprintf(stderr,"site %08X r13=%08X r3=%08X ",site,c->r[13],c->r[3]);fatal("indirect call to unknown address",a);}f(c);}
 void rt_fallthrough(Ctx*c,uint32_t a){rt_call(c,a);}
