@@ -9,16 +9,19 @@
 #include "netplay.h"
 
 #define MODE_ADDR 0x80478594u
-#define STATE_LAYOUT 1                  /* bump when state.c's save contents change */
+#define STATE_LAYOUT 2                 /* bump when state.c's save contents change */
 
-/* ---- checksums: one 1 MB chunk of guest RAM per frame, round-robin over MEM1 (24) + MEM2 (64): two machines on the
-   same frames compare all of RAM every 88 frames for ~0.1 ms per frame ---- */
+/* ---- checksums: on checkpoint frames (every TVC_NET_HASHN-th frame, default 4) one 1 MB chunk of guest RAM, round-robin
+   over MEM1 (24) + MEM2 (64): two machines on the same frames compare all of RAM every 88 checkpoints for ~0.07 ms per
+   checkpoint. Saves of other frames (resim saves included) take no checksum: HashSlot is 0 for them ---- */
 static uint64_t hmem(const uint8_t*p,size_t n,uint64_t seed){uint64_t a=0x9E3779B97F4A7C15ull^seed,b=0xC2B2AE3D27D4EB4Full,c=0x165667B19E3779F9ull,d=0x27D4EB2F165667C5ull;
  const uint64_t*w=(const uint64_t*)p;for(size_t i=0;i+4<=n/8;i+=4){a=(a^w[i])*0x100000001B3ull;b=(b^w[i+1])*0x100000001B3ull;c=(c^w[i+2])*0x100000001B3ull;d=(d^w[i+3])*0x100000001B3ull;}
  return a^(b*31)^(c*1031)^(d*65537);}
-int tvc_np_chunk_of(int frame){return frame%88;}
+int tvc_np_hash_every(void){static int n;if(!n){const char*e=getenv("TVC_NET_HASHN");n=e&&atoi(e)>0?atoi(e):4;}return n;}
+int tvc_np_is_checkpoint(int frame){return frame%tvc_np_hash_every()==0;}
+int tvc_np_chunk_of(int frame){return (frame/tvc_np_hash_every())%88;}
 uint32_t tvc_np_chunk_addr(int i){return i<24?0x80000000u+(uint32_t)i*0x100000u:0x90000000u+(uint32_t)(i-24)*0x100000u;}
-static uint64_t frame_hash(int f){int i=tvc_np_chunk_of(f);return hmem(MP(tvc_np_chunk_addr(i)),0x100000,(uint64_t)f*0x9E3779B1u+(uint64_t)i);}
+uint64_t tvc_np_checkpoint_hash(int f){int i=tvc_np_chunk_of(f);return hmem(MP(tvc_np_chunk_addr(i)),0x100000,(uint64_t)f*0x9E3779B1u+(uint64_t)i);}
 
 const char*tvc_np_build_id(void){static char id[64];if(!id[0]){uint64_t h=hmem(MP(0x80004000u),0x003FC000u,0);   /* main.dol text/data as loaded */
   snprintf(id,sizeof id,"tvc-dol%016llx-state%d",(unsigned long long)h,STATE_LAYOUT);}return id;}
@@ -29,7 +32,7 @@ static Slot*slot;static int nslot;static const char*failure;static uint32_t load
 int tvc_np_prepare_slots(int n,const char**why){if(n<1||n>STATE_SLOTS-2){if(why)*why="slot count must be 1..STATE_SLOTS-2 (state.c keeps 64 saves)";return 0;}
  free(slot);slot=calloc((size_t)n,sizeof*slot);nslot=n;failure=0;return 1;}
 int tvc_np_save(int s,int frame){if(s<0||s>=nslot){failure="save: bad slot";return 0;}
- int id=state_save();slot[s].used=1;slot[s].frame=frame;slot[s].id=id;slot[s].hash=frame_hash(frame);return 1;}
+ int id=state_save();slot[s].used=1;slot[s].frame=frame;slot[s].id=id;slot[s].hash=tvc_np_is_checkpoint(frame)?tvc_np_checkpoint_hash(frame):0;return 1;}
 int tvc_np_load(int s){if(s<0||s>=nslot||!slot[s].used){failure="load: slot empty or invalidated by an earlier load";return 0;}
  int r=state_load(slot[s].id);if(r==-2){failure="load refused: a different guest thread is running than at the save";return 0;}
  if(r<0){failure="load failed: save no longer held by state.c";return 0;}
