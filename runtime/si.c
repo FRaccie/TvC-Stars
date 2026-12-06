@@ -78,7 +78,8 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){if(det_get_input(ch,h,l))ret
  if(net_pad(ch,h,l))return;                                                            /* netplay: no live input outside the session */
  pad_live(ch,h,l);}
 /* netplay: the local player's pad (p1 bindings) without feeding it to the game */
-void si_local_pad(uint32_t*h,uint32_t*l){pad_live(0,h,l);}
+void si_local_pad(uint32_t*h,uint32_t*l){static int p=-1;if(p<0){const char*e=getenv("TVC_NET_LOCALPAD");p=(e&&*e=='1')?1:0;}   /* netplay local input: P1 controls (0) or P2 controls (1, for two instances on one PC) */
+ pad_live(p,h,l);}
 static uint8_t bget(int i){return (uint8_t)(buf[i>>2]>>(24-8*(i&3)));}
 static void bset(int i,uint8_t v){int s=24-8*(i&3);buf[i>>2]=(buf[i>>2]&~(0xFFu<<s))|((uint32_t)v<<s);}
 static void transfer(void){int ch=(csr>>1)&3,inl_=(csr>>8)&0x7F;if(!inl_)inl_=128;uint8_t cmd=bget(0);
