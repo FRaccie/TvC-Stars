@@ -1,5 +1,7 @@
 # TvC Stars
 
+> **Fork (FRaccie/TvC-Stars):** folder and script names are in English (`game`, `Play.bat`, ...). See [docs/FORK.md](docs/FORK.md).
+
 Port nativo para PC (Windows) de **Tatsunoko vs. Capcom: Ultimate All-Stars** (Wii) mediante recompilación estática.
 El código PowerPC del juego se traduce a C y se compila como un `.exe` de Windows que corre de forma nativa,
 con un runtime propio (gráficos Vulkan / DirectX 11 / OpenGL, audio, mandos, guardado). No es un emulador.
