@@ -23,7 +23,7 @@ void cfg_write_sysconf(const char*path){
  unsigned char b;unsigned char l4[4]={0};unsigned char sadr[0x1007]={0};unsigned char nik[0x16]={0};unsigned char pc[0x4A]={0};
  const char*names[]={"IPL.AR","IPL.LNG","IPL.PGS","IPL.E60","IPL.SND","IPL.SSV","IPL.CB","IPL.SADR","IPL.NIK","IPL.PC","BT.BAR","BT.SENS","BT.SPKV","BT.MOT","IPL.IDL","IPL.CD","IPL.EULA","IPL.UPT"};(void)names;
  int n=18;soff=4+2+2*(n+1);sn=0;
- b=(unsigned char)cfg_widescreen;item(3,"IPL.AR",&b,1);b=(unsigned char)cfg_lang;item(3,"IPL.LNG",&b,1);b=1;item(3,"IPL.PGS",&b,1);b=1;item(3,"IPL.E60",&b,1);
+ b=(unsigned char)cfg_widescreen;item(3,"IPL.AR",&b,1);b=(unsigned char)(g_region->lang>=0?g_region->lang:cfg_lang);item(3,"IPL.LNG",&b,1);b=1;item(3,"IPL.PGS",&b,1);b=1;item(3,"IPL.E60",&b,1);
  b=1;item(3,"IPL.SND",&b,1);b=0;item(3,"IPL.SSV",&b,1);item(5,"IPL.CB",l4,4);sadr[0]=g_region->country;item(1,"IPL.SADR",sadr,0x1007);
  nik[0]=0;nik[1]='T';item(2,"IPL.NIK",nik,0x16);pc[0]=0x80;item(2,"IPL.PC",pc,0x4A);b=0;item(3,"BT.BAR",&b,1);unsigned char sens[4]={0,0,0,3};item(5,"BT.SENS",sens,4);
  b=0x58;item(3,"BT.SPKV",&b,1);b=1;item(3,"BT.MOT",&b,1);unsigned char idl[2]={0,1};item(2,"IPL.IDL",idl,2);b=1;item(7,"IPL.CD",&b,1);b=1;item(7,"IPL.EULA",&b,1);

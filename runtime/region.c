@@ -1,5 +1,5 @@
 /* Per-region guest addresses. The recompiled code (gen/) is built from one main.dol; gen/game.h names its game ID and
-   the disc in juego\DATA must match it. PAL STKP08 is the reference, NTSC-U STKE08 addresses come from tools/regionmap.py. */
+   the disc in juego\DATA must match it. PAL STKP08 is the reference, NTSC-U STKE08 and NTSC-J STKJ08 addresses come from tools/regionmap.py. */
 #include <windows.h>
 #include "ppc.h"
 #include "region.h"
@@ -10,10 +10,13 @@
 static const Region regions[]={
  {"STKP08","PAL",1,0x6E,
   {0x80247330u,0x80242FB4u,0x80247328u,0x8024B3FCu,0x801F97E0u,0x80242F58u,0x80247344u,0x80242714u,0x802426E8u},
-  {0x80369120u,0x80369170u},0x80478580u},
+  {0x80369120u,0x80369170u},0x80478580u,-1},
  {"STKE08","NTSC-U",0,0x31,
   {0x802472F4u,0x80242F78u,0x802472ECu,0x8024B3C0u,0x801F97A4u,0x80242F1Cu,0x80247308u,0x802426D8u,0x802426ACu},
-  {0x80368CE0u,0x80368D30u},0x80478180u},
+  {0x80368CE0u,0x80368D30u},0x80478180u,-1},
+ {"STKJ08","NTSC-J",0,0x01,
+  {0x8024729Cu,0x80242F20u,0x80247294u,0x8024B368u,0x801F974Cu,0x80242EC4u,0x802472B0u,0x80242680u,0x80242654u},
+  {0x80368820u,0x80368870u},0x80474000u,0},
 };
 const Region*g_region=&regions[0];
 /* call after boot.bin is loaded at 0x80000000 (disc header: game ID) */

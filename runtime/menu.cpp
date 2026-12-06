@@ -252,6 +252,7 @@ int si_cfg(const char*, const char*);
 void r_set_fullscreen(int on);
 void r_set_vsync(int on);
 int r_is_fullscreen(void);
+#include "region.h"
 }
 enum { oScale, oFull, oAspect, oVsync, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit, oRenderer, oCount };
 static const int kOrder[] = {oScale, oFull, oAspect, oVsync, oRenderer, oMsaa, oAniso, oFilter, oSharp, oOutline, oHires, oLang, oP2, oJoy1, oJoy2, oIcons, oApply, oQuit};
@@ -298,7 +299,7 @@ static void change(int id, int d) {
     case oSharp: cfg_sharp = step(sharp, 11, cfg_sharp, d); cfg_set("sharpness", cfg_sharp); break;
     case oOutline: cfg_outline = step(outl, 9, cfg_outline, d); cfg_set("outline", cfg_outline); break;
     case oHires: cfg_hires = !cfg_hires; cfg_set("hires", cfg_hires); break;
-    case oLang: cfg_lang = step(langs, 5, cfg_lang, d); cfg_set("language", cfg_lang); break;
+    case oLang: if (g_region->lang >= 0) break; cfg_lang = step(langs, 5, cfg_lang, d); cfg_set("language", cfg_lang); break;
     case oP2: cfg_p2 = !cfg_p2; cfg_set("p2", cfg_p2); break;
     case oJoy1: case oJoy2: {
         int p = id == oJoy2; joy[p] = step(joys, 5, joy[p], d); char k[16], v[8]; snprintf(k, 16, "p%d.joy", p + 1); snprintf(v, 8, "%d", joy[p]);
@@ -320,7 +321,7 @@ static const wchar_t* value_of(int id) {
     case oFilter: return cfg_filter == 1 ? L"Nitidez" : cfg_filter == 2 ? L"CRT" : L"Ninguno";
     case oSharp: swprintf(b, 48, L"%d %%", cfg_sharp); return b;
     case oOutline: if (!cfg_outline) return L"Original"; swprintf(b, 48, L"%d %%", cfg_outline); return b;
-    case oLang: return cfg_lang == 5 ? L"Español" : cfg_lang == 4 ? L"Français" : cfg_lang == 3 ? L"Deutsch" : cfg_lang == 6 ? L"Italiano" : L"English";
+    case oLang: if (g_region->lang == 0) return L"Japonés"; return cfg_lang == 5 ? L"Español" : cfg_lang == 4 ? L"Français" : cfg_lang == 3 ? L"Deutsch" : cfg_lang == 6 ? L"Italiano" : L"English";
     case oJoy1: case oJoy2: { int j = joy[id == oJoy2]; if (j < 0) return L"No"; swprintf(b, 48, L"Mando %d", j + 1); return b; }
     case oIcons: return cfg_padicons == 1 ? L"PlayStation" : cfg_padicons == 0 ? L"Xbox" : cfg_padicons == 2 ? L"Switch" : L"Automático";
     case oApply: return L"Reiniciar";

@@ -3,7 +3,7 @@
 #include "ppc.h"
 #include <stdio.h>
 #include <stdlib.h>
-/* NAND title directory from the disc's game ID (STKP -> 53544b50 PAL, STKE -> 53544b45 NTSC-U) */
+/* NAND title directory from the disc's game ID (STKP -> 53544b50 PAL, STKE -> 53544b45 NTSC-U, STKJ -> 53544b4a NTSC-J) */
 static char g_title[48];const char*ios_title_dir(void){if(!g_title[0])snprintf(g_title,sizeof g_title,"/title/00010000/%08x/data",ld32(0x80000000u));return g_title;}
 static char g_root[1024];
 extern const char*g_nand;
