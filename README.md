@@ -65,6 +65,17 @@ git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIR
 ```
 El instalador se genera con `tools/pack_installer.sh <carpeta herramientas> <salida.exe>`.
 
+## Online con rollback
+
+En el menú principal, la opción de Nintendo Wi‑Fi Connection se llama ahora **ONLINE ROLLBACK** (el rótulo se compone en el propio juego con letras de los otros rótulos del menú; no se distribuye ningún gráfico).
+
+- Uno elige **Crear partida**: la ventana muestra sus IPs (puerto UDP 7777).
+- El otro elige **Unirse por IP** y la escribe (teclado, Ctrl+V o mando).
+- Los dos juegos se reinician en modo online. El netcode es rollback estilo GGPO: predicción, instantánea por fotograma, resimulación de hasta 8 fotogramas y sincronización de ritmo.
+
+Para jugar por internet sin tocar el router, usad **Radmin VPN**, Hamachi o ZeroTier (el juego marca la IP 26.x.x.x de Radmin), o abrid el puerto UDP 7777 de quien crea la partida.
+`tools/lobby/lobby_server.c` es un servidor de salas opcional (emparejamiento, NAT punch y puente); se activa con `lobby=servidor` en `tvc.ini`.
+
 ## Controles
 
 | Acción | PlayStation | Xbox | Switch Pro | Teclado J1 |
@@ -96,7 +107,7 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 
 ## Estado
 
-Versión 0.1.0: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
+Versión 0.4.0: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado) y online con rollback.
 Si notas bajones, juega con `Jugar_diagnostico.bat` y adjunta el `diag.txt` en un *issue*.
 
 ## Cómo funciona

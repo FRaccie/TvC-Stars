@@ -16,13 +16,18 @@ Este paquete NO incluye el juego. Necesitas tu propia copia original
    Acceso "TvC Stars" del escritorio (o carpeta TvC_Stars -> Jugar.bat).
    F1 = menu de opciones, F11 = pantalla completa, F12 = captura.
 
-3. JUGAR ONLINE (contra un amigo)
-   Acceso "TvC Stars Online" (o TvC_Stars -> Jugar_online.bat)
-   - Uno elige "Crear partida" y pasa el codigo de sala al otro.
-   - El otro elige "Unirse" y escribe el codigo.
+3. JUGAR ONLINE CON ROLLBACK (contra un amigo)
+   En el menu principal del juego elige "ONLINE ROLLBACK".
+   - Uno elige "Crear partida": la ventana muestra sus IPs.
+   - El otro elige "Unirse por IP" y escribe esa IP (teclado o Ctrl+V).
+   Al conectar, los dos juegos se reinician en modo online.
    Ambos necesitais haber instalado la misma version.
-   Si tu rival no consigue conectar, quien crea la partida debe activar
-   UPnP en su router o abrir el puerto UDP 7777 hacia su PC.
+   Para jugar por internet sin tocar el router, instalad los dos
+   Radmin VPN (gratis), entrad en la misma red y usad la IP 26.x.x.x
+   que muestra el juego. Tambien vale Hamachi o ZeroTier, o abrir el
+   puerto UDP 7777 en el router de quien crea la partida.
+   La primera vez que crees una partida, Windows pedira permiso para el
+   cortafuegos: aceptalo.
 
 4. OPCIONAL: VIDEOS EN ALTA CALIDAD
    "Mejorar_videos.bat" reescala con IA los videos del juego (necesita
