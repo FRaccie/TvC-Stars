@@ -149,6 +149,7 @@ static void finish_install() {
     // the stub (this exe without payload) stays as "TvC Stars Setup.exe" for update / uninstall
     wstring stub = dest + L"\\TvC Stars Setup.exe";
     if (pay_off && _wcsicmp(me.c_str(), stub.c_str())) { FILE* f = _wfopen(me.c_str(), L"rb"); FILE* o = _wfopen(stub.c_str(), L"wb"); if (f && o) { static char b[1 << 16]; uint64_t left = pay_off; while (left) { size_t c = fread(b, 1, left > sizeof b ? sizeof b : (size_t)left, f); if (!c) break; fwrite(b, 1, c, o); left -= c; } } if (f) fclose(f); if (o) fclose(o); }
+    inst_dir = dest; inst_ver = VER; if (_wgetenv(L"TVC_SETUP_TEST")) return;   // test runs: no registry / shortcuts
     HKEY k; if (RegCreateKeyExW(HKEY_CURRENT_USER, REG, 0, 0, 0, KEY_WRITE, 0, &k, 0) == ERROR_SUCCESS) { reg_set(k, L"InstallDir", dest); reg_set(k, L"Version", VER); RegCloseKey(k); }
     if (RegCreateKeyExW(HKEY_CURRENT_USER, REG_UN, 0, 0, 0, KEY_WRITE, 0, &k, 0) == ERROR_SUCCESS) { reg_set(k, L"DisplayName", L"TvC Stars"); reg_set(k, L"DisplayVersion", VER); reg_set(k, L"Publisher", L"ilesraider");
         reg_set(k, L"InstallLocation", dest); reg_set(k, L"DisplayIcon", dest + L"\\TvC_Stars\\tvc.exe"); reg_set(k, L"UninstallString", L"\"" + stub + L"\" /uninstall"); reg_set(k, L"URLInfoAbout", URL_GH);
