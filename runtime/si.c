@@ -70,8 +70,11 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);i
   if(left>0){left--;{uint32_t c2=cur&~0x80u;int ph=++phs[ch];if(!(cur&0x80)||ph%20<5)k|=c2;}if((k&1))g.lx=-32000;if((k&2))g.lx=32000;if((k&8))g.ly=32000;if((k&4))g.ly=-32000;}ips[ch]=ip;lefts[ch]=left;curs[ch]=cur;noscr:;}
  }
  /* main menu, cursor on "Nintendo Wi-Fi Connection" (now ONLINE ROLLBACK), A pressed: open the online lobby instead */
- if(ch==0){static int pa;int a=(k&0x100)!=0;extern uint32_t g_wfc_seen,g_frames;extern int g_net;
-  if(a&&!pa&&!g_net&&g_wfc_seen&&g_frames-g_wfc_seen<4&&ld32(0x80428F18u)==2){void lobby_open(void);int menu_open(void);if(!menu_open())lobby_open();}pa=a;}
+ if(ch==0){static int pa;int a=(k&0x1100)!=0;extern uint32_t g_wfc_seen,g_frames;extern int g_net;   /* A or Start */
+  if(a&&!pa&&!g_net){uint32_t cur=ld32(0x80428F18u);int seen=g_wfc_seen&&g_frames-g_wfc_seen<30;
+   if(g_wfc_seen&&g_frames-g_wfc_seen<600)fprintf(stderr,"[wfc] press k=%04x seen=%u now=%u cur=%u -> %s\n",k,g_wfc_seen,g_frames,cur,seen&&cur==2?"lobby":"game");
+   if(seen&&cur==2){void lobby_open(void);int menu_open(void);if(!menu_open())lobby_open();}}
+  pa=a;}
  {int menu_open(void);if(menu_open()){k=0;memset(&g,0,sizeof g);}}
  *h=(k<<16)|0x00800000u|((uint32_t)s8(g.lx)<<8)|s8(g.ly);
  *l=((uint32_t)s8(g.rx)<<24)|((uint32_t)s8(g.ry)<<16)|((uint32_t)g.lt<<8)|g.rt;}

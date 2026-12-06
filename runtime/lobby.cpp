@@ -249,8 +249,10 @@ void draw(int W, int H, uint32_t* out) {
 } // namespace
 
 extern "C" int lobby_is_open(void) { return st != Off; }
+static DWORD t_open;
 extern "C" void lobby_open(void) {
     if (st != Off) return;
+    t_open = GetTickCount(); fprintf(stderr, "[lobby] open\n");
     if (!cs_ok) { InitializeCriticalSection(&cs); cs_ok = true; }
     msg[0] = 0; rsel = 0; st = Root; InterlockedExchange(&dirty, 1);
     if (!dip[0]) { char p[MAX_PATH]; ip_file(p); if (FILE* f = fopen(p, "r")) { if (fgets(dip, sizeof dip, f)) dip[strcspn(dip, "\r\n ")] = 0; fclose(f); } }
@@ -264,11 +266,12 @@ static void start(St s) {
     if (s == DHost) list_ips();
     th = CreateThread(nullptr, 0, s == Connecting ? net_thread : direct_thread, nullptr, 0, nullptr); InterlockedExchange(&dirty, 1);
 }
-static void lobby_close() { stop_thread(); st = Off; InterlockedExchange(&dirty, 1); }
+static void lobby_close() { fprintf(stderr, "[lobby] close\n"); stop_thread(); st = Off; InterlockedExchange(&dirty, 1); }
 static void to_root() { stop_thread(); msg[0] = 0; st = Root; InterlockedExchange(&dirty, 1); }
 // vk-style navigation from keyboard / pad (menu.cpp routes input here while the lobby is open)
 extern "C" void lobby_nav(int vk);
 extern "C" void lobby_nav(int vk) {
+    if (GetTickCount() - t_open < 400) return;   // the press that opened the lobby must not also pick an option
     if (st == Root) {
         const int n = cfg_lobby[0] ? 3 : 2;
         switch (vk) {
