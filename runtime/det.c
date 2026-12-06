@@ -77,7 +77,7 @@ int det_script_hi(int p,uint32_t*hi){if(p<0||p>1||!scripted[p])return 0;uint32_t
 static void script_input(void){if(!g_det_script_direct)return;for(int p=0;p<2;p++){uint32_t hi;if(det_script_hi(p,&hi))det_set_input(p,hi,0);}}
 static void events(void){
  while(vt>=next_ms){next_ms+=MS_TICKS;hw_tick_ms_det();}
- while(vt>=next_vi){next_vi+=VI_TICKS;vi_no++;g_vi_cnt++;if(!fast){g_vi_tb=rt_tb();if(!g_resim)pace();}if(!g_resim)ft_vi();script_input();hw_vi_tick();}
+ while(vt>=next_vi){next_vi+=VI_TICKS;vi_no++;g_vi_cnt++;g_vi_tb=vt;if(!fast&&!g_resim)pace();   /* g_vi_tb is saved with the state: virtual, not host time (the render pacer is off in det mode) */if(!g_resim)ft_vi();script_input();hw_vi_tick();}
  dirty=1;g_irq=1;}
 static inline uint64_t next_event(void){return next_ms<next_vi?next_ms:next_vi;}
 void det_poll(void){polls++;if(frozen)return;if(++acc>=(uint32_t)detk){acc=0;vt++;}if(vt>=next_event())events();}
