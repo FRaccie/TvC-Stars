@@ -90,4 +90,4 @@ void os_dump(void){for(int i=0;i<nth;i++){Ctx*c=th[i].c;if(!c)continue;fprintf(s
  uint32_t sp=c->r[1];for(int k=0;k<10&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}}
 /* rollback (state.c) accessors */
 int os_nth(void){return nth;}int os_cur(void){return cur;}void*os_fiber(int i){return th[i].fiber;}Ctx*os_fiber_ctx(int i){return th[i].c;}
-void os_state_blobs(void(*cb)(void*,size_t)){cb(th,sizeof th);cb(&nth,sizeof nth);cb(&cur,sizeof cur);cb(mp,sizeof mp);cb(&nmp,sizeof nmp);cb(in_irq_,sizeof in_irq_);cb(&dec_deadline,sizeof dec_deadline);cb(&dec_armed,sizeof dec_armed);}
+void os_state_blobs(void(*cb)(void*,size_t)){cb(th,sizeof th);cb(&nth,sizeof nth);cb(&cur,sizeof cur);cb(mp,sizeof mp);cb(&nmp,sizeof nmp);cb(in_irq_,sizeof in_irq_);cb(&nlive,sizeof nlive);cb(&dec_deadline,sizeof dec_deadline);cb(&dec_armed,sizeof dec_armed);}

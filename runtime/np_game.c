@@ -9,7 +9,7 @@
 #include "netplay.h"
 
 #define MODE_ADDR 0x80478594u
-#define STATE_LAYOUT 2                 /* bump when state.c's save contents change */
+#define STATE_LAYOUT 3                 /* bump when state.c's save contents change */
 
 /* ---- checksums: on checkpoint frames (every TVC_NET_HASHN-th frame, default 4) one 1 MB chunk of guest RAM, round-robin
    over MEM1 (24) + MEM2 (64): two machines on the same frames compare all of RAM every 88 checkpoints for ~0.07 ms per
