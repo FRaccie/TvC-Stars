@@ -72,8 +72,14 @@ static DWORD WINAPI gx_thread(LPVOID p){{void rt_game_prio(int);rt_game_prio(0);
   for(uint32_t i=0;i<n;i++)tmp[i]=gring[(r+i)&(RSZ-1)];{extern uint64_t g_gxb;uint64_t rt_tb(void);uint64_t t0=rt_tb();gx_parse(tmp,n);g_gxb+=rt_tb()-t0;}__atomic_store_n(&gr,r+n,__ATOMIC_RELEASE);}}
 void gx_start(void){gsync=getenv("TVC_SYNCGX")!=0;if(gsync){r_init();return;}gring=malloc(RSZ);
  HANDLE h=CreateThread(0,0,gx_thread,0,0,0);SetThreadPriority(h,THREAD_PRIORITY_ABOVE_NORMAL);}
-int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){static uint32_t sh;for(int i=sz-1;i>=0;i--){sh=(sh<<8)|((v>>(8*i))&255);if((sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{static uint64_t s5;s5=(s5<<8)|((v>>(8*i))&255);if(((s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
+static uint32_t wgp_sh;static uint64_t wgp_s5;
+int g_pe_early=-1;void wgp_push(uint32_t v,int sz){extern uint32_t g_wgp_bytes;g_wgp_bytes+=sz;if(g_pe_early<0){extern volatile int g_det;g_pe_early=getenv("TVC_PEEARLY")!=0||g_det;}if(g_pe_early){for(int i=sz-1;i>=0;i--){wgp_sh=(wgp_sh<<8)|((v>>(8*i))&255);if((wgp_sh&0xFFFF)==0x6145){pe_stat|=8;g_irq=1;rt_wake();}{wgp_s5=(wgp_s5<<8)|((v>>(8*i))&255);if(((wgp_s5>>32)&0xFFFF)==0x6148){pe_token=(uint16_t)wgp_s5;pe_stat|=4;g_irq=1;rt_wake();}}}}
  if(gsync){uint8_t b[4];for(int i=0;i<sz;i++)b[i]=(uint8_t)(v>>(8*(sz-1-i)));gx_parse(b,(uint32_t)sz);return;}
  while(gw_local-__atomic_load_n(&gr,__ATOMIC_ACQUIRE)>RSZ-8)SwitchToThread();
  for(int i=sz-1;i>=0;i--)gring[(gw_local++)&(RSZ-1)]=(uint8_t)(v>>(8*i));
  __atomic_store_n(&gw,gw_local,__ATOMIC_RELEASE);if(gsleep)WakeByAddressSingle((void*)&gw);}
+
+/* rollback snapshots (os.c): the GX thread must be idle; its parser state and the register shadows are part of the state */
+void gx_drain(void){if(gsync)return;while(__atomic_load_n(&gr,__ATOMIC_ACQUIRE)!=gw_local)YieldProcessor();}
+void gx_state(void(*f)(void*,size_t)){gx_drain();f(g_cp,sizeof g_cp);f(g_bp,sizeof g_bp);f(g_xf,sizeof g_xf);f(fifo,sizeof fifo);f(&fl,sizeof fl);
+ f((void*)&pe_stat,sizeof pe_stat);f((void*)&pe_token,sizeof pe_token);f(&wgp_sh,sizeof wgp_sh);f(&wgp_s5,sizeof wgp_s5);g_xf_dirty=1;}

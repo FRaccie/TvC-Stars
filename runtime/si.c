@@ -110,6 +110,9 @@ static uint32_t si_r_(uint32_t r){r&=0xFF;
    {extern int g_net;if(g_net){uint32_t h,l;pad_state(0,&h,&l);uint64_t a,b;void net_frame(uint32_t,uint64_t,uint64_t*,uint64_t*);net_frame(g_gframe,(uint64_t)h<<32|l,&a,&b);inh[0]=(uint32_t)(a>>32);inl[0]=(uint32_t)a;inh[1]=(uint32_t)(b>>32);inl[1]=(uint32_t)b;}
    else if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}}
    {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}if(da>0&&(int)g_gframe==da){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
+   {static int sa=-2,la,done;if(sa==-2){const char*e=getenv("TVC_STTEST");sa=-1;if(e)sscanf(e,"%d,%d",&sa,&la);}   /* TVC_STTEST=save,load: snapshot test */
+    if((int)g_gframe==sa){int st_save(void);uint64_t t0=GetTickCount64();int r=st_save();fprintf(stderr,"[st] %s at f=%u (%llu ms)\n",r?"resumed":"saved",g_gframe,GetTickCount64()-t0);}
+    else if((int)g_gframe==la&&!done){void st_load(void);done=1;fprintf(stderr,"[st] loading at f=%u\n",g_gframe);st_load();}}
    if(hn&&g_gframe%hn==0){const uint64_t*p=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=p[i];h*=1099511628211ull;}fprintf(stderr,"[hash] f=%u %016llx\n",g_gframe,(unsigned long long)h);}}
   if(o==4){sr&=~(0x20u<<(8*(3-ch)));if(!(sr&0x20202020u))csr&=~(1u<<28);return inh[ch];}return inl[ch];}
  if(r==0x30)return poll_;if(r==0x34)return csr;if(r==0x38)return sr;if(r>=0x80)return buf[(r-0x80)>>2];return 0;}
@@ -122,3 +125,5 @@ static void si_w_(uint32_t r,uint32_t v){r&=0xFF;
   if(v&1){csr&=~(1u<<29);transfer();csr|=1u<<31;si_irq();}return;}
  if(r==0x38){sr&=~(v&0x0F0F0F0Fu);return;}
  if(r>=0x80)buf[(r-0x80)>>2]=v;}
+
+void si_state(void(*f)(void*,size_t)){f((void*)&g_gframe,4);f(out,sizeof out);f(inh,sizeof inh);f(inl,sizeof inl);f(&poll_,4);f(&csr,4);f(&sr,4);f(buf,sizeof buf);}

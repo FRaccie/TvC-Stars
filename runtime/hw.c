@@ -48,7 +48,7 @@ static void dsp_w(uint32_t r,uint32_t v,int sz){
  raww(0xCC000000u|r,v,sz);
  if(r==0x5036){uint32_t ctl=rawr(0xCC005036,2);aidma_ms=(ctl&0x8000)?((ctl&0x7FFF)*32*1000/(32000*4)):0;if(aidma_ms==0&&(ctl&0x8000))aidma_ms=1;if(getenv("TVC_AXSTAT")){static int k;if(k++<3)fprintf(stderr,"[ai] dma ctl=%04X ms=%u\n",ctl,aidma_ms);}}}
 uint32_t ax_buffered(void);
-void hw_tick_ms(void){extern volatile int g_det;static uint32_t dacc;int go;if(g_det){go=aidma_ms&&!(dspcr&0x08)&&++dacc>=aidma_ms;if(go)dacc=0;}else go=aidma_ms&&!(dspcr&0x08)&&ax_buffered()<32*50;if(go){aidma_acc=0;if(dspcr&0x08)g_ai_lost++;else ai_t0=rt_tb();{void ax_play_block(uint32_t,uint32_t);uint32_t ad=((rawr(0xCC005030,2)&0x3FF)<<16|(rawr(0xCC005032,2)&0xFFE0)),ln=(rawr(0xCC005036,2)&0x7FFF)*32;if(ln&&ln<65536)ax_play_block(ad,ln);}__atomic_fetch_or(&dspcr,0x08,__ATOMIC_SEQ_CST);g_ai_raise++;g_irq=1;rt_wake();}}
+static uint32_t dacc;void hw_tick_ms(void){extern volatile int g_det;int go;if(g_det){go=aidma_ms&&!(dspcr&0x08)&&++dacc>=aidma_ms;if(go)dacc=0;}else go=aidma_ms&&!(dspcr&0x08)&&ax_buffered()<32*50;if(go){aidma_acc=0;if(dspcr&0x08)g_ai_lost++;else ai_t0=rt_tb();{void ax_play_block(uint32_t,uint32_t);uint32_t ad=((rawr(0xCC005030,2)&0x3FF)<<16|(rawr(0xCC005032,2)&0xFFE0)),ln=(rawr(0xCC005036,2)&0x7FFF)*32;if(ln&&ln<65536)ax_play_block(ad,ln);}__atomic_fetch_or(&dspcr,0x08,__ATOMIC_SEQ_CST);g_ai_raise++;g_irq=1;rt_wake();}}
 static uint32_t dsp_pending(void){return ((dspcr&0x08)&&(dspcr&0x10))||((dspcr&0x20)&&(dspcr&0x40))||((dspcr&0x80)&&(dspcr&0x100));}
 uint32_t hw_intsr(void){uint32_t v=rawr(0xCC003000,4)&~(0x4000u|0x100u);if(rawr(0xCD000030,4)&rawr(0xCD000034,4))v|=0x4000;
  for(int i=0;i<4;i++){uint32_t d=rawr(0xCC002030+4*i,4);if((d&0x80000000u)&&(d&0x10000000u))v|=0x100;}
@@ -92,3 +92,6 @@ void mmio_w(uint32_t a,uint32_t v,int sz){
   si_w(a,v);return;}
  logacc("W",a,v);}
 uint32_t g_ipc_ctrl_dbg(void){return ipc_ctrl;}
+
+void hw_state(void(*f)(void*,size_t)){f(&ipc_ctrl,4);f(rq,sizeof rq);f(&rqh,4);f(&rqt,4);f(rqd,sizeof rqd);f(&ipc_relaunch,4);f(&ai_t0,8);f((void*)&dspcr,2);
+ f(dmq,sizeof dmq);f(&dmh,4);f(&dmt,4);f(&cpu_mail,4);f(&cmdlist_next,4);f(&aidma_ms,4);f(&aidma_acc,4);f(&upload_left,4);f(&boot_param,4);f(&rom_wait,4);f(&dacc,4);}

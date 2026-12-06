@@ -7,7 +7,7 @@ volatile int g_irq;
 uint32_t hw_pending(void);             /* hw.c: PI INTSR & mask */
 void hw_vi_tick(void);
 /* guest threads run on our own stack switching (not Win32 fibers) so their stacks can be saved and restored (rollback) */
-typedef struct{uint32_t ctx;void*sp;uint8_t*lo,*hi;Ctx*c;}Th;
+typedef struct{uint32_t ctx;void*sp;uint8_t*lo,*hi;Ctx*c;void(*entry)(void*);}Th;
 static Th th[64];static int nth;static int cur=-1;
 static struct{uint32_t ctx;int fi;}mp[512];static int nmp;
 static int find(uint32_t ctx){for(int i=0;i<nmp;i++)if(mp[i].ctx==ctx)return mp[i].fi;return -1;}
@@ -23,11 +23,11 @@ __asm__(".globl fib_switch\nfib_switch:\n push %rbx\n push %rbp\n push %rdi\n pu
  " mov %rsp,(%rcx)\n mov %rdx,%rsp\n"
  " movups 0(%rsp),%xmm6\n movups 16(%rsp),%xmm7\n movups 32(%rsp),%xmm8\n movups 48(%rsp),%xmm9\n movups 64(%rsp),%xmm10\n movups 80(%rsp),%xmm11\n movups 96(%rsp),%xmm12\n movups 112(%rsp),%xmm13\n movups 128(%rsp),%xmm14\n movups 144(%rsp),%xmm15\n"
  " add $168,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rsi\n pop %rdi\n pop %rbp\n pop %rbx\n ret\n"
- ".globl fib_start\nfib_start:\n mov %rbx,%rcx\n sub $32,%rsp\n call fiber_main\n ud2\n");
+ ".globl fib_start\nfib_start:\n mov %rbx,%rcx\n sub $32,%rsp\n call *%rbp\n ud2\n");
 void fib_switch(void**save,void*sp);void fib_start(void);
 static void teb_stack(uint8_t*lo,uint8_t*hi){NT_TIB*t=(NT_TIB*)NtCurrentTeb();t->StackBase=hi;t->StackLimit=lo;}
 static void fib_new(Th*t,size_t size){uint8_t*m=VirtualAlloc(0,size,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);if(!m){fprintf(stderr,"fiber stack\n");ExitProcess(4);}
- t->lo=m;t->hi=m+size;uint64_t*sp=(uint64_t*)(t->hi-256);memset(sp,0,256);sp[232/8]=(uint64_t)(void*)fib_start;sp[224/8]=(uint64_t)t;t->sp=sp;}
+ t->lo=m;t->hi=m+size;uint64_t*sp=(uint64_t*)(t->hi-256);memset(sp,0,256);sp[232/8]=(uint64_t)(void*)fib_start;sp[224/8]=(uint64_t)t;sp[216/8]=(uint64_t)(void*)t->entry;t->sp=sp;}
 void fiber_main(void*p);
 void fiber_main(void*p){Th*t=p;uint32_t pc=ld32(t->ctx+0x198);rt_call(t->c,pc);rt_call(t->c,t->c->lr);
  fprintf(stderr,"thread fiber returned past exit\n");ExitProcess(3);}
@@ -39,7 +39,7 @@ void hle_OSLoadContext(Ctx*c){uint32_t x=c->r[3];st16(x+0x1A2,ld16(x+0x1A2)&~2u)
  if(i==cur)return;
  if(i<0){if(nth==64){fprintf(stderr,"too many threads\n");ExitProcess(4);}
   fprintf(stderr,"[os] new fiber ctx=%08X pc=%08X sp=%08X cur=%d curctx=%08X\n",x,ld32(x+0x198),ld32(x+4),cur,th[cur].ctx);i=nth++;th[i].ctx=x;ctxbind(x,i);th[i].c=_aligned_malloc(sizeof(Ctx),64);memset(th[i].c,0,sizeof(Ctx));load_ctx(th[i].c,x);
-  fib_new(&th[i],2u<<20);}
+  th[i].entry=fiber_main;fib_new(&th[i],2u<<20);}
  switch_to(i);}
 void hook_OSCreateThread(Ctx*c){if(find(c->r[3])!=cur)unbind(c->r[3]);}
 /* ---- interrupts ---- */
@@ -84,3 +84,19 @@ void hle_DSPAddTask(Ctx*c){uint32_t t=c->r[3],cb=ld32(t+0x28);fprintf(stderr,"[d
  if(cb){Ctx s=*c;c->r[3]=t;rt_call(c,cb);*c=s;}c->r[3]=t;}
 void os_dump(void){for(int i=0;i<nth;i++){Ctx*c=th[i].c;if(!c)continue;fprintf(stderr,"[os] fiber %d%s sp=%08X lr=%08X stack:",i,i==cur?"*":"",c->r[1],c->lr);
  uint32_t sp=c->r[1];for(int k=0;k<10&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}}
+
+/* ---- snapshots (rollback): guest memory + CPU contexts + thread stacks + HLE state, taken and restored from a helper stack ---- */
+typedef void(*STF)(void*,size_t);void hw_state(STF);void si_state(STF);void ax_state(STF);void gx_state(STF);
+static Th helper;static volatile int st_op,st_resumed;static uint8_t*sbuf;static size_t scap,slen,spos;
+static void put(void*p,size_t n){if(slen+n>scap){scap=(slen+n)*5/4+(1<<20);sbuf=realloc(sbuf,scap);if(!sbuf){fprintf(stderr,"snapshot memory\n");ExitProcess(5);}}memcpy(sbuf+slen,p,n);slen+=n;}
+static void get(void*p,size_t n){memcpy(p,sbuf+spos,n);spos+=n;}
+static void os_state(STF f){f(th,sizeof th);f(&nth,sizeof nth);f(&cur,sizeof cur);f(mp,sizeof mp);f(&nmp,sizeof nmp);f(in_irq_,sizeof in_irq_);f(&dec_deadline,8);f(&dec_armed,4);
+ f((void*)&g_irq,4);f(&g_vt,8);f(&g_vt_evt,8);f(&vt_vi,8);f(&vt_ms,8);f(&rt0,8);f(&vt_nvi,4);}
+static void st_blocks(STF f){os_state(f);hw_state(f);si_state(f);ax_state(f);gx_state(f);
+ f(MP(0x80000000u),24u<<20);f(MP(0x90000000u),64u<<20);f(MP(0xCC000000u),0x10000);f(MP(0xCD000000u),0x10000);f(MP(0xE0000000u),0x4000);
+ for(int i=0;i<nth;i++){if(th[i].c)f(th[i].c,sizeof(Ctx));if(th[i].sp)f(th[i].sp,(size_t)(th[i].hi-(uint8_t*)th[i].sp));}}
+static void st_helper(void*a){(void)a;for(;;){if(st_op==1){slen=0;st_blocks(put);}else{spos=0;st_blocks(get);st_resumed=1;g_curc=th[cur].c;g_curfi=cur;}
+  teb_stack(th[cur].lo,th[cur].hi);fib_switch(&helper.sp,th[cur].sp);}}
+static void st_enter(void){if(!helper.sp){helper.entry=st_helper;fib_new(&helper,1u<<20);}teb_stack(helper.lo,helper.hi);fib_switch(&th[cur].sp,helper.sp);}
+int st_save(void){st_op=1;st_enter();int r=st_resumed;st_resumed=0;return r;}   /* 1 = execution resumed here from st_load */
+void st_load(void){if(!slen)return;st_op=2;st_enter();}

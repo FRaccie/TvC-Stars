@@ -79,3 +79,5 @@ void ax_cmdlist(uint32_t addr){g_ax_lists++;out_init();
   case 0x0D:p+=16;break;
   case 0x0E:return;
   default:{static int w;if(w++<4)fprintf(stderr,"[ax] unknown cmd %04X\n",c);return;}}}}
+
+void ax_state(void(*f)(void*,size_t)){f(&upd,sizeof upd);f(pb,sizeof pb);}
