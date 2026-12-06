@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 if "%~1"=="" (
   echo Uso: build.bat "C:\Juegos\TvC\DATA"
-  echo   La carpeta DATA es la particion de datos extraida de tu disco ^(PAL STKP08 o NTSC-U STKE08^): debe contener sys\main.dol y files\
+  echo   La carpeta DATA es la particion de datos extraida de tu disco ^(PAL STKP08, NTSC-U STKE08 o NTSC-J STKJ08^): debe contener sys\main.dol y files\
   exit /b 1
 )
 set "DATA=%~f1"
