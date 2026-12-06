@@ -210,13 +210,27 @@ void r_flush(void){if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;u
 
 /* ---------- EFB copy / present ---------- */
 typedef struct{uint32_t addr,stamp,tex;}EC;static EC ec[256];static uint32_t ec_n,ec_stamp=0xEFB00000u;
-uint32_t efb_lookup(uint32_t addr){addr&=0x1FFFFFFF;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==addr&&ld32(addr|0x80000000u)==ec[i].stamp)return ec[i].tex;return 0;}
+/* TVC_DET (gx.c det_copy): the CPU thread writes the stamp when the copy command enters the FIFO, possibly before this thread
+   has drawn everything that samples the previous copy to the same address. efb_det_announce records the stamps the CPU
+   wrote; a stamp in RAM that the CPU announced for this address but this thread hasn't reached yet doesn't invalidate the
+   current copy (anything else, e.g. the game overwriting the buffer, still does). */
+static volatile uint32_t an_addr[64],an_st[64];static uint32_t an_n;
+void efb_det_announce(uint32_t dst,uint32_t st){uint32_t i;for(i=0;i<64;i++)if(an_addr[i]==dst)break;if(i==64){i=an_n++&63;__atomic_store_n(&an_st[i],0,__ATOMIC_RELEASE);__atomic_store_n(&an_addr[i],dst,__ATOMIC_RELEASE);}
+ __atomic_store_n(&an_st[i],st,__ATOMIC_RELEASE);}
+static int efb_ahead(uint32_t addr,uint32_t m){if((m>>28)!=0xD)return 0;for(int i=0;i<64;i++)if(__atomic_load_n(&an_addr[i],__ATOMIC_ACQUIRE)==addr&&__atomic_load_n(&an_st[i],__ATOMIC_ACQUIRE)==m)return 1;return 0;}
+uint32_t efb_lookup(uint32_t addr){addr&=0x1FFFFFFF;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==addr){uint32_t m=ld32(addr|0x80000000u);if(m==ec[i].stamp||efb_ahead(addr,m))return ec[i].tex;}return 0;}
+static uint32_t nx_st,nx_dst;static int nx_have;      /* stamp for the next copy, from the CPU thread (gx.c op 0x01) */
+void efb_det_next(uint32_t st,uint32_t dst){nx_st=st;nx_dst=dst;nx_have=1;}
 uint32_t g_ndraw;uint64_t g_gxb;uint32_t g_texnew,g_texpx,g_ncopy;
 static void efb_to_tex(void){g_ncopy++;uint32_t s=g_bp[0x49],d=g_bp[0x4A],dst=(g_bp[0x4B]&0xFFFFFF)<<5;int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
  EC*e=0;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){e=&ec[i];break;}if(!e)e=&ec[ec_n++&255];
  uint32_t v=g_bp[0x52];int tf=(int)(((v>>4)&7)|((v>>3)&1)<<3),pf=(int)(g_bp[0x43]&7),intens=(v>>15)&1,noalpha=(pf!=1)||tf==4;
  int mode=(tf==0||tf==1||tf==8)?1:(tf==2||tf==3)?2:tf==7?3:tf==9?4:tf==10?5:tf==11?6:tf==12?7:0;
- e->tex=rb->efb_copy(e->tex,x,y,w,h,mode,intens,noalpha);e->addr=dst;e->stamp=++ec_stamp;st32(dst|0x80000000u,e->stamp);}
+ e->tex=rb->efb_copy(e->tex,x,y,w,h,mode,intens,noalpha);e->addr=dst;
+ if(nx_have&&nx_dst==dst){nx_have=0;e->stamp=nx_st;return;}                      /* TVC_DET: already in guest RAM (CPU thread) */
+ if(nx_have){nx_have=0;static int w;if(w++<4)fprintf(stderr,"[efb] det stamp for %08X, copy to %08X\n",nx_dst,dst);}
+ else{extern volatile int g_det;static int w2;if(g_det&&w2++<4)fprintf(stderr,"[efb] det: copy to %08X without a CPU stamp (display list?)\n",dst);}
+ e->stamp=++ec_stamp;st32(dst|0x80000000u,e->stamp);}
 static void shot(int f12,int fr){int W=winw,H=winh;if(W<=0||H<=0)return;uint8_t*px=malloc((size_t)W*H*3);if(!rb->readback(W,H,px)){free(px);return;}char nm[96];
  if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("screenshots",0);snprintf(nm,96,"screenshots\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);
  FILE*f=fopen(nm,"wb");if(f){uint32_t rs=(W*3+3)&~3u,sz=54+rs*H;uint8_t hd[54]={'B','M'};memcpy(hd+2,&sz,4);hd[10]=54;hd[14]=40;memcpy(hd+18,&W,4);memcpy(hd+22,&H,4);hd[26]=1;hd[28]=24;
