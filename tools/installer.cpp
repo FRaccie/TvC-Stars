@@ -28,7 +28,8 @@ using std::wstring;
 
 static const wchar_t* VER = L"0.3.0";
 static const wchar_t* APP = L"TvC Stars";
-static const wchar_t* URL_GH = L"https://github.com/kensaiken/TvC-Stars";
+static const wchar_t* GH_REPO = L"FRaccie/TvC-Stars";   // releases checked by the updater (fork)
+static const wchar_t* URL_GH = L"https://github.com/FRaccie/TvC-Stars";
 static const wchar_t* URL_TW = L"https://www.twitch.tv/ilesraider";
 static const wchar_t* URL_PT = L"https://www.patreon.com/cw/ilesraider/membership";
 static const wchar_t* REG = L"Software\\TvC Stars";
@@ -195,12 +196,12 @@ static void uninstall() {
 }
 
 // ---------- update ----------
-static std::string http_get(const wchar_t* host, const wstring& path, const wchar_t* file = 0, std::atomic<float>* pr = 0) {
+static std::string http_get(const wchar_t* host, const wstring& path, const wchar_t* file = 0, std::atomic<float>* pr = 0, DWORD* status = 0) {
     std::string r; HINTERNET s = WinHttpOpen(L"TvCStars-Setup", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, 0, 0, 0); if (!s) return r;
     HINTERNET c = WinHttpConnect(s, host, INTERNET_DEFAULT_HTTPS_PORT, 0), q = c ? WinHttpOpenRequest(c, L"GET", path.c_str(), 0, 0, 0, WINHTTP_FLAG_SECURE) : 0;
     DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS; if (q) WinHttpSetOption(q, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof redir);
     if (q && WinHttpSendRequest(q, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, 0, 0, 0, 0) && WinHttpReceiveResponse(q, 0)) {
-        DWORD code = 0, sz = 4; WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, 0, &code, &sz, 0);
+        DWORD code = 0, sz = 4; WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, 0, &code, &sz, 0); if (status) *status = code;
         wchar_t cl[32]; DWORD cn = sizeof cl; double total = WinHttpQueryHeaders(q, WINHTTP_QUERY_CONTENT_LENGTH, 0, cl, &cn, 0) ? _wtof(cl) : 0, got = 0;
         FILE* f = (code == 200 && file) ? _wfopen(file, L"wb") : 0; char b[1 << 16]; DWORD n;
         while (code == 200 && !cancel && WinHttpReadData(q, b, sizeof b, &n) && n) { if (f) fwrite(b, 1, n, f); else r.append(b, n); got += n; if (pr && total > 0) *pr = (float)(got / total); }
@@ -211,8 +212,15 @@ static std::string json_str(const std::string& j, const char* key, size_t from =
 static std::atomic<float> dl_prog{0};
 static DWORD WINAPI updater(LPVOID) {
     set_status(L"Checking for updates…", URL_GH, -1);
-    std::string j = http_get(L"api.github.com", L"/repos/kensaiken/TvC-Stars/releases/latest"); wstring tag = u2w(json_str(j, "tag_name")); if (!tag.empty() && (tag[0] == L'v' || tag[0] == L'V')) tag = tag.substr(1);
-    std::string url; for (size_t p = 0; (p = j.find("\"browser_download_url\"", p)) != std::string::npos; p++) { std::string u = json_str(j, "browser_download_url", p); if (u.size() > 4 && !_stricmp(u.c_str() + u.size() - 4, ".exe")) { url = u; break; } }
+    DWORD http = 0; std::string j = http_get(L"api.github.com", L"/repos/" + wstring(GH_REPO) + L"/releases/latest", 0, 0, &http);
+    bool none = http == 404;   // no release published yet: nothing to update to
+    wstring tag = u2w(json_str(j, "tag_name")); if (!tag.empty() && (tag[0] == L'v' || tag[0] == L'V')) tag = tag.substr(1);
+    // asset: TvC_Stars_Installer_<ver>.exe (or _v<ver>.exe), else the first .exe of the release
+    std::string url, want = "/TvC_Stars_Installer_" + w2u(tag) + ".exe", want_v = "/TvC_Stars_Installer_v" + w2u(tag) + ".exe";
+    for (size_t p = 0; (p = j.find("\"browser_download_url\"", p)) != std::string::npos; p++) { std::string u = json_str(j, "browser_download_url", p);
+        auto ends = [&](const std::string& w) { return u.size() > w.size() && !_stricmp(u.c_str() + u.size() - w.size(), w.c_str()); };
+        if (ends(want) || ends(want_v)) { url = u; break; }
+        if (url.empty() && u.size() > 4 && !_stricmp(u.c_str() + u.size() - 4, ".exe")) url = u; }
     wstring have = inst_ver.empty() ? VER : inst_ver;
     if (!tag.empty() && vcmp(tag, have) > 0 && vcmp(tag, VER) > 0 && !url.empty()) {
         wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); wstring file = wstring(tmp) + L"TvC_Stars_Installer_" + tag + L".exe"; size_t h = url.find("://"), sl = url.find('/', h + 3);
@@ -222,7 +230,8 @@ static DWORD WINAPI updater(LPVOID) {
         if (ok == "ok") { ShellExecuteW(0, L"open", file.c_str(), (L"/update \"" + inst_dir + L"\"").c_str(), 0, SW_SHOWNORMAL); PostMessageW(hwnd, WM_CLOSE, 0, 0); return 0; }
         set_status(L"Could not download the update", L"Check your connection or download it from GitHub.", -2); mode = FAIL; InvalidateRect(hwnd, 0, FALSE); return 0; }
     if (pay_off && vcmp(VER, have) > 0) { dest = inst_dir; return worker((LPVOID)1); }   // this installer is newer than the installed copy
-    set_status(tag.empty() ? L"Could not reach GitHub" : L"You have the latest version", tag.empty() ? L"Check your internet connection." : L"TvC Stars " + have, -2); mode = tag.empty() ? FAIL : DONE; InvalidateRect(hwnd, 0, FALSE); return 0;
+    bool unreachable = tag.empty() && !none;
+    set_status(unreachable ? L"Could not reach GitHub" : L"You have the latest version", unreachable ? L"Check your internet connection." : L"TvC Stars " + have, -2); mode = unreachable ? FAIL : DONE; InvalidateRect(hwnd, 0, FALSE); return 0;
 }
 static void update() {
     if (inst_dir.empty()) { MessageBoxW(hwnd, L"Install the game first.", APP, MB_ICONINFORMATION); return; }
