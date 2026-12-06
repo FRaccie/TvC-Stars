@@ -128,7 +128,7 @@ extern int cfg_refresh;extern volatile uint64_t g_vi_period;static int vs_k=1,di
 static int cur_hz(void){DEVMODEA d;memset(&d,0,sizeof d);d.dmSize=sizeof d;EnumDisplaySettingsA(0,ENUM_CURRENT_SETTINGS,&d);return d.dmDisplayFrequency?(int)d.dmDisplayFrequency:60;}
 static int hz_ok(int hz){return hz%60==0||hz%60==59;}
 static void pace_init(void){int hz=cur_hz();
- if(cfg_refresh&&!hz_ok(hz)){DEVMODEA c;memset(&c,0,sizeof c);c.dmSize=sizeof c;EnumDisplaySettingsA(0,ENUM_CURRENT_SETTINGS,&c);
+ if(cfg_refresh==2&&!hz_ok(hz)){DEVMODEA c;memset(&c,0,sizeof c);c.dmSize=sizeof c;EnumDisplaySettingsA(0,ENUM_CURRENT_SETTINGS,&c);
   static const int want[]={120,240,180,60};int done=0;
   for(int w=0;w<4&&!done;w++)for(DWORD i=0;!done;i++){DEVMODEA m;memset(&m,0,sizeof m);m.dmSize=sizeof m;if(!EnumDisplaySettingsA(0,i,&m))break;
    if(m.dmPelsWidth==c.dmPelsWidth&&m.dmPelsHeight==c.dmPelsHeight&&m.dmBitsPerPel==c.dmBitsPerPel&&(int)m.dmDisplayFrequency==want[w]){
@@ -140,7 +140,7 @@ extern volatile LONG g_vi_req;extern volatile int g_vi_ext;
 static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAdapter;LUID luid;UINT src;}OAH;typedef struct{UINT hAdapter;UINT hDevice;UINT src;}WVB;
  typedef LONG(APIENTRY*FO)(OAH*);typedef LONG(APIENTRY*FW)(WVB*);HMODULE m=GetModuleHandleA("gdi32.dll");FO fo=(FO)GetProcAddress(m,"D3DKMTOpenAdapterFromHdc");FW fw=(FW)GetProcAddress(m,"D3DKMTWaitForVerticalBlankEvent");
  if(!fo||!fw)return 0;OAH o;memset(&o,0,sizeof o);o.hDc=GetDC(0);if(fo(&o)!=0)return 0;WVB w={o.hAdapter,0,o.src};
- SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);int n=0;for(;;){if(!vs_k||fw(&w)!=0){g_vi_ext=0;Sleep(5);continue;}g_vi_ext=1;if(++n>=vs_k){n=0;InterlockedExchange(&g_vi_req,1);}}}
+ SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);int n=0;for(;;){if(!vs_k||fw(&w)!=0){g_vi_ext=0;Sleep(5);continue;}g_vi_ext=1;if(++n>=vs_k){n=0;InterlockedExchange(&g_vi_req,1);{static int nv;static uint64_t t0;uint64_t rt_tb(void);uint64_t t=rt_tb();if(!t0)t0=t;if(++nv==240){double sec=(t-t0)/60750000.0;if(sec<3.88||sec>4.12){vs_k=0;g_vi_ext=0;fprintf(stderr,"[pace] vblank clock gives %.1f VI/s: using the internal timer\n",240/sec);return 0;}nv=0;t0=t;}}}}}
 static void apply_vsync(int on){(void)on;if(wglSwapIntervalEXT)wglSwapIntervalEXT(0);/* never block the GX thread: presents are paced to the VI/vblank instead (DWM composes tear-free) */}
 void r_init(void){scale=cfg_scale;pace_init();if(vs_k&&!getenv("TVC_NOVBL"))CreateThread(0,0,vbl_thread,0,0,0);if(cfg_widescreen)winw=1280,winh=720;WNDCLASSA wc={0};wc.lpfnWndProc=wp;wc.hInstance=GetModuleHandleA(0);wc.lpszClassName="tvc";wc.hCursor=LoadCursor(0,IDC_ARROW);RegisterClassA(&wc);
  RECT rc={0,0,winw,winh};AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,0);
