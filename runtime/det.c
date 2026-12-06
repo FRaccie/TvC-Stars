@@ -36,7 +36,8 @@ uint64_t det_mftb(void){if(GetCurrentThreadId()==cpu_tid&&!frozen)vt++;return vt
 void det_mark_dirty(void){dirty=1;}
 int det_dirty_take(void){int d=dirty;dirty=0;return d;}
 static double pbase;static int pinit;static uint32_t pn;
-void det_pace_reset(void){pinit=0;}    /* rebase the 60 Hz pacer (after a netplay wait/stall: do not sprint to catch up) */
+void det_pace_reset(void){pinit=0;}
+void det_pace_slow(double ms){if(pinit)pbase+=ms;}   /* netplay time sync: push every later frame target back by ms */    /* rebase the 60 Hz pacer (after a netplay wait/stall: do not sprint to catch up) */
 /* ---- frame-time stats (TVC_FTSTAT=1 -> ftstat.txt, one line per 600 live VIs + a running total):
    interval = wall time between consecutive live (non-resim) VIs, work = interval minus the time pace() waited,
    late = how far past its target pace() returned, gx/swap = sync GX parse+render time and present time per VI ---- */
