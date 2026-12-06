@@ -1,5 +1,4 @@
 @echo off
-chcp 65001 >nul
 cd /d "%~dp0"
 title TvC - Online
 echo.
@@ -11,6 +10,8 @@ echo.
 set /p op="  Elige 1 o 2: "
 if "%op%"=="1" goto host
 if "%op%"=="2" goto join
+echo   Opcion no valida.
+pause
 goto :eof
 :host
 echo.
@@ -21,3 +22,4 @@ goto :eof
 echo.
 set /p code="  Escribe el codigo de sala: "
 tvc.exe "juego\DATA\sys" --join %code%
+pause

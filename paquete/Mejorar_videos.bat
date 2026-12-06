@@ -1,6 +1,5 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-chcp 65001 >nul
 cd /d "%~dp0"
 title TvC Stars - Mejorar videos
 set "BASE=%~dp0"
