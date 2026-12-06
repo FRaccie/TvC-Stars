@@ -16,6 +16,18 @@ for fn in sorted(glob.glob(os.path.join(G,'rc_*.c'))):
     # frame hook at the top of the scene runner's per-frame loop (f_80074524, PAL 80074EE0): det.c rt_frame_top
     if 'void f_80074524(Ctx*c){' in s and 'L_80074EE0:\nrt_frame_top(c);' not in s:
         s=s.replace('L_80074EE0:\n','L_80074EE0:\nrt_frame_top(c);\n',1).replace('#include "ppc.h"\n','#include "ppc.h"\nvoid rt_frame_top(Ctx*);\n',1)
+        # draw sections (det.c rt_draw_begin/rt_draw_end): frozen virtual clock + rand seed restore in det mode, skipped when g_resim.
+        # top Draw3D block 80074F40..80074F5C, bottom Draw3D block 80075180..8007519C, fade/Draw2D/present-submit 800751A0..800751CC
+        for lab,new in (('L_80074F40:\n','L_80074F40:\nif(rt_draw_begin())goto L_80074F60;\n'),
+                        ('L_80074F60:\n','L_80074F60:\nrt_draw_end();\n'),
+                        ('L_80075180:\n','L_80075180:\nif(rt_draw_begin())goto L_800751A0;\n'),
+                        ('L_800751A0:\n','L_800751A0:\nif(rt_draw_begin())goto L_800751D0;\n'),
+                        ('L_800751D0:\n','L_800751D0:\nrt_draw_end();\n')):
+            # NOT skippable (tested): 800B5464 (802Dxxxx physics step) and 800BAA04 in the update phase issue no GX but
+            # skipping them in resim leaves lasting state differences.
+            assert s.count(lab)==1,lab
+            s=s.replace(lab,new,1)
+        s=s.replace('#include "ppc.h"\n','#include "ppc.h"\nint rt_draw_begin(void);void rt_draw_end(void);\n',1)
     if os.environ.get('TVC_FRAMEPROF_BUILD'):  # RE aid: wrap direct calls in the scene runner's per-frame loop (80074EE0..800751E0)
         def wrap(m):
             lr,f=m.group(1),m.group(2)

@@ -53,7 +53,7 @@ void hw_tick_ms(void){if(aidma_ms&&!(dspcr&0x08)&&ax_buffered()<32*50){aidma_acc
    one was acked, independent of the host audio buffer level (host output drops samples when its ring is full). */
 static uint32_t det_ms_acc;uint32_t hw_det_ms_acc(int set,uint32_t v){if(set)det_ms_acc=v;return det_ms_acc;}
 void hw_tick_ms_det(void){if(!aidma_ms||(dspcr&0x08)){det_ms_acc=0;return;}if(++det_ms_acc<aidma_ms)return;det_ms_acc=0;
- {void ax_play_block(uint32_t,uint32_t);uint32_t ad=((rawr(0xCC005030,2)&0x3FF)<<16|(rawr(0xCC005032,2)&0xFFE0)),ln=(rawr(0xCC005036,2)&0x7FFF)*32;if(ln&&ln<65536)ax_play_block(ad,ln);}
+ {extern int g_resim;void ax_play_block(uint32_t,uint32_t);uint32_t ad=((rawr(0xCC005030,2)&0x3FF)<<16|(rawr(0xCC005032,2)&0xFFE0)),ln=(rawr(0xCC005036,2)&0x7FFF)*32;if(ln&&ln<65536&&!g_resim)ax_play_block(ad,ln);}  /* resim: no host audio */
  __atomic_fetch_or(&dspcr,0x08,__ATOMIC_SEQ_CST);g_ai_raise++;g_irq=1;rt_wake();}
 static uint32_t dsp_pending(void){return ((dspcr&0x08)&&(dspcr&0x10))||((dspcr&0x20)&&(dspcr&0x40))||((dspcr&0x80)&&(dspcr&0x100));}
 uint32_t hw_intsr(void){uint32_t v=rawr(0xCC003000,4)&~(0x4000u|0x100u);if(rawr(0xCD000030,4)&rawr(0xCD000034,4))v|=0x4000;

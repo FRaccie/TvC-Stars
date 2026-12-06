@@ -4,6 +4,10 @@
 #include <stdint.h>
 struct Ctx;
 extern int g_det;                         /* 1 when TVC_DET is set */
+extern int g_resim;  /* 1 while rolling back: skip drawing/presenting and don't pace */
+int rt_draw_begin(void);                  /* generated code, start of a draw section: 1 = skip it (g_resim) */
+void rt_draw_end(void);                   /* generated code, end of a draw section (idempotent) */
+uint32_t det_idle_frozen(void);           /* diagnostics: OS idles inside a draw section (should stay 0) */
 void det_init(void);                      /* call first thing in main */
 uint64_t det_now(void);                   /* virtual timebase (60.75 MHz ticks) */
 uint64_t det_mftb(void);                  /* guest mftb read: advances virtual time by one tick */

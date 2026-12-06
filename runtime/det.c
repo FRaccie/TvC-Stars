@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <windows.h>
 int g_det;
+int g_resim;   /* rollback resimulation frame: skip draw/present, no pacing, no host audio (see rt_draw_begin) */
 static int fast,nolive,hashon,detk=1;
 static DWORD cpu_tid;static void parse_script(int p,const char*s);
 #define VI_TICKS (60750000ull/60)
@@ -26,7 +27,8 @@ void det_init(void){const char*e=getenv("TVC_DET");g_det=e&&*e&&*e!='0';if(!g_de
  fprintf(stderr,"[det] deterministic mode: k=%d fast=%d nolive=%d hash=%d\n",detk,fast,nolive,hashon);}
 int det_nolive(void){return nolive;}
 uint64_t det_now(void){return vt;}
-uint64_t det_mftb(void){if(GetCurrentThreadId()==cpu_tid)vt++;return vt;}
+static int frozen;static uint32_t idle_frozen;
+uint64_t det_mftb(void){if(GetCurrentThreadId()==cpu_tid&&!frozen)vt++;return vt;}
 void det_mark_dirty(void){dirty=1;}
 int det_dirty_take(void){int d=dirty;dirty=0;return d;}
 static void pace(void){static LARGE_INTEGER f,base;static uint32_t n;LARGE_INTEGER now;QueryPerformanceCounter(&now);
@@ -47,15 +49,20 @@ static void script_input(void){for(int p=0;p<2;p++){if(!scripted[p])continue;uin
  det_set_input(p,(k<<16)|0x00800000u|((uint32_t)s8_(lx)<<8)|s8_(ly),0);}}
 static void events(void){
  while(vt>=next_ms){next_ms+=MS_TICKS;hw_tick_ms_det();}
- while(vt>=next_vi){next_vi+=VI_TICKS;vi_no++;g_vi_cnt++;if(!fast){g_vi_tb=rt_tb();pace();}script_input();hw_vi_tick();}
+ while(vt>=next_vi){next_vi+=VI_TICKS;vi_no++;g_vi_cnt++;if(!fast){g_vi_tb=rt_tb();if(!g_resim)pace();}script_input();hw_vi_tick();}
  dirty=1;g_irq=1;}
 static inline uint64_t next_event(void){return next_ms<next_vi?next_ms:next_vi;}
-void det_poll(void){polls++;if(++acc>=(uint32_t)detk){acc=0;vt++;}if(vt>=next_event())events();}
-void det_idle(void){uint64_t t=next_event(),d;if(os_dec_next(&d)&&d>vt&&d<t)t=d;if(t>vt)vt=t;events();}
+void det_poll(void){polls++;if(frozen)return;if(++acc>=(uint32_t)detk){acc=0;vt++;}if(vt>=next_event())events();}
+void det_idle(void){if(frozen)idle_frozen++;uint64_t t=next_event(),d;if(os_dec_next(&d)&&d>vt&&d<t)t=d;if(t>vt)vt=t;events();}
 /* ---- det clock state for save/load (rollback must restore this together with RAM) ---- */
 uint32_t hw_det_ms_acc(int set,uint32_t v);
 void det_state_get(DetState*s){s->vt=vt;s->next_vi=next_vi;s->next_ms=next_ms;s->vi_no=vi_no;s->acc=acc;s->ms_acc=hw_det_ms_acc(0,0);}
-void det_state_set(const DetState*s){vt=s->vt;next_vi=s->next_vi;next_ms=s->next_ms;vi_no=s->vi_no;acc=s->acc;hw_det_ms_acc(1,s->ms_acc);}
+static uint64_t st_vi=~0ull;static uint32_t st_k;
+/* det mode EFB-copy stamp (render.c writes it into the copy destination so its texture cache can recognise the copy):
+   a pure function of (virtual VI, copy index within that VI) instead of a running counter, so skipping the draws of
+   resim frames leaves no lasting difference in guest RAM. */
+uint32_t det_efb_stamp(void){if(vi_no!=st_vi){st_vi=vi_no;st_k=0;}return 0xE0000000u|((uint32_t)(vi_no&0xFFFFF)<<8)|(st_k++&0xFF);}
+void det_state_set(const DetState*s){st_vi=~0ull;vt=s->vt;next_vi=s->next_vi;next_ms=s->next_ms;vi_no=s->vi_no;acc=s->acc;hw_det_ms_acc(1,s->ms_acc);}
 /* ---- netplay input override ---- */
 static volatile int ovr[4];static volatile uint32_t ovh[4],ovl[4];
 void det_set_input(int p,uint32_t hi,uint32_t lo){if(p<0||p>3)return;ovh[p]=hi;ovl[p]=lo;ovr[p]=1;}
@@ -74,3 +81,34 @@ void rt_frame_top(struct Ctx*c){frame++;
  fprintf(hf,"f=%u vi=%u vt=%llu polls=%llu mode=%d sub=%d h=%016llx |",frame,g_vi_cnt,(unsigned long long)vt,(unsigned long long)(polls-frame_polls),
   (int32_t)ld32(0x80478594u),(int32_t)ld32(0x80478598u),(unsigned long long)tot);frame_polls=polls;
  for(int i=0;i<88;i++)fprintf(hf," %08x",(uint32_t)(ch[i]^(ch[i]>>32)));fputc('\n',hf);if((frame&63)==0)fflush(hf);}
+
+/* ---- draw sections (rollback "skip draw") ----
+   postpatch.py brackets the draw/present-submit parts of the scene runner's frame loop (f_80074524):
+     80074F40..80074F5C  Draw3D block at the loop top   (80149048, 800A08D8, 800BAA64 Draw3D, 80083C3C, 80156928(16/64))
+     80075180..8007519C  same block at the loop bottom  (~4% of frames)
+     800751A0..800751CC  800B9060 fade, 801A2024 Draw2D/HUD, 8014B17C, 8014911C (GXCopyDisp + draw done)
+   80149228 (VISetNextFrameBuffer + VI wait) and 8014C60C (reset/power handling) always run, so every frame still ends at
+   a VI boundary through the same guest code path.
+   In det mode a draw section is "outside" game time, in normal and resim frames alike:
+    - the virtual clock is frozen (POLL and mftb don't advance vt, so no VI/ms/decrementer event can fire inside a draw):
+      the update code therefore runs at exactly the same virtual times whether or not the draw ran;
+    - the ANSI rand seed (805604B8) and the sound RNG seed (80561510) are restored when the section ends: Draw3D
+      consumes rand() (8009BF4C->80099CF4->8008C380), so without this the gameplay rand sequence would depend on drawing.
+      The draw still sees the real seed (its random values are a pure function of the game state).
+   When g_resim is set rt_draw_begin returns 1 and the generated code jumps over the section. Outside det mode both
+   functions do nothing (rt_draw_begin returns 0).
+   Verified with TVC_STATETEST=2 (state.c): gameplay identical; the only lasting differences after resim are render
+   resource bookkeeping (LRU order / use stamps of display-list/texture buffers, e.g. 80A7E8E4.., 804E850C, 8053DA2C,
+   805614C0) and sometimes the 802Dxxxx cloth/secondary-motion solver (fed by draw-computed matrices), which converge or
+   stay confined. TVC_RESIMDRAW=1: resim frames still run the guest draw code (frozen clock, seed restore) but the
+   renderer is a no-op (render.c r_draw/r_flush/r_copy): guest RAM is then bit-identical to normal frames, at ~5x the cost. */
+#define SEED_RAND 0x805604B8u
+#define SEED_SND  0x80561510u
+static uint32_t seed_sv[2];uint32_t g_draw_rand_used;   /* stats: sections in which the draw changed the rand seed */
+static int resimdraw=-1;
+int rt_draw_begin(void){if(!g_det)return 0;if(resimdraw<0){const char*e=getenv("TVC_RESIMDRAW");resimdraw=e&&*e!='0';}if(g_resim&&!resimdraw)return 1;
+ if(!frozen){frozen=1;seed_sv[0]=ld32(SEED_RAND);seed_sv[1]=ld32(SEED_SND);}return 0;}
+void rt_draw_end(void){if(!frozen)return;frozen=0;
+ if(ld32(SEED_RAND)!=seed_sv[0]){g_draw_rand_used++;st32(SEED_RAND,seed_sv[0]);}
+ if(ld32(SEED_SND)!=seed_sv[1])st32(SEED_SND,seed_sv[1]);}
+uint32_t det_idle_frozen(void){return idle_frozen;}
