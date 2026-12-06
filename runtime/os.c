@@ -33,14 +33,21 @@ void hook_OSCreateThread(Ctx*c){if(find(c->r[3])!=cur)unbind(c->r[3]);}
 static int in_irq_[64];
 static uint64_t dec_deadline;static int dec_armed;
 #define in_irq in_irq_[cur]
-uint64_t rt_tb(void){LARGE_INTEGER q,f;QueryPerformanceCounter(&q);QueryPerformanceFrequency(&f);return (uint64_t)((double)q.QuadPart*(60750000.0/f.QuadPart));}
+/* host time in timebase ticks (60.75 MHz): QPC scaled by a 32.32 fixed-point factor computed once (QPF is constant
+   since boot) instead of a QPF call + double multiply per read */
+static uint64_t tb_mul;
+uint64_t rt_tb(void){LARGE_INTEGER q;QueryPerformanceCounter(&q);uint64_t m=tb_mul;
+ if(__builtin_expect(!m,0)){LARGE_INTEGER f;QueryPerformanceFrequency(&f);m=(uint64_t)(((unsigned __int128)60750000u<<32)/(uint64_t)f.QuadPart);tb_mul=m;}
+ return (uint64_t)(((unsigned __int128)(uint64_t)q.QuadPart*m)>>32);}
 uint32_t g_dec_sets,g_dec_fires;
-/* deterministic mode (TVC_DET): guest time is a virtual clock advanced by the CPU thread (POLL sites, idle skips);
-   VI, 1 ms hardware ticks and the decrementer fire from rt_poll at deterministic points; VIs are paced to real time. */
-volatile int g_det;uint64_t g_vt,g_vt_evt=~0ull;static uint64_t vt_vi,vt_ms,rt0;static uint32_t vt_nvi;
-uint64_t rt_gtb(void){return g_det?g_vt:rt_tb();}
-static void vt_resched(void){uint64_t e=vt_vi<vt_ms?vt_vi:vt_ms;if(dec_armed&&dec_deadline<e)e=dec_deadline;g_vt_evt=e;}
-void os_set_dec(uint32_t v){g_dec_sets++;dec_deadline=rt_gtb()+(int32_t)v;dec_armed=1;if(g_det)vt_resched();}
+/* deterministic mode (TVC_DET, det.c): guest time is a virtual clock g_vt advanced by the CPU thread. The POLL macro (ppc.h)
+   adds VT_K per back-edge inline and only calls rt_poll when g_irq is set or g_vt reaches g_vt_evt (next VI / 1 ms tick /
+   decrementer, computed by det_resched); det.c owns the events, pacing and draw-section clock freeze. */
+#include "det.h"
+volatile int g_det;uint64_t g_vt,g_vt_evt=~0ull;
+uint64_t rt_gtb(void){return g_det?det_now():rt_tb();}   /* guest-visible time */
+int os_dec_next(uint64_t*d){*d=dec_deadline;return dec_armed;}
+void os_set_dec(uint32_t v){g_dec_sets++;dec_deadline=rt_gtb()+(int32_t)v;dec_armed=1;if(g_det)det_resched();}
 void os_dec_dump(void){{Ctx*c=g_curc;uint32_t sp=c->r[1];fprintf(stderr,"[bt] lr=%08X",c->lr);for(int k=0;k<14&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}
  for(int i=0;i<nth;i++){uint32_t x=th[i].ctx;if(!x)continue;uint32_t sp=ld32(x+4);fprintf(stderr,"[bt%d]",i);for(int k=0;k<14&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}for(int i=0;i<nth;i++){uint32_t x=th[i].ctx;if(x)fprintf(stderr,"[th] %d ctx=%08X pc=%08X lr=%08X state=%u\n",i,x,ld32(x+0x198),ld32(x+0x84),ld16(x+0x2C8));}fprintf(stderr,"[dec] armed=%d left=%.1fms sets=%u fires=%u\n",dec_armed,((double)(int64_t)(dec_deadline-rt_tb()))/60750.0,g_dec_sets,g_dec_fires);}
 uint32_t os_get_dec(void){return (uint32_t)(int32_t)(dec_deadline-rt_gtb());}
@@ -49,25 +56,29 @@ static void deliver(Ctx*c,int type){uint32_t x=ld32(0x800000D4);bind_cur(x);Ctx*
  uint32_t h=ld32(0x80003000u+type*4);in_irq++;c->msr&=~0x8000u;c->r[3]=type;c->r[4]=x;c->r[1]-=0x200;
  if(h)rt_call(c,h);in_irq--;*c=*save;st16(x+0x1A2,ld16(x+0x1A2)&~2u);}
 uint64_t g_irq_tb,g_irq_max;
-void hw_tick_ms(void);void hw_vi_tick(void);extern volatile uint64_t g_vi_period;extern volatile uint64_t g_vi_tb;extern volatile uint32_t g_vi_cnt;
-static void det_events(void){if(!rt0){rt0=rt_tb();vt_vi=g_vt+g_vi_period;vt_ms=g_vt+60750;}
- while(g_vt>=vt_ms){vt_ms+=60750;hw_tick_ms();}
- if(g_vt>=vt_vi){vt_vi+=g_vi_period;vt_nvi++;uint64_t due=rt0+(uint64_t)vt_nvi*g_vi_period,t=rt_tb();   /* pace: one VI per real 1/60 s */
-  if(t+2*g_vi_period<due)due=t;while((t=rt_tb())<due){if(due-t>121500)Sleep(1);else YieldProcessor();}if(t>due+6*g_vi_period)rt0+=t-due;   /* fell far behind (load): don't race to catch up */
-  g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}
- vt_resched();}
-void rt_det_idle(void){if(g_vt<g_vt_evt)g_vt=g_vt_evt;g_irq=1;}
-void rt_poll(Ctx*c){if(g_det)det_events();if(in_irq||!(c->msr&0x8000u))return;g_irq=0;
- if(dec_armed&&rt_gtb()>=dec_deadline){dec_armed=0;g_dec_fires++;deliver(c,8);}
+/* det mode: rt_poll runs when a hardware source raised g_irq or virtual time reached the next event. Events fire first
+   (det_poll), then the interrupt check runs only when something was raised or the decrementer is due; with interrupts
+   disabled g_irq stays set so every POLL checks again until they are enabled. */
+static void rt_poll_det(Ctx*c){int d=g_irq;g_irq=0;det_poll();d|=g_irq;int dec_due=dec_armed&&det_now()>=dec_deadline;g_irq=0;
+ if(!d&&!dec_due)return;if(in_irq||!(c->msr&0x8000u)){g_irq=1;return;}
+ if(dec_due){dec_armed=0;g_dec_fires++;deliver(c,8);det_resched();}
+ if(hw_pending()){deliver(c,4);g_irq=1;}}
+void rt_poll(Ctx*c){if(g_det){rt_poll_det(c);return;}if(in_irq||!(c->msr&0x8000u))return;g_irq=0;
+ if(dec_armed&&rt_tb()>=dec_deadline){dec_armed=0;g_dec_fires++;deliver(c,8);}
  if(hw_pending()){uint64_t t0=rt_tb();deliver(c,4);uint64_t d=rt_tb()-t0;g_irq_tb+=d;if(d>g_irq_max)g_irq_max=d;}}
 void hw_tick_ms(void);volatile uint64_t g_vi_period=60750000/60;volatile LONG g_vi_req;volatile uint64_t g_vi_tb;volatile uint32_t g_vi_cnt;volatile int g_vi_ext;
 volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){return f==0x80247330u||f==0x80242FB4u||f==0x80247328u||f==0x8024B3FCu||f==0x801F97E0u||f==0x80242F58u||f==0x80247344u||f==0x80242714u||f==0x802426E8u;}
-static DWORD WINAPI timer_thread(LPVOID p){(void)p;timeBeginPeriod(1);uint64_t next=rt_tb(),ms=rt_tb();for(;;){Sleep(1);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;if(!g_det)hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}if(!g_det){g_irq=1;rt_wake();}
- uint64_t t=rt_tb();if(g_det){}else if(g_vi_ext){if(InterlockedExchange(&g_vi_req,0)){g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}next=t+g_vi_period;}else if(t>=next){g_vi_tb=next;g_vi_cnt++;next+=g_vi_period;if(t>next+g_vi_period)next=t;hw_vi_tick();}}}
-void os_init(void){g_det=getenv("TVC_DET")!=0;if(g_det)fprintf(stderr,"[det] deterministic mode\n");th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;CreateThread(0,0,timer_thread,0,0,0);}
+void hr_sleep(double);
+/* 1 ms tick on a high-resolution timer (hrtime.c): keeps its rate when the window is in the background */
+static DWORD WINAPI timer_thread(LPVOID p){(void)p;uint64_t next=rt_tb(),ms=rt_tb();for(;;){hr_sleep(1.0);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}g_irq=1;rt_wake();
+ uint64_t t=rt_tb();if(g_vi_ext){if(InterlockedExchange(&g_vi_req,0)){g_vi_tb=t;g_vi_cnt++;hw_vi_tick();}next=t+g_vi_period;}else if(t>=next){g_vi_tb=next;g_vi_cnt++;next+=g_vi_period;if(t>next+g_vi_period)next=t;hw_vi_tick();}}}
+void os_init(void){th[0].fiber=ConvertThreadToFiber(0);th[0].c=0;nth=1;cur=0;if(g_det){det_resched();return;}CreateThread(0,0,timer_thread,0,0,0);}   /* det: no timer thread, events run on the CPU thread (det.c) */
 void os_set_main_ctx(Ctx*c){th[0].c=c;g_curc=c;}
 /* DSP: no microcode execution; report tasks as booted immediately (audio is replaced natively later). */
 void hle_DSPAddTask(Ctx*c){uint32_t t=c->r[3],cb=ld32(t+0x28);fprintf(stderr,"[dsp] AddTask %08X init_cb=%08X\n",t,cb);
  if(cb){Ctx s=*c;c->r[3]=t;rt_call(c,cb);*c=s;}c->r[3]=t;}
 void os_dump(void){for(int i=0;i<nth;i++){Ctx*c=th[i].c;if(!c)continue;fprintf(stderr,"[os] fiber %d%s sp=%08X lr=%08X stack:",i,i==cur?"*":"",c->r[1],c->lr);
  uint32_t sp=c->r[1];for(int k=0;k<10&&sp>0x80000000u&&sp<0x94000000u;k++){fprintf(stderr," %08X",ld32(sp+4));sp=ld32(sp);}fprintf(stderr,"\n");}}
+/* rollback (state.c) accessors */
+int os_nth(void){return nth;}int os_cur(void){return cur;}void*os_fiber(int i){return th[i].fiber;}Ctx*os_fiber_ctx(int i){return th[i].c;}
+void os_state_blobs(void(*cb)(void*,size_t)){cb(th,sizeof th);cb(&nth,sizeof nth);cb(&cur,sizeof cur);cb(mp,sizeof mp);cb(&nmp,sizeof nmp);cb(in_irq_,sizeof in_irq_);cb(&dec_deadline,sizeof dec_deadline);cb(&dec_armed,sizeof dec_armed);}

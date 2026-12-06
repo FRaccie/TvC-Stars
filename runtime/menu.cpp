@@ -375,7 +375,9 @@ static void nav(int vk) {
     InterlockedExchange(&mDirty, 1);
 }
 // keyboard (window thread). Returns 1 if the key was used by the menu.
+extern "C" int det_nolive(void);
 extern "C" int menu_key(int vk) {
+    if (det_nolive()) return 0;   // reproducible test runs: real keyboard/pads must not open the overlay (it zeroes game input / can quit)
     if (vk == VK_F1) { toggle(); return 1; }
     if (!mOpen) return 0;
     nav(vk); return 1;
@@ -384,6 +386,7 @@ extern "C" int menu_key(int vk) {
 typedef DWORD(WINAPI* XGS)(DWORD, void*);
 static XGS xgs; static bool padSeen;
 static void poll_pad() {
+    if (det_nolive()) return;
     static bool init; if (!init) { init = true; HMODULE m = LoadLibraryA("xinput1_4.dll"); if (!m) m = LoadLibraryA("xinput9_1_0.dll"); if (m) xgs = (XGS)GetProcAddress(m, "XInputGetState"); }
     if (!xgs) return;
     struct { DWORD pk; WORD b; BYTE lt, rt; SHORT lx, ly, rx, ry; } s;

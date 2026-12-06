@@ -44,10 +44,12 @@ static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAd
  typedef LONG(APIENTRY*FO)(OAH*);typedef LONG(APIENTRY*FW)(WVB*);HMODULE m=GetModuleHandleA("gdi32.dll");FO fo=(FO)GetProcAddress(m,"D3DKMTOpenAdapterFromHdc");FW fw=(FW)GetProcAddress(m,"D3DKMTWaitForVerticalBlankEvent");
  if(!fo||!fw)return 0;OAH o;memset(&o,0,sizeof o);o.hDc=GetDC(0);if(fo(&o)!=0)return 0;WVB w={o.hAdapter,0,o.src};
  SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);int n=0;for(;;){if(!vs_k||fw(&w)!=0){g_vi_ext=0;Sleep(5);continue;}g_vi_ext=1;if(++n>=vs_k){n=0;InterlockedExchange(&g_vi_req,1);{static int nv;static uint64_t t0;uint64_t rt_tb(void);uint64_t t=rt_tb();if(!t0)t0=t;if(++nv==240){double sec=(t-t0)/60750000.0;if(sec<3.88||sec>4.12){vs_k=0;g_vi_ext=0;fprintf(stderr,"[pace] vblank clock gives %.1f VI/s: using the internal timer\n",240/sec);return 0;}nv=0;t0=t;}}}}}
-/* waitable high-resolution timer to ~0.7 ms before the target, then spin */
-static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static HANDLE tm;static int init,old;if(!init){init=1;old=getenv("TVC_NEWPACE")==0;if(!old)tm=CreateWaitableTimerExW(0,0,0x2,0x1F0003);}
- uint64_t t=rt_tb();if(old||!tm){while((int64_t)(tgt-t)>2*60750){Sleep(1);t=rt_tb();}}
- else if((int64_t)(tgt-t)>42525){LARGE_INTEGER d;d.QuadPart=-(LONGLONG)(((tgt-t)-42525)*10000000ull/60750000ull);if(SetWaitableTimer(tm,&d,0,0,0,0))WaitForSingleObject(tm,INFINITE);}
+/* TVC_NEWPACE: high-resolution waitable timer + short spin (hrtime.c, the same precise wait the det pacer and the netplay
+   session use); default: Sleep(1) steps, then spin */
+#include "hrtime.h"
+static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static int init,old;if(!init){init=1;old=getenv("TVC_NEWPACE")==0;}
+ uint64_t t=rt_tb();if(!old){if(tgt>t)hr_wait_until(hr_now_ms()+(double)(tgt-t)/60750.0);return;}
+ while((int64_t)(tgt-t)>2*60750){Sleep(1);t=rt_tb();}
  while(rt_tb()<tgt)YieldProcessor();}
 void r_init(void){scale=cfg_scale;if(!getenv("TVC_NOMSCAP")){int mx=scale>=6?2:scale>=4?4:8;if(cfg_msaa>mx){fprintf(stderr,"[r] msaa %d -> %d (scale %d)\n",cfg_msaa,mx,scale);cfg_msaa=mx;}}rb_scale=scale;
  pace_init();if(vs_k&&!getenv("TVC_NOVBL"))CreateThread(0,0,vbl_thread,0,0,0);if(cfg_widescreen)winw=1280,winh=720;
@@ -121,8 +123,18 @@ static void get_state(RDraw*d){RState*s=&d->s;uint32_t z=g_bp[0x40];s->zen=z&1;s
  uint32_t s0=g_bp[0x20],s1=g_bp[0x21];d->sc[1]=(s0&0x7FF)-342;d->sc[0]=((s0>>12)&0x7FF)-342;d->sc[3]=(s1&0x7FF)-342+1;d->sc[2]=((s1>>12)&0x7FF)-342+1;}
 extern uint32_t g_frames;uint64_t g_pt[6];uint64_t rt_tb(void);
 static uint32_t bv,bi;
+/* split det GX (gx.c): r_iconic skips all back-end work (updated at each XFB copy): window minimized, or the render thread is
+   2+ frames behind the CPU (driver/GPU stall) and drops frames to catch up. g_xfb_done counts the XFB copies the render
+   thread has reached (in r_copy, once per copy), g_xfb_fwd the ones the CPU side forwarded. */
+static int r_iconic;static uint32_t g_xfb_done;uint32_t g_render_dropped;
+static int r_skip_now(void){extern volatile uint32_t g_xfb_fwd;int behind=(int)(__atomic_load_n(&g_xfb_fwd,__ATOMIC_ACQUIRE)-g_xfb_done)>=2;
+ if(behind)g_render_dropped++;static int di=-1;if(di<0)di=getenv("TVC_DRAWICONIC")!=0;   /* test aid: keep rendering while minimized */
+ return (IsIconic(hwnd)&&!di)||behind;}
+/* rollback resim frames (det.c g_resim): with split GX the CPU side forwards nothing, so the renderer never sees them; with
+   fully synchronous GX (TVC_DETSYNCGX) the front end drops their draws here and only re-stamps EFB copies (efb_stamp_only) */
+extern int g_resim,g_gx_split;
 void r_flush(void);
-void r_draw(int prim,int f,uint32_t cnt,const uint8_t*p){extern uint32_t g_ndraw;g_ndraw++;if(!rb||!cnt)return;uint64_t T0=rt_tb();decode(f,cnt,p,bv);g_pt[0]+=rt_tb()-T0;
+void r_draw(int prim,int f,uint32_t cnt,const uint8_t*p){extern uint32_t g_ndraw;g_ndraw++;if((g_resim&&!g_gx_split)||r_iconic)return;if(!rb||!cnt)return;uint64_t T0=rt_tb();decode(f,cnt,p,bv);g_pt[0]+=rt_tb()-T0;
  uint32_t n=bi,o=bv;if(icap<bi+cnt*6){icap=(bi+cnt*6)*2+64;ib=realloc(ib,icap*4);}
  switch(prim){case 0x80:case 0x88:for(uint32_t i=0;i+3<cnt;i+=4){ib[n++]=o+i;ib[n++]=o+i+1;ib[n++]=o+i+2;ib[n++]=o+i;ib[n++]=o+i+2;ib[n++]=o+i+3;}break;
  case 0x90:for(uint32_t i=0;i+2<cnt;i+=3){ib[n++]=o+i;ib[n++]=o+i+1;ib[n++]=o+i+2;}break;
@@ -166,7 +178,7 @@ static void f11_log(const RDraw*d,const UB*u){extern volatile int g_autolog;if(g
  for(int r=0;r<4;r++)fprintf(lf," creg%d %d %d %d %d kreg %d %d %d %d\n",r,u->creg[r][0],u->creg[r][1],u->creg[r][2],u->creg[r][3],u->kreg[r][0],u->kreg[r][1],u->kreg[r][2],u->kreg[r][3]);fflush(lf);}
 
 uint32_t g_nfl,g_nubo,g_nvtx;
-void r_flush(void){if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;uint64_t T1=rt_tb();
+void r_flush(void){if(g_resim&&!g_gx_split)return;if(r_iconic){bv=bi=0;return;}if(!bi){bv=0;return;}uint32_t cnt=bv,n=bi;g_nvtx+=n;bv=bi=0;uint64_t T1=rt_tb();
  static RDraw d;static UB u;memset(&d,0,sizeof d);
  {uint32_t ac=g_bp[0xF3];int at=!(((ac>>16)&7)==7&&((ac>>19)&7)==7);static int nz=-1;if(nz<0)nz=getenv("TVC_NOEARLYZ")!=0;int ez=!nz&&((g_bp[0x43]>>6)&1)&&at;d.s.early=(uint8_t)ez;d.spec=spec_pick(ez);}
  get_state(&d);uint64_t T2=rt_tb();g_pt[1]+=T2-T1;
@@ -215,7 +227,16 @@ static void efb_to_tex(void){g_ncopy++;uint32_t s=g_bp[0x49],d=g_bp[0x4A],dst=(g
  EC*e=0;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){e=&ec[i];break;}if(!e)e=&ec[ec_n++&255];
  uint32_t v=g_bp[0x52];int tf=(int)(((v>>4)&7)|((v>>3)&1)<<3),pf=(int)(g_bp[0x43]&7),intens=(v>>15)&1,noalpha=(pf!=1)||tf==4;
  int mode=(tf==0||tf==1||tf==8)?1:(tf==2||tf==3)?2:tf==7?3:tf==9?4:tf==10?5:tf==11?6:tf==12?7:0;
- e->tex=rb->efb_copy(e->tex,x,y,w,h,mode,intens,noalpha);e->addr=dst;e->stamp=++ec_stamp;st32(dst|0x80000000u,e->stamp);}
+ e->tex=rb->efb_copy(e->tex,x,y,w,h,mode,intens,noalpha);e->addr=dst;
+ {extern volatile int g_det;extern uint32_t g_split_stamp;uint32_t det_efb_stamp(void);
+  if(g_gx_split){e->stamp=g_split_stamp;return;}   /* split det GX: the CPU side computed the stamp and wrote it to guest RAM (gx.c scopy) */
+  e->stamp=g_det?det_efb_stamp():++ec_stamp;}st32(dst|0x80000000u,e->stamp);}
+/* split det GX, copy in a resim frame (gx.c op 03): the CPU side already wrote the stamp to guest RAM; keep the cached texture
+   of the same destination valid (its content is from an earlier frame) */
+void efb_restamp(uint32_t dst,uint32_t st){for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){ec[i].stamp=st;break;}}
+/* synchronous det GX, copy in a resim frame: no back-end work; write the guest-visible stamp exactly like efb_to_tex */
+static void efb_stamp_only(void){uint32_t dst=(g_bp[0x4B]&0xFFFFFF)<<5,st;{extern volatile int g_det;uint32_t det_efb_stamp(void);st=g_det?det_efb_stamp():++ec_stamp;}
+ for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){ec[i].stamp=st;break;}st32(dst|0x80000000u,st);}
 static void shot(int f12,int fr){int W=winw,H=winh;if(W<=0||H<=0)return;uint8_t*px=malloc((size_t)W*H*3);if(!rb->readback(W,H,px)){free(px);return;}char nm[96];
  if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("capturas",0);snprintf(nm,96,"capturas\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);
  FILE*f=fopen(nm,"wb");if(f){uint32_t rs=(W*3+3)&~3u,sz=54+rs*H;uint8_t hd[54]={'B','M'};memcpy(hd+2,&sz,4);hd[10]=54;hd[14]=40;memcpy(hd+18,&W,4);memcpy(hd+22,&H,4);hd[26]=1;hd[28]=24;
@@ -232,7 +253,15 @@ static void prof(void){static int pf=-1;if(pf<0)pf=getenv("TVC_PROF")!=0;if(!pf)
   double gly=(g_gly_tb-lg_)/60750.0,spc=(g_spc_tb-ls_)/60750.0,txt=(g_tex_tb-lt_)/60750.0;lg_=g_gly_tb;ls_=g_spc_tb;lt_=g_tex_tb;
   if(dv>1)fprintf(stderr,"[miss] tex %.1f glyph %.1f spec %.1f cpubusy %u/%ums vis=%u gxreal %.1fms texnew %u (%ukpx) draws %u irq %.1f ax %.1f disc %.1f\n",txt,gly,spc,bs,as,dv,busy,g_texnew,g_texpx/1000,g_ndraw,(g_irq_tb-li)/60750.0,(g_ax_tb-la)/60750.0,(g_di_tb-ld2)/60750.0);
   li=g_irq_tb;la=g_ax_tb;ld2=g_di_tb;ls=g_swap_tb;g_ndraw=0;}lt=t;lb=g_gxb;g_texnew=g_texpx=g_ncopy=0;}
-void r_copy(uint32_t v){if(!rb)return;r_flush();
+static int swap_pending;   /* split det GX: present done, swap deferred to r_swap_deferred */
+static void ps_ev(int kind,double sw);static int r_shown;   /* presents since the last title update */
+void r_copy(uint32_t v){if((v&0x4000)&&g_gx_split)g_xfb_done++;
+ if(r_iconic){   /* split det GX, minimized/behind: no back-end work at all */
+  if(!(v&0x4000)){extern uint32_t g_split_stamp;efb_restamp((g_bp[0x4B]&0xFFFFFF)<<5,g_split_stamp);}
+  else{ps_ev(IsIconic(hwnd)?3:1,0);r_iconic=r_skip_now();MSG m;while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}}
+  return;}
+ if(g_resim&&!g_gx_split){if(!(v&0x4000))efb_stamp_only();return;}
+ if(!rb)return;r_flush();
  if(!(v&0x4000))efb_to_tex();
  if(v&0x4000){uint32_t s=g_bp[0x49],d=g_bp[0x4A];int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
   present(x,y,w,h);
@@ -240,13 +269,49 @@ void r_copy(uint32_t v){if(!rb)return;r_flush();
    {extern volatile int g_autolog;if(g_autolog>0){int k=g_autolog++;if(k%20==10&&k<=130){g_f11=1;f12=1;static FILE*lf;if(!lf)lf=fopen("f11.txt","a");if(lf){fprintf(lf,"=== FRAME k=%d\n",k);fflush(lf);}}}}
    if(e||f12){int want=e?atoi(e):1;if(want<1)want=1;if(f12||fr%want==0)shot(f12,fr);}}
   {uint64_t tp0=rt_tb();
-   {static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;if(!(g_vi_ext&&np)){extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per)pace_wait(tgt);}}
+   {static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;extern volatile int g_det;if(!(g_vi_ext&&np)&&!g_det){   /* det: det.c pace() is the 60 Hz cadence (g_vi_tb is virtual time there) */extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per)pace_wait(tgt);}}
    prof();g_swap_tb+=rt_tb()-tp0;}
-  {uint64_t t0=rt_tb();rb->swap();g_swap_tb+=rt_tb()-t0;}
+  if(g_gx_split)swap_pending++;else{uint64_t t0=rt_tb();rb->swap();g_swap_tb+=rt_tb()-t0;}
   {static int pc=-1;if(pc<0)pc=getenv("TVC_PACE")!=0;if(pc){static uint64_t lt,h[8];static int n;uint64_t t=rt_tb();if(lt){double ms=(t-lt)/60750.0;int b=ms<12?0:ms<15?1:ms<16?2:ms<17.5?3:ms<20?4:ms<30?5:ms<40?6:7;h[b]++;}lt=t;if(++n%600==0){fprintf(stderr,"[pace] <12:%llu <15:%llu <16:%llu <17.5:%llu <20:%llu <30:%llu <40:%llu more:%llu\n",h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]);memset(h,0,sizeof h);}}}
-  {static DWORD lt;static int fc;fc++;DWORD now=GetTickCount();if(now-lt>=1000){char tt[96];snprintf(tt,96,"TvC - %d fps",fc*1000/(int)(now-lt?now-lt:1));SetWindowTextA(hwnd,tt);
+  {static DWORD lt;static int fc;if(g_gx_split){fc+=r_shown;r_shown=0;}else fc++;   /* title: frames actually presented */DWORD now=GetTickCount();if(now-lt>=1000){char tt[96];snprintf(tt,96,"TvC - %d fps",fc*1000/(int)(now-lt?now-lt:1));SetWindowTextA(hwnd,tt);
    if(getenv("TVC_FPS")){extern volatile uint32_t g_vi_cnt;static uint32_t lv;extern uint64_t g_si_max,g_si_tot;fprintf(stderr,"[fps] %d vi %u si %.2fms max %.2fms\n",fc,g_vi_cnt-lv,g_si_tot/60750.0,g_si_max/60750.0);g_si_max=0;g_si_tot=0;lv=g_vi_cnt;}fc=0;lt=now;}}
   MSG m;while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}
   /* menu open: the game waits (CPU blocks on the GX fifo); keep redrawing the last frame + menu */
   while(menu_open()){present(x,y,w,h);rb->swap();while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}Sleep(cfg_vsync?1:15);}}
  if(v&0x800){uint32_t ar=g_bp[0x4F],gb=g_bp[0x50];rb->clear((ar&255)|((gb>>8)&255)<<8|(gb&255)<<16,(ar>>8)&255,(g_bp[0x51]&0xFFFFFF)/16777215.f);}}
+/* split det GX: the swap of an XFB copy is deferred until gx_thread has published its read position (gx.c), so the CPU
+   thread's draw-done wait never includes the swap. Presenting is cosmetic and must not hold the game: a minimized window is
+   not presented (and not rendered, r_iconic); all other rendered frames are presented. When the GPU is shared (a second
+   game window, other GPU clients) the swap blocks while the GPU is behind, which throttles the render thread to what the
+   GPU can show, and r_skip_now drops the frames it can no longer catch up on before any back-end work is spent on them.
+   No time-based back-off: spacing presents by "time since the previous present" fed back on itself and settled at 3-5
+   presents/s (two visible windows on the test PC: 12.6 presents/s with it, ~43 without). */
+static double swap_prev;uint32_t g_swaps_skipped;
+/* present-rate stats (TVC_FTSTAT=1: "present" lines in ftstat.txt, written here every 600 XFB frames): what the window
+   really shows, as opposed to the game frame rate. frames = XFB copies reached by the renderer, shown = presents (each a
+   distinct frame), dropped = not shown because the renderer was 2+ frames behind (r_skip_now) or two copies arrived in one
+   parsed chunk, iconic = minimized; interval = end of one swap to the end of the next, swap = time the swap blocked.
+   win = last 600 frames, all = whole run, fight = scene mode 2 frames only. */
+typedef struct{uint32_t h[2001];uint64_t n,ni,frames,drop,icon;double max,swsum,swmax,t0,t1;}PsWin;static PsWin psw[3];static double ps_last;
+FILE*det_ftstat_file(void);
+static int ps_pct(const PsWin*w,int p){uint64_t a=0;for(int i=0;i<=2000;i++){a+=w->h[i];if(a*100>=w->ni*(uint64_t)p)return i;}return 2000;}
+static void ps_line(FILE*f,const char*tag,const PsWin*w){if(!w->frames)return;double sec=(w->t1-w->t0)/1000.0;
+ fprintf(f,"present %s frames=%llu shown=%llu (%.1f/s, %.1f%%) dropped %llu iconic %llu | interval p50 %.1f p95 %.1f p99 %.1f max %.1f ms | swap avg %.2f max %.1f ms\n",
+  tag,(unsigned long long)w->frames,(unsigned long long)w->n,sec>0?w->n/sec:0.0,100.0*w->n/w->frames,(unsigned long long)w->drop,(unsigned long long)w->icon,
+  ps_pct(w,50)/10.0,ps_pct(w,95)/10.0,ps_pct(w,99)/10.0,w->max,w->n?w->swsum/w->n:0.0,w->swmax);}
+/* kind 0 shown (sw = swap ms), 1 dropped, 3 iconic */
+static void ps_ev(int kind,double sw){static int on=-1;if(on<0)on=getenv("TVC_FTSTAT")!=0;if(!on)return;
+ double t=rt_tb()/60750.0,iv=-1;if(kind==0){if(ps_last>0)iv=t-ps_last;ps_last=t;}
+ for(int k=0;k<3;k++){if(k==2&&ld32(0x80478594u)!=2)break;PsWin*w=&psw[k];if(!w->frames)w->t0=t;w->t1=t;w->frames++;
+  if(kind==1)w->drop++;else if(kind==3)w->icon++;
+  else{w->n++;w->swsum+=sw;if(sw>w->swmax)w->swmax=sw;if(iv>=0){int b=(int)(iv*10);if(b>2000)b=2000;w->h[b]++;w->ni++;if(iv>w->max)w->max=iv;}}}
+ if(psw[0].frames>=600){FILE*f=det_ftstat_file();if(f){fprintf(f,"present renderer %s\n",rb?rb->name:"-");ps_line(f,"win",&psw[0]);ps_line(f,"all",&psw[1]);ps_line(f,"fight",&psw[2]);fflush(f);}memset(&psw[0],0,sizeof psw[0]);}}
+void r_swap_deferred(void){if(!swap_pending)return;for(;swap_pending>1;swap_pending--)ps_ev(1,0);swap_pending=0;   /* several XFB copies in one parsed chunk: the last one is shown */
+ {extern uint64_t g_gxb,g_tex_tb,g_gly_tb;static uint64_t lb,ls,lt,lg,lw;static uint32_t ltn,lsn;static int nl;uint64_t w=rt_tb();   /* diagnostics: heavy render frames */
+  double busy=(g_gxb-lb)/60750.0;if(lw&&busy>25&&nl<60){nl++;fprintf(stderr,"[rframe] render busy %.1f ms over %.1f ms: shader compile %.1f (%u new), texture %.1f (%u new), glyph %.1f\n",busy,(w-lw)/60750.0,(g_spc_tb-ls)/60750.0,sp_n-lsn,(g_tex_tb-lt)/60750.0,g_texnew-ltn,(g_gly_tb-lg)/60750.0);}
+  lb=g_gxb;ls=g_spc_tb;lt=g_tex_tb;lg=g_gly_tb;lw=w;ltn=g_texnew;lsn=(uint32_t)sp_n;}
+ uint32_t dr0=g_render_dropped;if((r_iconic=r_skip_now())){ps_ev(g_render_dropped!=dr0?1:3,0);g_swaps_skipped++;return;}
+ uint64_t t0=rt_tb();rb->swap();uint64_t t1=rt_tb();g_swap_tb+=t1-t0;
+ double d=(t1-t0)/60750.0,per=t1/60750.0-swap_prev;swap_prev=t0/60750.0;ps_ev(0,d);r_shown++;{static int nl;if(d>12&&nl<80){nl++;fprintf(stderr,"[swap] %.1f ms (since previous present %.1f ms)\n",d,per);}}}
+/* rollback (state.c): the EFB-copy stamp counter is written into guest RAM (st32 in efb_to_tex), so it is guest-visible state */
+void render_state_blobs(void(*cb)(void*,size_t)){cb(&ec_stamp,sizeof ec_stamp);}

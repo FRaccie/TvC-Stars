@@ -27,7 +27,7 @@ void ios_init(const char*root){snprintf(g_root,sizeof g_root,"%s",root);char p[1
   for(int i=0;i<4;i++){char hp[1024];snprintf(hp,1024,"%s/../%s%s",root,g_nand,dirs[i]);for(char*q=hp+3;;q++){if(*q=='/'||*q=='\\'||!*q){char c=*q;*q=0;CreateDirectoryA(hp,0);*q=c;if(!c)break;}}}}
  {void cfg_write_sysconf(const char*);char sp[1024];snprintf(sp,1024,"%s/../%s/shared2/sys/SYSCONF",root,g_nand);cfg_write_sysconf(sp);}}
 static FILE*cf;static int cfi=-1;
-uint64_t g_di_tb;uint64_t rt_tb(void);static void disc_read_(uint64_t off,uint32_t len,uint32_t dst);static void disc_read(uint64_t off,uint32_t len,uint32_t dst){uint64_t t0=rt_tb();disc_read_(off,len,dst);g_di_tb+=rt_tb()-t0;}static void disc_read_(uint64_t off,uint32_t len,uint32_t dst){memset(MP(dst),0,len);
+uint64_t g_di_tb;uint64_t rt_tb(void);static void disc_read_(uint64_t off,uint32_t len,uint32_t dst);static void disc_read(uint64_t off,uint32_t len,uint32_t dst){uint64_t t0=rt_tb();disc_read_(off,len,dst);g_di_tb+=rt_tb()-t0;}static void disc_read_(uint64_t off,uint32_t len,uint32_t dst){dirty_range(dst,len);memset(MP(dst),0,len);
  for(int i=0;i<nvf;i++){uint64_t a=vf[i].off,b=a+vf[i].size;if(b<=off||a>=off+len)continue;
   uint64_t s=off>a?off:a,e=(off+len)<b?(off+len):b;if(cfi!=i){if(cf)fclose(cf);cf=fopen(vf[i].path,"rb");cfi=i;if(getenv("TVC_FILES"))fprintf(stderr,"[file] %s\n",vf[i].path+strlen(vf[i].path)-40>vf[i].path?vf[i].path+strlen(vf[i].path)-40:vf[i].path);}
   {void vid_read(const char*,uint64_t);vid_read(vf[i].path,s-a);}if(!cf){fprintf(stderr,"[di] missing %s\n",vf[i].path);continue;}_fseeki64(cf,(int64_t)(s-a),SEEK_SET);fread(MP(dst+(uint32_t)(s-off)),1,(size_t)(e-s),cf);}}
@@ -58,7 +58,7 @@ static int es_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){(void)
  uint32_t o=nio?V(ld32(vec+8*nin)):0;
  switch(cmd){
  case 0x20:if(o){st32(o,0x00010000);st32(o+4,0x53544B50);}return 0;             /* GetTitleID */
- case 0x1D:if(o)strcpy((char*)MP(o),"/title/00010000/53544b50/data");return 0;  /* GetDataDir */
+ case 0x1D:if(o){dirty_range(o,64);}if(o)strcpy((char*)MP(o),"/title/00010000/53544b50/data");return 0;  /* GetDataDir */
  }
  fprintf(stderr,"[es] ioctlv %02X in=%u io=%u\n",cmd,nin,nio);return 0;}
 #include <windows.h>
@@ -71,7 +71,7 @@ static int fs_ioctl(uint32_t cmd,uint32_t in,uint32_t out){char hp[1024];
   if(cmd==0x03)return CreateDirectoryA(hp,0)?0:-106;FILE*f=fopen(hp,"wb");if(!f)return -106;fclose(f);return 0;}
  case 0x05:return 0;                                                                       /* SetAttr */
  case 0x06:{const char*p=(const char*)MP(V(in));hpath(hp,p);DWORD a=GetFileAttributesA(hp);if(a==INVALID_FILE_ATTRIBUTES)return -106;
-  if(out){uint8_t*o=MP(V(out));memset(o,0,0x4C);o[2]=0x10;o[3]=0x00;memcpy(o+6,p,strlen(p)<63?strlen(p):63);o[0x46]=3;o[0x47]=3;o[0x48]=1;}return 0;}
+  if(out){DIRTYN(V(out),0x4C);uint8_t*o=MP(V(out));memset(o,0,0x4C);o[2]=0x10;o[3]=0x00;memcpy(o+6,p,strlen(p)<63?strlen(p):63);o[0x46]=3;o[0x47]=3;o[0x48]=1;}return 0;}
  case 0x07:{hpath(hp,(const char*)MP(V(in)));fprintf(stderr,"[fs] delete %s\n",(const char*)MP(V(in)));if(RemoveDirectoryA(hp)||DeleteFileA(hp))return 0;return -106;}
  case 0x08:{char h2[1024];hpath(hp,(const char*)MP(V(in)));hpath(h2,(const char*)MP(V(in)+64));DeleteFileA(h2);return MoveFileA(hp,h2)?0:-106;}
  }
@@ -81,18 +81,20 @@ static int fs_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){char h
  if(cmd==0x04){hpath(hp,(const char*)MP(v0));strcat(hp,"/*");WIN32_FIND_DATAA fd;HANDLE h=FindFirstFileA(hp,&fd);uint32_t n=0,max=nin>1?ld32(V(ld32(vec+8))):0;
   uint32_t names=nin>1?V(ld32(vec+8*nin)):0,cnt=V(ld32(vec+8*(nin+nio-1)));char*o=names?(char*)MP(names):0;
   if(h==INVALID_HANDLE_VALUE)return -106;
-  do{if(!strcmp(fd.cFileName,".")||!strcmp(fd.cFileName,".."))continue;if(o&&n<max){size_t l=strlen(fd.cFileName);memcpy(o,fd.cFileName,l+1);o+=l+1;}n++;}while(FindNextFileA(h,&fd));
+  do{if(!strcmp(fd.cFileName,".")||!strcmp(fd.cFileName,".."))continue;if(o&&n<max){size_t l=strlen(fd.cFileName);dirty_range(names+(uint32_t)(o-(char*)MP(names)),(uint32_t)l+1);memcpy(o,fd.cFileName,l+1);o+=l+1;}n++;}while(FindNextFileA(h,&fd));
   FindClose(h);st32(cnt,o?(n<max?n:max):n);return 0;}
  if(getenv("TVC_FSLOG"))fprintf(stderr,"[fs] ioctlv %X\n",cmd);
  if(cmd==0x0C){if(nio>=2){st32(V(ld32(vec+8*nin)),16);st32(V(ld32(vec+8*nin+8)),4);}return 0;}
  fprintf(stderr,"[fs] ioctlv %X\n",cmd);return 0;}
+uint32_t g_ios_nreq,g_ios_ndisc,g_ios_nnand;const char*ios_last_file(void){return cfi>=0&&cfi<nvf?vf[cfi].path:"";}   /* request counters (synctest reports disc/NAND traffic inside rollback windows) */
 int ios_request(uint32_t r){
+ g_ios_nreq++;{uint32_t c0=ld32(r),f0=ld32(r+8);if(c0==6&&f0<32&&fds[f0].type==D_DI&&(ld32(r+12)==0x71||ld32(r+12)==0x8D))g_ios_ndisc++;if(c0>=1&&c0<=5&&(c0==1||(f0<32&&fds[f0].type==D_FILE)))g_ios_nnand++;}
  uint32_t cmd=ld32(r),fd=ld32(r+8),a0=ld32(r+12),a1=ld32(r+16),a2=ld32(r+20),a3=ld32(r+24),a4=ld32(r+28);int res=0;
  Fd*F=(fd<32)?&fds[fd]:0;
  switch(cmd){
  case 1:res=dev_open((const char*)MP(V(a0)),a1);fprintf(stderr,"[ios] open %s -> %d\n",(const char*)MP(V(a0)),res);{extern volatile int g_save_seen;if(strstr((const char*)MP(V(a0)),"backup.bin"))g_save_seen=1;}break;
  case 2:if(F){if(F->f)fclose(F->f);memset(F,0,sizeof*F);}break;
- case 3:if(F&&F->f)res=(int)fread(MP(V(a0)),1,a1,F->f);else res=-4;break;
+ case 3:if(F&&F->f){dirty_range(V(a0),a1);res=(int)fread(MP(V(a0)),1,a1,F->f);}else res=-4;break;
  case 4:if(F&&F->f)res=(int)fwrite(MP(V(a0)),1,a1,F->f);else res=-4;break;
  case 5:if(F&&F->f){fseek(F->f,(int32_t)a0,a1);res=(int)ftell(F->f);}else res=-4;break;
  case 6:

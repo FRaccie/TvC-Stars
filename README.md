@@ -65,6 +65,19 @@ git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Cross third_party/SPIR
 ```
 El instalador se genera con `tools/pack_installer.sh <carpeta herramientas> <salida.exe>`.
 
+### Compilación optimizada (opcional, PGO)
+
+`pgo/tvc.profdata` es un perfil de ejecución (contadores por función, sin datos del juego) recogido en un combate
+Versus y en los menús. Con él clang optimiza las rutas calientes (~15 % menos CPU por fotograma):
+```
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DTVC_PGO=pgo/tvc.profdata -DTVC_LTO=thin
+cmake --build build
+```
+El perfil corresponde al código que genera esta versión de `tools/emit.py`; si cambia el generador hay que volver a
+recogerlo: compila con `-DTVC_PGO=gen`, juega un combate con `TVC_DET=1 TVC_DETFAST=1 TVC_QUICKVS=ryu,chu,cas,mor,1
+TVC_PERFSTAT=2000` (y una ruta por los menús), y une los `*.profraw` con
+`llvm-profdata merge -o pgo/tvc.profdata *.profraw`. Para el juego en red, ambos jugadores deben usar el mismo `.exe`.
+
 ## Controles
 
 | Acción | PlayStation | Xbox | Switch Pro | Teclado J1 |

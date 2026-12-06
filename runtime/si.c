@@ -50,13 +50,15 @@ static DWORD WINAPI joy_scan(LPVOID p){(void)p;SetThreadPriority(GetCurrentThrea
  for(UINT i=0;i<nd&&i<16&&n<2;i++){JOYCAPSA c;JOYINFO ji;if(joyGetDevCapsA(i,&c,sizeof c)||joyGetPos(i,&ji))continue;if(c.wMid!=0x054C&&c.wMid!=0x057E)continue;x[n]=(int)i;v[n]=c.wMid;n++;}
  for(int k=0;k<2;k++){ajv[k]=v[k];ajx[k]=x[k];}Sleep(2000);}}
 static int auto_joy(int ch){static int st;if(!st){st=1;CreateThread(0,0,joy_scan,0,0,0);}return ajx[ch];}
-static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);int px=ch<2?padix[ch]:-1;int xok=0;
+#include "det.h"
+static void pad_live(int ch,uint32_t*h,uint32_t*l){
+ XS s;memset(&s,0,sizeof s);int px=(ch<2&&!det_nolive())?padix[ch]:-1;int xok=0;
  /* XInput: a missing pad costs ~0.2 ms per query, so retry disconnected slots once a second */
  {static int miss[4];if(xget&&px>=0&&px<4){if(miss[px]>0)miss[px]--;else{if(xget((DWORD)px,&s)==0)xok=1;else{memset(&s,0,sizeof s);miss[px]=60;}}}}
  XG g=s.g;uint32_t k=0;
  if(ch<2){uint32_t xb=g.b|(g.lt>30?XLT:0)|(g.rt>30?XRT:0);for(int i=0;i<13;i++)if(pb[ch][i]&&(xb&(uint32_t)pb[ch][i]))k|=1u<<i;
-  int r_focused(void);if(r_focused())for(int i=0;i<13;i++)if(kb[ch][i]&&(GetAsyncKeyState(kb[ch][i])&0x8000))k|=1u<<i;
-  jb_def();int jx_=joyix[ch];if(jx_<0&&!xok)jx_=auto_joy(ch);if(jx_>=0){JOYINFOEX j;memset(&j,0,sizeof j);j.dwSize=sizeof j;j.dwFlags=JOY_RETURNALL;if(joyGetPosEx(JOYSTICKID1+jx_,&j)==JOYERR_NOERROR){
+  int r_focused(void);if(!det_nolive()&&r_focused())for(int i=0;i<13;i++)if(kb[ch][i]&&(GetAsyncKeyState(kb[ch][i])&0x8000))k|=1u<<i;
+  jb_def();int jx_=det_nolive()?-1:joyix[ch];if(jx_<0&&!xok&&!det_nolive())jx_=auto_joy(ch);if(jx_>=0){JOYINFOEX j;memset(&j,0,sizeof j);j.dwSize=sizeof j;j.dwFlags=JOY_RETURNALL;if(joyGetPosEx(JOYSTICKID1+jx_,&j)==JOYERR_NOERROR){
    uint64_t pv=0;if(j.dwPOV!=0xFFFF){unsigned a=j.dwPOV;if(a>=31500||a<=4500)pv|=1;if(a>=13500&&a<=22500)pv|=2;if(a>=22500&&a<=31500)pv|=4;if(a>=4500&&a<=13500)pv|=8;}
    uint64_t st=(uint64_t)j.dwButtons|(pv<<32);{const uint64_t*mb=jb[ch];uint64_t nb[13];if(joyix[ch]<0&&ajv[ch]==0x057E){memcpy(nb,jb[ch],sizeof nb);nb[8]=1u<<1;nb[9]=1u<<0;nb[10]=1u<<3;nb[11]=1u<<2;mb=nb;}for(int i=0;i<13;i++)if(mb[i]&&(st&mb[i]))k|=1u<<i;}
    int jx=(int)j.dwXpos-32768,jy=32767-(int)j.dwYpos;if(abs(jx)>6000)g.lx=(SHORT)(jx>32767?32767:jx);if(abs(jy)>6000)g.ly=(SHORT)(jy>32767?32767:jy<-32768?-32768:jy);}}
@@ -72,6 +74,13 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);i
  {int menu_open(void);if(menu_open()){k=0;memset(&g,0,sizeof g);}}
  *h=(k<<16)|0x00800000u|((uint32_t)s8(g.lx)<<8)|s8(g.ly);
  *l=((uint32_t)s8(g.rx)<<24)|((uint32_t)s8(g.ry)<<16)|((uint32_t)g.lt<<8)|g.rt;}
+int np_pad(int ch,uint32_t*h,uint32_t*l);
+static void pad_state(int ch,uint32_t*h,uint32_t*l){if(det_get_input(ch,h,l))return;   /* netplay/test override */
+ if(np_pad(ch,h,l))return;                                                             /* netplay: no live input outside the session */
+ pad_live(ch,h,l);}
+/* netplay: the local player's pad (p1 bindings) without feeding it to the game */
+void si_local_pad(uint32_t*h,uint32_t*l){static int p=-1;if(p<0){const char*e=getenv("TVC_NET_LOCALPAD");p=(e&&*e=='1')?1:0;}   /* netplay local input: P1 controls (0) or P2 controls (1, for two instances on one PC) */
+ pad_live(p,h,l);}
 static uint8_t bget(int i){return (uint8_t)(buf[i>>2]>>(24-8*(i&3)));}
 static void bset(int i,uint8_t v){int s=24-8*(i&3);buf[i>>2]=(buf[i>>2]&~(0xFFu<<s))|((uint32_t)v<<s);}
 static void transfer(void){int ch=(csr>>1)&3,inl_=(csr>>8)&0x7F;if(!inl_)inl_=128;uint8_t cmd=bget(0);
@@ -100,15 +109,15 @@ static int hid_vendor(void){UINT n=0;if(GetRawInputDeviceList(0,&n,sizeof(RAWINP
   if(GetRawInputDeviceInfoA(l[i].hDevice,RIDI_DEVICEINFO,&d,&sz)!=(UINT)-1&&d.hid.usUsagePage==1&&(d.hid.usUsage==4||d.hid.usUsage==5)){if(d.hid.dwVendorId==0x054C)r=1;else if(d.hid.dwVendorId==0x057E)r=2;}}
  free(l);return r;}
 int si_pad_kind(void){static int k=-1;if(k<0){k=cfg_padicons>=0?cfg_padicons:hid_vendor();fprintf(stderr,"[pad] icons %s\n",k==1?"PlayStation":k==2?"Nintendo":"Xbox");}return k;}
-void si_init(void){HMODULE m=LoadLibraryA("xinput1_4.dll");if(!m)m=LoadLibraryA("xinput9_1_0.dll");if(m)xget=(void*)GetProcAddress(m,"XInputGetState");}
+void si_init(void){{void np_init(void);np_init();}HMODULE m=LoadLibraryA("xinput1_4.dll");if(!m)m=LoadLibraryA("xinput9_1_0.dll");if(m)xget=(void*)GetProcAddress(m,"XInputGetState");}
 static uint32_t si_r_(uint32_t r);uint32_t si_r(uint32_t r){AcquireSRWLockExclusive(&sil);uint32_t v=si_r_(r);ReleaseSRWLockExclusive(&sil);return v;}
 static uint32_t si_r_(uint32_t r){r&=0xFF;
  if(r<0x30){int ch=r/12,o=r%12;if(o==0)return out[ch];
   if(o==4&&ch==0){extern volatile uint32_t g_gframe;g_gframe++;
-   /* netplay groundwork: TVC_DET feeds scripted input per game pad read (not per VI); TVC_HASH=n prints a MEM1 hash every n reads */
-   static int det=-1,hn=-1;if(det<0){det=getenv("TVC_DET")!=0;const char*e=getenv("TVC_HASH");hn=e?atoi(e):0;}
-   {extern int g_net;if(g_net){uint32_t h,l;pad_state(0,&h,&l);uint64_t a,b;void net_frame(uint32_t,uint64_t,uint64_t*,uint64_t*);net_frame(g_gframe,(uint64_t)h<<32|l,&a,&b);inh[0]=(uint32_t)(a>>32);inl[0]=(uint32_t)a;inh[1]=(uint32_t)(b>>32);inl[1]=(uint32_t)b;}
-   else if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}}
+   /* online play (net.c): input exchange at the game's read of pad 0. In det mode otherwise the pads are latched at the virtual VI (si_vi_tick, det.c events)
+      like on hardware, with det.c's per-VI script / netplay override (det_get_input). TVC_HASH=n prints a MEM1 hash every n reads */
+   static int hn=-1;if(hn<0){const char*e=getenv("TVC_HASH");hn=e?atoi(e):0;}
+   {extern int g_net;if(g_net){uint32_t h,l;pad_state(0,&h,&l);uint64_t a,b;void net_frame(uint32_t,uint64_t,uint64_t*,uint64_t*);net_frame(g_gframe,(uint64_t)h<<32|l,&a,&b);inh[0]=(uint32_t)(a>>32);inl[0]=(uint32_t)a;inh[1]=(uint32_t)(b>>32);inl[1]=(uint32_t)b;}}
    {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}if(da>0&&(int)g_gframe==da){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
    if(hn&&g_gframe%hn==0){const uint64_t*p=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=p[i];h*=1099511628211ull;}fprintf(stderr,"[hash] f=%u %016llx\n",g_gframe,(unsigned long long)h);}}
   if(o==4){sr&=~(0x20u<<(8*(3-ch)));if(!(sr&0x20202020u))csr&=~(1u<<28);return inh[ch];}return inl[ch];}
@@ -122,3 +131,5 @@ static void si_w_(uint32_t r,uint32_t v){r&=0xFF;
   if(v&1){csr&=~(1u<<29);transfer();csr|=1u<<31;si_irq();}return;}
  if(r==0x38){sr&=~(v&0x0F0F0F0Fu);return;}
  if(r>=0x80)buf[(r-0x80)>>2]=v;}
+/* rollback (state.c) */
+void si_state_blobs(void(*cb)(void*,size_t)){cb(out,sizeof out);cb(inh,sizeof inh);cb(inl,sizeof inl);cb(&poll_,4);cb(&csr,4);cb(&sr,4);cb(buf,sizeof buf);}
