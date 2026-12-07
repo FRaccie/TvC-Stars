@@ -189,5 +189,6 @@ static void gl_present(int x,int y,int w,int h,int winw,int winh,int dx,int dy,i
   float rect[4]={0,1,1,-1},prm[4]={0};post_draw(menu_p,menu_tex,rect,prm);glDisable(GL_BLEND);}
  glBindVertexArray(vao);{static int n;GLenum e=glGetError();if(e&&n<5){n++;fprintf(stderr,"[gl] present err %X\n",e);}}}
 static void gl_swap(void){SwapBuffers(hdc);}
+static void gl_kick(void){glFlush();}
 static int gl_readback(int W,int H,uint8_t*bgr){bfb(0);glBindFramebuffer(0x8CA8,0);glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,W,H,0x80E0,GL_UNSIGNED_BYTE,bgr);glPixelStorei(GL_PACK_ALIGNMENT,4);return 1;}
-const RB rb_gl={"OpenGL",gl_init,gl_gpu,gl_tex_alloc,gl_tex_upload,gl_tex_mips,gl_draw,gl_clear,gl_efb_copy,gl_present,gl_swap,gl_readback,gl_spec_start,gl_spec_build,gl_spec_state};
+const RB rb_gl={"OpenGL",gl_init,gl_gpu,gl_tex_alloc,gl_tex_upload,gl_tex_mips,gl_draw,gl_clear,gl_efb_copy,gl_present,gl_swap,gl_readback,gl_spec_start,gl_spec_build,gl_spec_state,gl_kick};
