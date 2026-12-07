@@ -185,6 +185,140 @@ static void shortcut(const wstring& lnk, const wstring& target, const wstring& d
     IPersistFile* pf = 0; if (SUCCEEDED(s->QueryInterface(IID_IPersistFile, (void**)&pf))) { pf->Save(lnk.c_str(), TRUE); pf->Release(); } s->Release(); }
 static wstring known(REFKNOWNFOLDERID id) { wchar_t* p = 0; wstring r; if (SUCCEEDED(SHGetKnownFolderPath(id, 0, 0, &p))) r = p; CoTaskMemFree(p); return r; }
 
+// ---------- build progress: phases, elapsed time, ETA ----------
+// The build is a row of phases, each with the seconds it took on DEV (16 threads, the release build tools; install.log's
+// "build times" line records every build's own). What is left is the sum of the phases still to come, at the speed this
+// PC has shown so far (the finished phases against their DEV times), plus what is left of the current one:
+// - disc: the bytes written against the data partition's size;
+// - compile: the recompiled game code (gen\rc_*.c) sets its length: each file takes about RC_SECS_PER_MB seconds per MB
+//   on one thread, the largest one ends last (the rest runs beside it on the other threads, or after it on few). The
+//   seconds per MB are learned from each file as ninja reports it finished ("[n/N]" lines come at the end of an object);
+// - link: starts when every object is done;
+// - the others: their DEV time at this PC's speed.
+// The overall fraction is elapsed / (elapsed + left); the ETA is "left", smoothed so it does not jump. Protocol:
+// docs/FORK.md, "@phase".
+struct Phase { const char* id; double ref; };
+static const Phase PHASES[] = {{"tools", 10}, {"source", 0.5}, {"disc", 6}, {"check", 0.3}, {"translate", 8.5}, {"configure", 3}, {"compile", 150}, {"link", 1.5}, {"setup", 1.5}};
+enum { PH_N = sizeof PHASES / sizeof *PHASES };
+static const double DISC_BYTES = 1453842302;  // the extracted data partition of STKP08 (the others are about the same size)
+static const double RC_SECS_PER_MB = 10;      // one gen\rc_*.c object on DEV (the largest, 15 MB, ends the compile)
+static std::mutex pm; static bool ph_on[PH_N]; static int ph_cur = -1; static float ph_frac; static double ph_t0, ph_start, ph_secs[PH_N];
+static double eta = -1, eta_at, eta_logged, eta_at60 = -1; static float ph_shown; static wstring st_time; static std::atomic<bool> ph_tick{false}; static HANDLE ph_thread;
+static wstring ph_dir;
+struct RcFile { std::string name; double mb; bool done; };
+static std::vector<RcFile> rc_files; static double rc_spm; static int ph_slots = 1;   // compile: the files, seconds per MB seen, ninja's jobs
+static double now_s() { return GetTickCount64() / 1000.0; }
+static int ph_index(const char* id) { for (int i = 0; i < PH_N; i++) if (!strcmp(PHASES[i].id, id)) return i; return -1; }
+static std::string fmt_secs(double s) { char b[32]; int m = (int)(s / 60); snprintf(b, sizeof b, "%d:%02d", m, (int)s - m * 60); return b; }
+// This PC against DEV: the finished phases' time against their DEV time (1 until a few seconds are known). Damped (square
+// root): those phases are short and single-threaded, so a moment of load elsewhere slows them far more than the compile.
+static double ph_speed() {
+    double ref = 0, real = 0; for (int i = 0; i < ph_cur; i++) if (ph_on[i] && strcmp(PHASES[i].id, "tools")) { ref += PHASES[i].ref; real += ph_secs[i]; }
+    return ref >= 5 ? sqrt(std::min(5.0, std::max(0.3, real / ref))) : 1;
+}
+// The seconds the compile takes in all, from what is known now.
+static double compile_total(double speed) {
+    if (rc_files.empty()) return PHASES[ph_index("compile")].ref * speed;
+    double spm = rc_spm > 0 ? rc_spm : RC_SECS_PER_MB * speed, biggest = 0, sum = 0;
+    for (auto& f : rc_files) { sum += f.mb; if (!f.done) biggest = std::max(biggest, f.mb); }
+    return std::max(spm * biggest, spm * sum / std::max(1, ph_slots)) + 3;
+}
+// Seconds left in phase i (the current one: from its own progress), and in all.
+static double ph_left_locked(double t, double* cur_left) {
+    double speed = ph_speed(), left = 0;
+    for (int i = std::max(0, ph_cur); i < PH_N; i++) {
+        if (!ph_on[i]) continue;
+        const char* id = PHASES[i].id; double whole = !strcmp(id, "compile") ? compile_total(speed) : PHASES[i].ref * speed;
+        if (i != ph_cur) { left += whole; continue; }
+        double in = t - ph_t0, l;
+        if (!strcmp(id, "disc") && ph_frac > 0.05f) l = in * (1 - ph_frac) / ph_frac;
+        else l = std::max(whole - in, 0.0);
+        // Past its expected time (a slower or busy PC): what is left grows with what it has taken, never a fixed floor.
+        l = std::max(l, (!strcmp(id, "compile") || !strcmp(id, "link") ? 0.15 : 0.1) * in);
+        l = std::max(l, 0.5);
+        if (cur_left) *cur_left = l;
+        left += l;
+    }
+    return left;
+}
+// Called with pm held: the overall fraction, the elapsed time and the smoothed ETA, out as @progress and @phase.
+static void ph_report_locked() {
+    if (ph_cur < 0) return;
+    double t = now_s(), el = t - ph_start, cur_left = 0, raw = ph_left_locked(t, &cur_left);
+    double in = t - ph_t0; float pf = !strcmp(PHASES[ph_cur].id, "disc") ? ph_frac : (float)(in / std::max(0.1, in + cur_left));
+    ph_frac = std::max(ph_frac, std::min(0.99f, pf));
+    float f = (float)(el / std::max(0.1, el + raw)); ph_shown = std::max(ph_shown, std::min(0.99f, f));
+    if (el < 10) eta = -1;
+    else if (eta < 0) eta = raw;
+    else { double pred = std::max(0.0, eta - (t - eta_at)); eta = pred + 0.15 * (raw - pred); }
+    eta_at = t;
+    if (eta_at60 < 0 && el >= 60 && eta >= 0) eta_at60 = el + eta;
+    if (el - eta_logged >= 15 && eta >= 0) { eta_logged = el; char b[200]; snprintf(b, sizeof b, "\n[progress] %s elapsed, %s, %.0f%%, about %.0f s left: %.0f s in all\n", fmt_secs(el).c_str(), PHASES[ph_cur].id, ph_shown * 100, eta, el + eta); logw(b); }
+    char b[96]; snprintf(b, sizeof b, "@phase %s %.3f %.0f %.0f", PHASES[ph_cur].id, ph_frac, el, eta < 0 ? -1.0 : eta); out(b);
+    wstring tm = L"Elapsed " + u2w(fmt_secs(el)) + (eta < 0 ? wstring(L"  ·  estimating…") : L"  ·  about " + std::to_wstring(std::max(1, (int)ceil(eta / 60))) + L" min left");
+    { std::lock_guard<std::mutex> l(mu); st_time = tm; prog = ph_shown; }
+    out_progress(ph_shown);
+}
+static void ph_progress(float f) { std::lock_guard<std::mutex> g(pm); ph_frac = std::max(ph_frac, std::min(1.f, f)); }
+static void ph_begin(const char* id) {
+    std::lock_guard<std::mutex> g(pm); double t = now_s(); int i = ph_index(id); if (i < 0) return;
+    if (ph_cur >= 0) ph_secs[ph_cur] += t - ph_t0; else ph_start = t;
+    ph_on[i] = true; ph_cur = i; ph_frac = 0; ph_t0 = t; ph_report_locked();
+}
+// compile: the gen\rc_*.c files and their sizes, before ninja starts.
+static void ph_compile_files(const wstring& gen) {
+    std::lock_guard<std::mutex> g(pm); rc_files.clear(); rc_spm = 0;
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((gen + L"\\rc_*.c").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) { do rc_files.push_back({w2u(fd.cFileName), (((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow) / 1048576.0, false}); while (FindNextFileW(h, &fd)); FindClose(h); }
+    SYSTEM_INFO si; GetSystemInfo(&si); ph_slots = (int)si.dwNumberOfProcessors + 2;   // ninja's default -j
+}
+// compile: ninja said this object is done. A recompiled file tells the seconds per MB (an upper bound: it may have waited).
+static void ph_object_done(const std::string& line) {
+    std::lock_guard<std::mutex> g(pm); double in = now_s() - ph_t0;
+    for (auto& f : rc_files) if (!f.done && line.find("/" + f.name + ".obj") != std::string::npos) {
+        f.done = true; double spm = in / std::max(0.05, f.mb);
+        double biggest = 0; for (auto& x : rc_files) biggest = std::max(biggest, x.mb);
+        if (f.mb >= 0.4 * biggest && (rc_spm <= 0 || spm < rc_spm)) rc_spm = spm;   // small files wait for threads; only large ones tell
+    }
+}
+static uint64_t dir_bytes(const wstring& d) { uint64_t n = 0; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((d + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return 0;
+    do { wstring s = fd.cFileName; if (s == L"." || s == L"..") continue; if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) n += dir_bytes(d + L"\\" + s); else n += ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; } while (FindNextFileW(h, &fd)); FindClose(h); return n; }
+// Twice a second: the disc read's bytes, and the times go out.
+static DWORD WINAPI ph_ticker(LPVOID) {
+    while (ph_tick) {
+        Sleep(500); wstring disc;
+        { std::lock_guard<std::mutex> g(pm); if (ph_cur >= 0 && !strcmp(PHASES[ph_cur].id, "disc")) disc = ph_dir; }
+        uint64_t got = disc.empty() ? 0 : dir_bytes(disc);
+        std::lock_guard<std::mutex> g(pm); if (ph_cur < 0) continue;
+        if (!disc.empty() && !strcmp(PHASES[ph_cur].id, "disc")) ph_frac = std::max(ph_frac, (float)std::min(0.99, got / DISC_BYTES));
+        ph_report_locked();
+    }
+    return 0;
+}
+// The phases this build runs (the others are left out of the time).
+static void ph_start_build(bool tools, bool source, bool disc, const wstring& disc_dir) {
+    std::lock_guard<std::mutex> g(pm);
+    for (int i = 0; i < PH_N; i++) { ph_on[i] = true; ph_secs[i] = 0; }
+    ph_on[ph_index("tools")] = tools; ph_on[ph_index("source")] = source; ph_on[ph_index("disc")] = disc;
+    ph_cur = -1; ph_frac = 0; ph_shown = 0; eta = -1; eta_logged = 0; eta_at60 = -1; ph_dir = disc_dir; rc_files.clear(); rc_spm = 0;
+    if (!ph_tick.exchange(true)) ph_thread = CreateThread(0, 0, ph_ticker, 0, 0, 0);
+}
+// The time of each phase, in install.log (a later version can learn from them) and as @times.
+static void ph_finish(bool ok) {
+    if (ph_tick.exchange(false) && ph_thread) { WaitForSingleObject(ph_thread, 2000); CloseHandle(ph_thread); ph_thread = 0; }
+    std::lock_guard<std::mutex> g(pm); if (ph_cur < 0) return;
+    double t = now_s(); ph_secs[ph_cur] += t - ph_t0; double total = t - ph_start;
+    std::string l = std::string("\nbuild times (") + (ok ? "done" : "stopped") + "):";
+    for (int i = 0; i < PH_N; i++) if (ph_on[i]) { char b[64]; snprintf(b, sizeof b, " %s %.1f s (%.0f%%),", PHASES[i].id, ph_secs[i], total > 0 ? 100 * ph_secs[i] / total : 0); l += b; }
+    char b[200]; snprintf(b, sizeof b, " total %.1f s", total); l += b;
+    if (rc_spm > 0) { snprintf(b, sizeof b, "; game code %.2f s per MB on %d jobs", rc_spm, ph_slots); l += b; }
+    if (eta_at60 >= 0) { snprintf(b, sizeof b, "; predicted at 1:00: %.0f s (%+.0f%%)", eta_at60, 100 * (eta_at60 - total) / total); l += b; }
+    l += "\n"; logw(l.c_str()); out("@times" + l.substr(l.find(':') + 1, l.size() - l.find(':') - 2));
+    ph_cur = -1;
+}
+// set_step with the phase it starts.
+static void phase_step(const char* phase, const char* id, const wstring& t, const wstring& d) { ph_begin(phase); float f; { std::lock_guard<std::mutex> g(pm); f = ph_shown; } set_step(id, t, d, f); }
+
 // ---------- install / update ----------
 static wstring fail_msg;
 static bool step_fail(const wstring& m) { fail_msg = m; return false; }
@@ -239,10 +373,10 @@ static bool ensure_vcrt(const wstring& tools, bool needed) {
     return true;
 }
 static bool extract_payload() {
-    set_step("tools", L"Copying the tools…", L"", 0);
+    phase_step("tools", "tools", L"Copying the tools…", L"");
     wstring zip = dest + L"\\_setup.zip"; FILE* f = _wfopen(me.c_str(), L"rb"); FILE* o = _wfopen(zip.c_str(), L"wb"); if (!f || !o) { if (f) fclose(f); if (o) fclose(o); return step_fail(L"Cannot write to the chosen folder."); }
     _fseeki64(f, 0, SEEK_END); int64_t end = _ftelli64(f) - 16, left = end - (int64_t)pay_off; _fseeki64(f, (int64_t)pay_off, SEEK_SET); static char buf[1 << 20]; int64_t tot = left;
-    while (left > 0) { size_t c = fread(buf, 1, left > (int64_t)sizeof buf ? sizeof buf : (size_t)left, f); if (!c || fwrite(buf, 1, c, o) != c) break; left -= c; set_prog(0.03f * (1 - (float)left / tot)); }
+    while (left > 0) { size_t c = fread(buf, 1, left > (int64_t)sizeof buf ? sizeof buf : (size_t)left, f); if (!c || fwrite(buf, 1, c, o) != c) break; left -= c; ph_progress(0.25f * (1 - (float)left / tot)); }
     fclose(f); fclose(o); if (left) { DeleteFileW(zip.c_str()); return step_fail(L"Not enough free disk space."); }
     rmtree(dest + L"\\source"); rmtree(dest + L"\\fuente");   // stale sources from an older version ("fuente" = pre-rename name)
     if (exists(dest + L"\\herramientas") && !exists(dest + L"\\tools")) MoveFileExW((dest + L"\\herramientas").c_str(), (dest + L"\\tools").c_str(), 0);   // pre-rename tools folder: reuse it
@@ -250,7 +384,7 @@ static bool extract_payload() {
     // -m: files get the extraction time. Zip times are the packer's local time without a time zone, so west of it they land in the
     // future and ninja's regeneration check (build.ninja older than CMakeLists.txt) never settles: "still dirty after 100 tries".
     int rc = run(L"\"" + wstring(sys) + L"\\tar.exe\" -xmvf \"" + zip + L"\" -C \"" + dest + L"\" --strip-components=1", L"", [&](const std::string& l) {
-        if (l.size() > 2 && l[0] == 'x' && l[1] == ' ') { n++; if ((n & 63) == 0) { set_prog(0.03f + 0.09f * std::min(1.f, (float)n / std::max(1u, pay_files))); set_detail(u2w(l.substr(2))); } } });
+        if (l.size() > 2 && l[0] == 'x' && l[1] == ' ') { n++; if ((n & 63) == 0) { ph_progress(0.25f + 0.75f * std::min(1.f, (float)n / std::max(1u, pay_files))); set_detail(u2w(l.substr(2))); } } });
     DeleteFileW(zip.c_str()); if (rc != 0) return step_fail(L"Could not extract the files (enough free space?).");
     rmtree(dest + L"\\herramientas"); for (const wchar_t* old : {L"LEEME.txt", L"Mejorar_videos.bat"}) DeleteFileW((dest + L"\\" + old).c_str());   // pre-rename names
     return true;
@@ -263,7 +397,7 @@ static bool build(bool update) {
     rmtree(dest + L"\\trabajo");   // pre-rename work folder
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); wstring path = TC + L"\\bin;" + sys + L";" + wstring(sys).substr(0, wcslen(sys) - 9); SetEnvironmentVariableW(L"PATH", path.c_str());
     if (!src_dir.empty()) {   // --source: build this tree instead of the payload's (a copy: gen\ is made inside the source folder)
-        set_step("source", L"Copying the source…", src_dir, -1); rmtree(SRC);
+        phase_step("source", "source", L"Copying the source…", src_dir); rmtree(SRC);
         if (!copytree(src_dir, SRC) || !exists(SRC + L"\\CMakeLists.txt")) return step_fail(L"Could not copy the source (" + src_dir + L").");
     }
     wstring GD = game_dir(GO);
@@ -277,22 +411,30 @@ static bool build(bool update) {
     if (update && exists(dol)) data = GD + L"\\DATA";
     else if (!data_dir.empty()) data = data_dir;   // an extracted disc: read in place, copied into the game folder at the end
     else {
-        set_step("disc", L"Reading your copy of the game…", iso, -1); rmtree(WK); CreateDirectoryW(WK.c_str(), 0);
+        phase_step("disc", "disc", L"Reading your copy of the game…", iso); rmtree(WK); CreateDirectoryW(WK.c_str(), 0);
         if (run0(L"\"" + HT + L"\\dolphin\\DolphinTool.exe\" extract -i \"" + iso + L"\" -o \"" + WK + L"\\disc\" -q", L"") != 0) return step_fail(L"Could not read the game disc.");
         if (exists(WK + L"\\disc\\DATA\\sys\\main.dol")) data = WK + L"\\disc\\DATA"; else if (exists(WK + L"\\disc\\sys\\main.dol")) data = WK + L"\\disc"; else return step_fail(L"The file does not look like a valid Wii disc.");
     }
-    CreateDirectoryW(WK.c_str(), 0); set_step("check", L"Checking the game…", L"", 0.14f);
+    CreateDirectoryW(WK.c_str(), 0); phase_step("check", "check", L"Checking the game…", L"");
     if (run0(PY + L" tools\\checkdol.py \"" + data + L"\\sys\\main.dol\"", SRC) != 0) return step_fail(L"This is not the right game: the European (STKP08), American (STKE08) or Japanese (STKJ08) version is required.");
-    set_step("translate", L"Translating the game code to C…", L"A few minutes; progress moves in jumps.", -1);
+    phase_step("translate", "translate", L"Translating the game code to C…", L"About a minute; the bar follows the usual time.");
     rmtree(SRC + L"\\gen"); if (run0(PY + L" tools\\emit.py \"" + data + L"\\sys\\main.dol\" gen", SRC) != 0 || run0(PY + L" tools\\postpatch.py gen", SRC) != 0) return step_fail(L"Translating the code failed.");
-    set_step("compile", L"Compiling the PC version…", L"This can take a few minutes; that is normal.", 0.22f);
+    phase_step("configure", "compile", L"Compiling the PC version…", L"Preparing the build…");
     wstring extra; for (auto& a : cmake_args) extra += L" \"" + a + L"\"";
     if (run0(L"cmake -S . -B \"" + WK + L"\\build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_SUPPRESS_REGENERATION=ON" + extra, SRC) != 0) return step_fail(L"Preparing the build failed.");
-    int rc = run(L"cmake --build \"" + WK + L"\\build\"", SRC, [](const std::string& l) { int a, b; if (l[0] == '[' && sscanf(l.c_str(), "[%d/%d]", &a, &b) == 2 && b > 0) {
-        set_prog(0.22f + 0.73f * a / b); size_t p = l.find_last_of("/\\ "); set_detail(L"Compiling " + std::to_wstring(a) + L" of " + std::to_wstring(b) + L"  ·  " + u2w(p == std::string::npos ? l : l.substr(p + 1))); } });
+    // ninja: "[finished/total] description" as each object is done. The link of tvc.exe starts when every object is.
+    ph_compile_files(SRC + L"\\gen");
+    double c0 = now_s(); bool timing = _wgetenv(L"TVCS_TIMING") != 0, linking = false;
+    phase_step("compile", "compile", L"Compiling the PC version…", L"This can take a few minutes; that is normal.");
+    int rc = run(L"cmake --build \"" + WK + L"\\build\"", SRC, [&](const std::string& l) { int a, b; if (l[0] == '[' && sscanf(l.c_str(), "[%d/%d]", &a, &b) == 2 && b > 0) {
+        if (timing) { char tb[300]; snprintf(tb, sizeof tb, "[t %.1f s] %s\n", now_s() - c0, l.c_str()); logw(tb); }
+        ph_object_done(l);
+        if (a >= b - 1 && !linking) { linking = true; phase_step("link", "compile", L"Compiling the PC version…", L"Linking tvc.exe…"); return; }
+        size_t p = l.find_last_of("/\\ ");
+        set_detail(L"Compiled " + std::to_wstring(a) + L" of " + std::to_wstring(b) + L"  ·  " + u2w(p == std::string::npos ? l : l.substr(p + 1))); } });
     if (rc != 0) return step_fail(L"Compiling failed.");
     rmtree(SRC + L"\\gen");
-    set_step("setup", L"Setting up the game folder…", L"", 0.96f);
+    phase_step("setup", "setup", L"Setting up the game folder…", L"");
     CreateDirectoryW(GO.c_str(), 0); wstring ini = GO + L"\\tvc.ini", keep = WK + L"\\tvc.ini.keep"; bool had = exists(ini); if (had) CopyFileW(ini.c_str(), keep.c_str(), FALSE);
     if (!copytree(SRC + L"\\dist", GO)) return step_fail(L"Could not copy the game files.");
     if (had) CopyFileW(keep.c_str(), ini.c_str(), FALSE);
@@ -332,14 +474,15 @@ static void finish_install() {
 static DWORD WINAPI worker(LPVOID p) {
     bool update = p != 0; CoInitializeEx(0, COINIT_APARTMENTTHREADED);
     SHCreateDirectoryExW(0, dest.c_str(), 0); logpath = dest + L"\\install.log"; glog = _wfopen(logpath.c_str(), L"w");
-    bool ok = (!pay_off || extract_payload()) && build(update); if (ok) finish_install();
+    ph_start_build(pay_off != 0, false, !update, dest + L"\\work\\disc");
+    bool ok = (!pay_off || extract_payload()) && build(update); ph_finish(ok); if (ok) finish_install();
     if (glog) { fclose(glog); glog = 0; }
     bool hd = ok && want_hd && !update; if (hd) ShellExecuteW(0, L"open", (inst_dir + L"\\Enhance_Videos.bat").c_str(), 0, inst_dir.c_str(), SW_SHOWMINNOACTIVE);
     if (ok) { set_status(update ? L"Updated!" : L"Ready to play!", hd ? L"The HD videos are being made in the background (minimized window). You can play now." : L"Shortcuts on the desktop. Optional: «HD videos» upscales the videos with AI (30-90 min).", 1); mode = DONE; }
     else { set_status(cancel ? L"Installation cancelled" : L"Could not finish", cancel ? L"" : fail_msg, -2); mode = FAIL; }
     InvalidateRect(hwnd, 0, FALSE); CoUninitialize(); return 0;
 }
-static void start(bool update) { cancel = false; mode = WORK; t0 = GetTickCount(); set_status(L"Preparing…", L"", -1); CloseHandle(CreateThread(0, 0, worker, update ? (LPVOID)1 : 0, 0, 0)); }
+static void start(bool update) { cancel = false; mode = WORK; t0 = GetTickCount(); { std::lock_guard<std::mutex> l(mu); st_time.clear(); } set_status(L"Preparing…", L"", -1); CloseHandle(CreateThread(0, 0, worker, update ? (LPVOID)1 : 0, 0, 0)); }
 
 // ---------- uninstall ----------
 static void uninstall() {
@@ -509,7 +652,8 @@ static void paint(HDC dc) {
                 wchar_t pc[16]; swprintf(pc, 16, L"%d %%", (int)(std::min(1.f, p) * 100 + .5f)); text(g, pc, fStatus, C(0xF2F3FA), RectF(W - 220, 270, 148, 34), StringAlignmentFar); }
             else { float x = fmodf(t * 260, W - 144 + 180) - 180, a = std::max(0.f, x), b = std::min(W - 144, x + 180); if (b > a) { RectF fr(72 + a, 322, b - a, 12); LinearGradientBrush lb(PointF(72 + x, 0), PointF(72 + x + 180, 0), C(0xE8322E), C(0x1E6BFF)); fill_rr(g, fr, 6, lb); } } }
         text(g, de, fSmall, C(0x9AA0C4), RectF(72, 348, W - 144, 40), StringAlignmentNear, StringAlignmentNear);
-        if (mode == WORK) text(g, L"You can keep using the PC. Do not close this window.", fSmall, C(0x6C7298), RectF(72, 386, W - 144, 20), StringAlignmentNear);
+        if (mode == WORK) { wstring tm; { std::lock_guard<std::mutex> l(mu); tm = st_time; }
+            text(g, (tm.empty() ? L"" : tm + L"   ·   ") + L"You can keep using the PC. Do not close this window.", fSmall, C(0x6C7298), RectF(72, 386, W - 144, 20), StringAlignmentNear); }
         if (mode == DONE) draw_btn(g, B_INSTALL, L"PLAY!", 0); if (mode == FAIL) draw_btn(g, B_INSTALL, L"Retry", 0, can_install() || !inst_dir.empty());
         if (bt[B_LOG].on) draw_btn(g, B_LOG, L"View log", 1); if (bt[B_FOLDER].on) draw_btn(g, B_FOLDER, L"Open folder", 1); if (bt[B_BACK].on) draw_btn(g, B_BACK, L"Back", 1); if (bt[B_VIDEO].on) draw_btn(g, B_VIDEO, L"HD videos", 1);
     }
@@ -601,7 +745,8 @@ static int cli_prepare(const wstring& disc, const wstring& dir, DWORD parent) {
     if (src_dir.empty() && !pay_off && !exists(dest + L"\\source\\CMakeLists.txt")) return cli_fail("usage", L"No source: give --source <folder> or use the full installer.");
     if (SHCreateDirectoryExW(0, dest.c_str(), 0) != ERROR_SUCCESS && !exists(dest)) return cli_fail("folder", L"Cannot create " + dest);
     logpath = dest + L"\\install.log"; glog = _wfopen(logpath.c_str(), L"w"); out("@log " + w2u(logpath));
-    bool ok = (!tools_dir.empty() || !pay_off || extract_payload()) && build(update);
+    ph_start_build(tools_dir.empty() && pay_off, !src_dir.empty(), !update && data_dir.empty(), dest + L"\\work\\disc");
+    bool ok = (!tools_dir.empty() || !pay_off || extract_payload()) && build(update); ph_finish(ok);
     if (glog) { fclose(glog); glog = 0; }
     if (!ok) return cancel ? cli_fail("cancelled", L"Cancelled.", 3) : cli_fail("build", fail_msg);
     out_progress(1); out("@done " + w2u(GO)); return 0;

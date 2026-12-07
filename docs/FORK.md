@@ -166,14 +166,17 @@ stdout as lines that start with `@` (UTF-8, one per line); when started from a c
 ```
 "TvC Stars Setup.exe" --prepare <disc image | extracted disc | -> <install folder>
                       [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>]
-"TvC Stars Setup.exe" --probe <disc image | extracted disc>
+"TvC Stars Setup.exe" --probe <disc image | extracted disc> [--tools <dir>]
 "TvC Stars Setup.exe" --play <install folder | game folder> [--wait] [-- <tvc.exe arguments>]
 "TvC Stars Setup.exe" --vcruntime --tools <dir>
 ```
 
 - `--prepare` does what the window's Install does, into `<install folder>\TvC_Stars`:
-  - the disc can be an image (ISO, RVZ, WBFS, read with DolphinTool) or an extracted data partition (the folder with
-    `sys` and `files`, or the folder above its `DATA`). An extracted disc is copied, never moved or changed.
+  - the disc can be an image (ISO, RVZ, WIA, WBFS, GCZ or CISO, read with DolphinTool) or an extracted data partition
+    (the folder with `sys` and `files`, or the folder above its `DATA`). An extracted disc is copied, never moved or
+    changed. ISO, RVZ, WIA, WBFS and CISO are identified by their header at once; a GCZ (and any other image) by
+    `DolphinTool header -j`, so `--probe` needs `--tools` for those (`@disc - needs-tools`). NKit images
+    (`@disc - nkit`, they can miss data) and split WBFS (`.wbf1` parts, `@disc - split`) are refused with what to do.
   - `-` builds again from the data the folder already has (an update or another source). The same disc as the one
     already there is not read again either.
   - `--tools` uses a toolchain folder in place (`toolchain\`, `dolphin\`), `--source` builds that source tree (copied to
@@ -191,6 +194,14 @@ stdout as lines that start with `@` (UTF-8, one per line); when started from a c
 - `--vcruntime` does only that check (and install), for a launcher that skips the build; `@done vcruntime` or
   `@error vcruntime`.
 - `--probe` only reads the disc and prints its `@disc` line.
+- Build progress: the build is a row of phases with weights (their usual share of the time, measured with the release
+  tools; `PHASES` in `tools/installer.cpp`): `tools` (the full installer's payload), `source`, `disc`, `check`,
+  `translate`, `configure`, `compile`, `link`, `setup`. Phases that do not run leave the sum. `@progress` is the weighted
+  overall fraction; the disc read follows the bytes written, the compile ninja's `[n/N]` lines (the recompiled game code,
+  `gen\rc_*.c`, weighted heavier), the other phases their usual time at the speed this PC has shown so far. The ETA is
+  the remaining weight at the speed so far, smoothed; -1 for the first 10 s. At the end `install.log` gets a
+  `build times` line (each phase's seconds and share, the total, and the total predicted at 1:00); `TVCS_TIMING=1` also
+  stamps each ninja line with its time. The window installer shows the same bar with the elapsed time and the time left.
 - `--play` starts `tvc.exe <game|juego>\DATA\sys` from the game folder, as `Play.bat` does, and prints `@pid`.
 
 Lines:
@@ -198,10 +209,12 @@ Lines:
 | Line | Meaning |
 |---|---|
 | `@tvcs 1 <version>` | protocol 1, installer version; always first |
-| `@disc <ID or -> <ok, unsupported, not-tvc, not-wii, unreadable> <text>` | what the disc is |
+| `@disc <ID or -> <ok, unsupported, not-tvc, not-wii, unreadable, nkit, split, needs-tools> <text>` | what the disc is |
 | `@log <file>` | the build log (`install.log`) |
-| `@step <id> <text>` | `tools`, `source`, `vcruntime`, `disc`, `check`, `translate`, `compile`, `setup` |
-| `@progress <0.000 to 1.000, or -1>` | overall progress; -1 when it cannot be told |
+| `@step <id> <text>` | `tools`, `source`, `vcruntime`, `disc`, `check`, `translate`, `compile`, `setup` (`@phase` is finer) |
+| `@progress <0.000 to 1.000, or -1>` | overall progress (weighted by phase during a build); -1 when it cannot be told |
+| `@phase <id> <0.000 to 1.000> <elapsed s> <eta s, or -1>` | the build's phase, its own progress, seconds since the build started, seconds left (-1: still estimating); about twice a second. Older installers do not send it; readers ignore lines they do not know |
+| `@times <phase> <s> s (<share>%), ... total <s> s[; predicted at 1:00: <s> s (<error>%)]` | once, when a build ends: what each phase took |
 | `@detail <text>` | what is happening now (the file being compiled) |
 | `@done <game folder>` | finished; the folder with `tvc.exe` |
 | `@pid <pid>`, `@exit <code>` | `--play` (`@exit` with `--wait`) |
