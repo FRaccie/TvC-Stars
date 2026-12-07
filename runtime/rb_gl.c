@@ -40,10 +40,10 @@ static GLuint program(const char*vs,const char*fs){GLuint p=glCreateProgram(),v=
 
 /* ---------- streaming rings: persistent mapped buffers, 3 fenced segments ---------- */
 typedef struct{GLuint b;GLenum t;uint8_t*m;uint32_t sz,ofs,seg;GLsync f[3];}RING;
-static RING rg_v,rg_i,rg_x,rg_u;static GLint ub_al=256;
+static RING rg_v,rg_i,rg_x,rg_u;static GLint ub_al=256,sb_al=256;static uint32_t rg_sal=256;
 static int rg_init(RING*r,GLenum t,uint32_t sz){r->t=t;r->sz=sz;glGenBuffers(1,&r->b);glBindBuffer(t,r->b);glBufferStorage(t,sz,0,0x0002|0x0040|0x0080);r->m=(uint8_t*)glMapBufferRange(t,0,sz,0x0002|0x0040|0x0080);return r->m!=0;}
-static uint32_t rg_put(RING*r,const void*d,uint32_t n,uint32_t al){uint32_t o=(r->ofs+al-1)&~(al-1);uint32_t ss=r->sz/3;
- if(o+n>r->sz)o=r->sz;else if(o/ss!=(o+n-1)/ss)o=((o+n-1)/ss)*ss;uint32_t ns=o/ss;if(ns>2)ns=3;
+static uint32_t rg_put(RING*r,const void*d,uint32_t n,uint32_t al){uint32_t o=(r->ofs+al-1)&~(al-1);uint32_t ss=(r->sz/3)&~(rg_sal-1);   /* segment starts must stay aligned (sz/3 is not: misaligned uniform/SSBO/index offsets) */
+ if(o+n>ss*3)o=ss*3;else if(o/ss!=(o+n-1)/ss)o=((o+n-1)/ss)*ss;uint32_t ns=o/ss;if(ns>2)ns=3;
  if(ns!=r->seg){for(uint32_t k=r->seg;k!=ns&&k<3;k++){if(r->f[k])glDeleteSync(r->f[k]);r->f[k]=glFenceSync(0x9117,0);}
   if(ns>2){ns=0;o=0;}
   if(r->f[ns]){glClientWaitSync(r->f[ns],1,~0ull);glDeleteSync(r->f[ns]);r->f[ns]=0;}r->seg=ns;}
@@ -72,7 +72,8 @@ static int gl_init(HWND h,int sc,int ms){hwnd=h;scale=sc;msaa=ms;hdc=GetDC(hwnd)
  conv_p=program(gx_post_src(0,0),gx_post_src(0,1));pres_p=program(gx_post_src(0,0),gx_post_src(0,2));menu_p=program(gx_post_src(0,0),gx_post_src(0,3));
  glGenVertexArrays(1,&vao);glBindVertexArray(vao);glGenVertexArrays(1,&post_vao);glGenFramebuffers(1,&cv_fbo);
  for(int i=0;i<11;i++)glEnableVertexAttribArray(i);
- glGetIntegerv(0x8A34/*UNIFORM_BUFFER_OFFSET_ALIGNMENT*/,&ub_al);if(ub_al<16)ub_al=16;
+ glGetIntegerv(0x8A34/*UNIFORM_BUFFER_OFFSET_ALIGNMENT*/,&ub_al);if(ub_al<16)ub_al=16;glGetIntegerv(0x90DF/*SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT*/,&sb_al);if(sb_al<16)sb_al=16;
+ while(rg_sal<(uint32_t)ub_al||rg_sal<(uint32_t)sb_al)rg_sal<<=1;
  if(!rg_init(&rg_v,0x8892,64u<<20)||!rg_init(&rg_i,0x8893,32u<<20)||!rg_init(&rg_x,0x90D2,16u<<20)||!rg_init(&rg_u,0x8A11,16u<<20))return 0;
  return 1;}
 static const char*gl_gpu(void){return gpu_s;}
@@ -157,7 +158,7 @@ static void apply_state(const RDraw*d){const RState*s=&d->s;static const GLenum 
  glEnable(GL_SCISSOR_TEST);glScissor(d->sc[0]*scale,(528-d->sc[3])*scale,(d->sc[2]-d->sc[0])*scale,(d->sc[3]-d->sc[1])*scale);}
 static void gl_draw(const RDraw*d){GLuint pr=d->spec?spec_prog(d->spec):0;if(!pr)pr=progs[d->s.early];
  bfb(dfbo);upr(pr);glBindVertexArray(vao);apply_state(d);efb_dirty=1;
- if(d->xf_dirty||!rg_x.ofs){static uint32_t xo;xo=rg_put(&rg_x,d->xf,0x700*4,256);glBindBufferRange(0x90D2,0,rg_x.b,xo,0x700*4);}
+ if(d->xf_dirty||!rg_x.ofs){static uint32_t xo;xo=rg_put(&rg_x,d->xf,0x700*4,(uint32_t)sb_al);glBindBufferRange(0x90D2,0,rg_x.b,xo,0x700*4);}
  {static UB last;static uint32_t uo;static int have;if(!have||memcmp(&last,d->u,sizeof(UB))){have=1;memcpy(&last,d->u,sizeof(UB));uo=rg_put(&rg_u,d->u,sizeof(UB),(uint32_t)ub_al);glBindBufferRange(0x8A11,1,rg_u.b,uo,sizeof(UB));}}
  for(int n=0;n<8;n++)if(d->tmask&(1u<<n)){glActiveTexture(0x84C0+n);glBindTexture(GL_TEXTURE_2D,d->tex[n]);glBindSampler(n,sampler(&d->smp[n]));}
  glBindBuffer(0x8892,rg_v.b);uintptr_t vb0=rg_put(&rg_v,d->vb,d->nv*(uint32_t)sizeof(Vtx),64);
