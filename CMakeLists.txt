@@ -23,6 +23,10 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/glslang/CMakeLists.txt AND EXISTS ${CM
       set(${o} OFF CACHE BOOL "" FORCE)
     endforeach()
     set(SPIRV_CROSS_STATIC ON CACHE BOOL "" FORCE)
+    # SPIRV-Cross bakes `git describe` (of whatever repository holds the build folder) and the configure time into the
+    # exe. Netplay peers compare tvc.exe byte for byte (the build id), so every build of one source must be identical.
+    set(CMAKE_DISABLE_FIND_PACKAGE_Git TRUE)
+    set(ENV{SOURCE_DATE_EPOCH} 1577836800)
     set(SPIRV_CROSS_ENABLE_HLSL ON CACHE BOOL "" FORCE)
     set(SPIRV_CROSS_ENABLE_GLSL ON CACHE BOOL "" FORCE)
     set(SPIRV_CROSS_ENABLE_C_API ON CACHE BOOL "" FORCE)
@@ -33,7 +37,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/glslang/CMakeLists.txt AND EXISTS ${CM
 endif()
 target_compile_options(tvc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=c++17> -Wno-unused-label -Wno-unused-variable -fno-strict-aliasing -ffp-contract=off)
 target_link_libraries(tvc PRIVATE ws2_32 oleaut32 mfplat mfreadwrite mfuuid ole32 synchronization winmm gdiplus opengl32 gdi32 user32 advapi32)
-target_link_options(tvc PRIVATE -static)
+target_link_options(tvc PRIVATE -static -Wl,--no-insert-timestamp)   # no link time in the exe: identical builds are byte-identical
 # fork: upstream online off. TVC_UPSTREAM_ONLINE=OFF (default): upstream's netplay + lobby (net.c, lobby.cpp) are not
 # compiled; runtime/net_off.c provides do-nothing stubs, and the few other online spots are #ifdef TVC_UPSTREAM_ONLINE.
 # Online play in this fork is TvC Ember Netplay (separate project). See docs/FORK.md.
