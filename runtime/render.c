@@ -275,7 +275,10 @@ void r_copy(uint32_t v){if((v&0x4000)&&g_gx_split)g_xfb_done++;
   {static int fr;fr++;const char*e=getenv("TVC_SHOT");int f12=g_f12;g_f12=0;if(g_f11==1)g_f11=0;else if(g_f11==2)g_f11=1;
    {extern volatile int g_autolog;if(g_autolog>0){int k=g_autolog++;if(k%20==10&&k<=130){g_f11=1;f12=1;static FILE*lf;if(!lf)lf=fopen("f11.txt","a");if(lf){fprintf(lf,"=== FRAME k=%d\n",k);fflush(lf);}}}}
    if(e||f12){int want=e?atoi(e):1;if(want<1)want=1;if(f12||fr%want==0)shot(f12,fr);}}
-  {static int nk=-1;if(nk<0)nk=getenv("TVC_NOKICK")!=0;if(!nk&&rb->kick)rb->kick();}
+  /* kick: only when the swap follows in this call. Split det GX defers the swap to the chunk's end (r_swap_deferred), may
+     record the next frame's draws before it and may skip it (minimized/behind): a kick there would end Vulkan's command
+     buffer under them. That path has no pacing wait between present and swap (det.c paces the CPU thread), so it loses nothing. */
+  {static int nk=-1;if(nk<0)nk=getenv("TVC_NOKICK")!=0;if(!nk&&rb->kick&&!g_gx_split)rb->kick();}
   {uint64_t tp0=rt_tb();
    {static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;extern volatile int g_det;if(!(g_vi_ext&&np)&&!g_det){   /* det: det.c pace() is the 60 Hz cadence (g_vi_tb is virtual time there) */extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per)pace_wait(tgt);}}
    prof();g_swap_tb+=rt_tb()-tp0;}
