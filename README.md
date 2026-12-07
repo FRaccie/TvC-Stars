@@ -77,10 +77,8 @@ The installer is built with `tools/pack_installer.sh <tools folder> <output.exe>
 - The installer and `build.bat` accept all three versions; the region is detected automatically.
 - `tvc.exe` only runs the disc it was built from. To switch regions, reinstall or run `build.bat` again with the copy of the other region:
   `game\DATA` (or `juego\DATA` in older installs) is replaced and the saves of each region are kept separately.
-- For online play both players need the same region (checked when connecting).
 - The `language` option is meant for the PAL version (five languages); with NTSC-U the game uses the languages on its disc.
 - The Japanese version only uses the Japanese data on its disc (Japanese text): `language` does not apply and the virtual console is set to Japanese.
-- Online with rollback: on the Japanese version the Nintendo Wi‑Fi Connection entry keeps its own label (the ONLINE ROLLBACK label is built from English letters); open the online lobby with **F2**. F2 works in every version.
 - All three regions build from the same sources; the region is detected from `main.dol` (SHA-1). PAL is the reference:
   NTSC-U and Japanese addresses for the hand patches and runtime hooks are in `tools/region.py` and `runtime/region.c`,
   and `tools/regionmap.py` derives them by pairing functions between the executables.
@@ -118,18 +116,9 @@ The repository ships no PGO profile: it depends on the code generated from your 
 Record the profile again when you change region, compiler or port version (otherwise clang warns that it does not
 match and makes little use of it). `pgo/` and the `.profraw` files are in `.gitignore`.
 
-## Online with rollback
+## Online
 
-In the main menu, the Nintendo Wi‑Fi Connection option is now called **ONLINE ROLLBACK** (the label is put together in the game itself from letters of the other menu labels; no graphics are distributed).
-
-- One player chooses **Create match**: the window shows **room codes** (the IP encoded, never the plain IP): one for the local network / VPN and one for the internet (STUN).
-- The other chooses **Join with code** and types it (keyboard, Ctrl+V or controller).
-- If the routers block the first packet, the joining player sees a **reply code**; the host types it in, which opens the way (UDP hole punching).
-- **Name**: your nickname, which your opponent will see.
-- Both games restart in online mode. The netcode is GGPO-style rollback: prediction, a snapshot per frame, resimulation of up to 8 frames and pace synchronisation.
-
-If you still cannot connect, use **Radmin VPN**, Hamachi or ZeroTier (the Radmin code is marked), or forward UDP port 7777 to the player who creates the match.
-`tools/lobby/lobby_server.c` is an optional room server (matchmaking, NAT punch and relay); it is enabled with `lobby=servidor` in `tvc.ini`.
+Online play is provided by TvC Ember Netplay (separate project); this fork does not include upstream's built-in online mode.
 
 ## Controls
 
@@ -162,7 +151,7 @@ Player 2 uses the second controller or the numeric keypad. Everything can be cha
 
 ## Status
 
-Version 0.4.2: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving) and online with rollback.
+Version 0.4.2: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving).
 If you notice slowdowns, play with `Play_Diagnostics.bat` and attach the `diag.txt` to an *issue*.
 
 ## How it works
@@ -269,10 +258,8 @@ El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe
 - El instalador y `build.bat` aceptan las tres versiones; la región se detecta sola.
 - `tvc.exe` solo funciona con el disco con el que se compiló. Para cambiar de región, vuelve a instalar o a ejecutar `build.bat`
   con la copia de la otra región: se sustituye `game\DATA` (o `juego\DATA` en instalaciones anteriores) y las partidas de cada región se conservan por separado.
-- Para jugar online los dos jugadores necesitan la misma región (se comprueba al conectar).
 - La opción `language` está pensada para la versión PAL (cinco idiomas); con NTSC-U el juego usa los idiomas de su disco.
 - La versión japonesa solo usa los datos japoneses de su disco (textos en japonés): `language` no se aplica y la consola virtual se configura en japonés.
-- † Online con rollback: en la versión japonesa la opción Nintendo Wi‑Fi Connection conserva su propio rótulo (el rótulo ONLINE ROLLBACK se forma con letras en inglés); abre el lobby online con **F2**. F2 funciona en todas las versiones.
 - Las tres regiones se compilan con las mismas fuentes; la región se detecta por `main.dol` (SHA-1). PAL es la referencia:
   las direcciones NTSC-U y japonesas de los parches a mano y de los ganchos del runtime están en `tools/region.py` y `runtime/region.c`,
   y `tools/regionmap.py` las obtiene emparejando las funciones de los ejecutables.
@@ -310,18 +297,9 @@ El repositorio no incluye ningún perfil PGO: depende del código generado a par
 Vuelve a grabar el perfil si cambias de región, de compilador o de versión del port (si no, clang avisa de que no
 coincide y lo aprovecha poco). `pgo/` y los `.profraw` están en `.gitignore`.
 
-### Online con rollback
+### † Online
 
-En el menú principal, la opción de Nintendo Wi‑Fi Connection se llama ahora **ONLINE ROLLBACK** (el rótulo se compone en el propio juego con letras de los otros rótulos del menú; no se distribuye ningún gráfico).
-
-- Uno elige **Crear partida**: la ventana muestra **códigos de sala** (la IP cifrada, nunca la IP en claro): uno de red local / VPN y uno de internet (STUN).
-- El otro elige **Unirse con código** y lo escribe (teclado, Ctrl+V o mando).
-- Si los routers bloquean el primer paquete, el que se une ve un **código de respuesta**; el anfitrión lo escribe y abre camino (UDP hole punching).
-- **Nombre**: tu nick, que verá el rival.
-- Los dos juegos se reinician en modo online. El netcode es rollback estilo GGPO: predicción, instantánea por fotograma, resimulación de hasta 8 fotogramas y sincronización de ritmo.
-
-Si aun así no conectáis, usad **Radmin VPN**, Hamachi o ZeroTier (el código de Radmin sale marcado), o abrid el puerto UDP 7777 de quien crea la partida.
-`tools/lobby/lobby_server.c` es un servidor de salas opcional (emparejamiento, NAT punch y puente); se activa con `lobby=servidor` en `tvc.ini`.
+El juego online lo proporciona TvC Ember Netplay (proyecto aparte); este fork no incluye el modo online propio del original.
 
 ### Controles
 
@@ -354,7 +332,7 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 
 ### Estado
 
-Versión 0.4.2: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado) y online con rollback.
+Versión 0.4.2: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
 Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un *issue*.
 
 ### Cómo funciona

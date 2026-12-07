@@ -154,6 +154,7 @@ static bool build(bool update) {
     if (!copytree(SRC + L"\\dist", GO)) return step_fail(L"Could not copy the game files.");
     if (had) CopyFileW(keep.c_str(), ini.c_str(), FALSE);
     for (const wchar_t* old : {L"Jugar.bat", L"Jugar_online.bat", L"Jugar_diagnostico.bat", L"LEEME.txt", L"textures\\LEEME.txt"}) DeleteFileW((GO + L"\\" + old).c_str());   // pre-rename names
+    DeleteFileW((GO + L"\\Play_Online.bat").c_str());   // fork: upstream online off (left by older installs; online play is TvC Ember Netplay)
     if (!CopyFileW((WK + L"\\build\\tvc.exe").c_str(), (GO + L"\\tvc.exe").c_str(), FALSE)) return step_fail(L"Could not copy tvc.exe (is the game running?).");
     // tvc.exe only runs the disc it was built from: a DATA folder of the other region is replaced (saves in nand are kept)
     if (exists(dol) && game_id(data) != game_id(GD + L"\\DATA")) rmtree(GD + L"\\DATA");
@@ -171,7 +172,7 @@ static void finish_install() {
         DWORD one = 1; RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (BYTE*)&one, 4); RegSetValueExW(k, L"NoRepair", 0, REG_DWORD, (BYTE*)&one, 4); RegCloseKey(k); }
     wstring desk = known(FOLDERID_Desktop), sm = known(FOLDERID_Programs) + L"\\TvC Stars", out = dest + L"\\TvC_Stars", ico = out + L"\\tvc.exe";
     for (const wchar_t* old : {L"TvC Stars - Preparar.lnk", L"TvC Stars - Jugar.lnk", L"TvC Stars - Online.lnk", L"TvC Stars Online.lnk"}) DeleteFileW((desk + L"\\" + old).c_str());
-    CreateDirectoryW(sm.c_str(), 0); DeleteFileW((sm + L"\\TvC Stars Online.lnk").c_str());   // online is now a main-menu option
+    CreateDirectoryW(sm.c_str(), 0); DeleteFileW((sm + L"\\TvC Stars Online.lnk").c_str());   // no online shortcut (fork: online play is TvC Ember Netplay)
     shortcut(desk + L"\\TvC Stars.lnk", stub, dest, L"", ico);   // the launcher: Play / Update / Uninstall
     shortcut(sm + L"\\TvC Stars.lnk", stub, dest, L"", ico);
     shortcut(sm + L"\\TvC Stars (direct, no launcher).lnk", out + L"\\Play.bat", out, L"", ico);
@@ -334,7 +335,7 @@ static void paint(HDC dc) {
     if (mode == IDLE && launcher()) {
         wstring nv; { std::lock_guard<std::mutex> l(nv_mu); nv = new_ver; }
         card(g, 250, L"INSTALLED", L"TvC Stars " + (inst_ver.empty() ? wstring(VER) : inst_ver) + L"   ·   " + inst_dir,
-             nv.empty() ? L"Online play: in the game's menu, ONLINE ROLLBACK." : L"A new version is available (" + nv + L")! Press Update to install it.", nv.empty() ? 0x8D93B8 : 0x4ADE80);
+             nv.empty() ? L"Online play: TvC Ember Netplay (separate project)." : L"A new version is available (" + nv + L")! Press Update to install it.", nv.empty() ? 0x8D93B8 : 0x4ADE80);
         draw_btn(g, B_INSTALL, L"PLAY", 0);
         draw_btn(g, B_UPDATE, nv.empty() ? L"Update" : L"Update to " + nv, nv.empty() ? 1 : 0); draw_btn(g, B_UNINST, L"Uninstall", 1);
         draw_btn(g, B_FOLDER, L"Open folder", 2); draw_btn(g, B_VIDEO, L"HD videos (AI)", 2);
