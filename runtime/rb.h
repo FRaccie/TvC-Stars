@@ -58,6 +58,7 @@ typedef struct{
  void (*spec_start)(uint64_t key);
  void (*spec_build)(uint64_t h,const char*fs_src,int early,int boot);
  int  (*spec_state)(uint64_t h);              /* 0 none/building, 2 ready, 3 failed */
+ void (*kick)(void);                          /* optional: send the finished frame to the GPU before the pacing wait (swap then only presents) */
 }RB;
 
 extern const RB*rb;
