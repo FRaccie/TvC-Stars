@@ -1,5 +1,5 @@
 // TvC Stars installer: one exe = this stub + appended zip (tools + source) + 16-byte trailer {u64 offset, u32 files, u32 'TVCS'}.
-// Asks only for the user's game disc (ISO/RVZ/WBFS) and a folder; builds the native PC version there with the bundled toolchain.
+// Asks only for the user's game disc (ISO/RVZ/WIA/WBFS/GCZ/CISO) and a folder; builds the native PC version there with the bundled toolchain.
 // Also: update (GitHub releases, or this installer's newer payload), uninstall, links. Uses only what Windows ships (tar.exe, WinHTTP).
 // No game files are included. Build: clang++ -O2 -municode -mwindows installer.cpp -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -static
 #define UNICODE
@@ -100,8 +100,29 @@ static void probe_id(const char* id, double gb) {
 }
 // The data partition of an extracted disc: <folder>\sys\main.dol or <folder>\DATA\sys\main.dol (Dolphin's "Extract Entire Partition").
 static wstring data_of(const wstring& f) { if (exists(f + L"\\sys\\main.dol")) return f; if (exists(f + L"\\DATA\\sys\\main.dol")) return f + L"\\DATA"; return L""; }
+// The disc formats: ISO, RVZ and WIA (disc header copied at 0x58), WBFS (at 0x200) and CISO (first block at 0x8000) are
+// read here at once. GCZ (compressed blocks) and anything else go through DolphinTool's "header", which reads every format
+// Dolphin does; without DolphinTool yet (the full installer's tools are in its payload) a GCZ is checked when the build starts.
+static const wchar_t* DISC_FORMATS = L"ISO, RVZ, WIA, WBFS, GCZ or CISO";
+template <class F> static int run(const wstring& cmd, const wstring& cwd, F fn);
+static bool vcrt_present(wstring& have);
+static void cli_disc();
+static bool iso_tool;                    // the ID is still to be read by DolphinTool (build() does it before anything else)
+static wstring lower(wstring s) { for (auto& c : s) c = towlower(c); return s; }
+static wstring dolphin_tool() {
+    for (const wstring& d : {tools_dir, dest + L"\\tools"}) if (!d.empty() && exists(d + L"\\dolphin\\DolphinTool.exe")) return d + L"\\dolphin\\DolphinTool.exe";
+    return L"";
+}
+// DolphinTool header -j: {"game_id":"STKP08",...}. False when it cannot read the file.
+static bool probe_with_tool(const wstring& tool, double gb) {
+    std::string js; int rc = run(L"\"" + tool + L"\" header -j -i \"" + iso + L"\"", L"", [&](const std::string& l) { js += l; });
+    size_t p = js.find("\"game_id\":\""); if (rc != 0 || p == std::string::npos || js.size() < p + 17) return false;
+    char id[7] = {}; memcpy(id, js.c_str() + p + 11, 6);
+    for (char c : std::string(id)) if (!isalnum((unsigned char)c)) return false;
+    iso_tool = false; probe_id(id, gb); return true;
+}
 static void probe_iso() {
-    iso_ok = 0; iso_info = L"Cannot read the file."; iso_state = "unreadable"; iso_id.clear(); data_dir.clear();
+    iso_ok = 0; iso_info = L"Cannot read the file."; iso_state = "unreadable"; iso_id.clear(); data_dir.clear(); iso_tool = false;
     DWORD a = GetFileAttributesW(iso.c_str());
     if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {   // an extracted disc
         wstring d = data_of(iso); char id[7] = {};
@@ -110,11 +131,32 @@ static void probe_iso() {
         size_t n = fread(id, 1, 6, f); fclose(f); if (n != 6) return;
         data_dir = d; probe_id(id, 0); return;
     }
+    wstring name = lower(iso), ext = name.substr(name.find_last_of(L".\\/") == wstring::npos ? name.size() : name.find_last_of(L".\\/"));
+    // A split WBFS (name.wbfs + name.wbf1, name.wbf2, ...): one part is not a disc, and the parts are not read together here.
+    bool part = ext.size() == 5 && ext.compare(0, 4, L".wbf") == 0 && iswdigit(ext[4]);
+    if (part || (ext == L".wbfs" && exists(iso.substr(0, iso.size() - 1) + L"1"))) {
+        iso_state = "split"; iso_info = L"This is a split WBFS image (.wbfs with .wbf1 parts). Join the parts or convert the disc to RVZ with Dolphin, then pick that file."; return; }
     FILE* f = _wfopen(iso.c_str(), L"rb"); if (!f) return;
-    unsigned char b[0x400] = {}; size_t n = fread(b, 1, sizeof b, f); _fseeki64(f, 0, SEEK_END); double gb = _ftelli64(f) / 1073741824.0; fclose(f);
-    size_t o = 0; if (!memcmp(b, "RVZ\x01", 4) || !memcmp(b, "WIA\x01", 4)) o = 0x58; else if (!memcmp(b, "WBFS", 4)) o = 0x200;
-    if (n < o + 0x60 || b[o + 0x18] != 0x5D || b[o + 0x19] != 0x1C || b[o + 0x1A] != 0x9E || b[o + 0x1B] != 0xA3) { iso_state = "not-wii"; iso_info = L"Not a Wii disc (use an ISO, RVZ or WBFS)."; return; }
-    char id[7] = {}; memcpy(id, b + o, 6); probe_id(id, gb);
+    static unsigned char b[0x8400]; memset(b, 0, sizeof b); size_t n = fread(b, 1, sizeof b, f); _fseeki64(f, 0, SEEK_END); double gb = _ftelli64(f) / 1073741824.0; fclose(f);
+    if (n == 0) { iso_info = L"The file is empty or cannot be read."; return; }
+    bool raw = true; size_t o = 0;   // raw: the disc's own first bytes (ISO, CISO), where an NKit image leaves its mark
+    if (!memcmp(b, "RVZ\x01", 4) || !memcmp(b, "WIA\x01", 4)) o = 0x58, raw = false; else if (!memcmp(b, "WBFS", 4)) o = 0x200, raw = false;
+    else if (!memcmp(b, "CISO", 4)) { if (!b[8]) { iso_info = L"This CISO image does not start with the disc header: convert it to RVZ with Dolphin."; return; } o = 0x8000; }
+    bool gcz = b[0] == 0x01 && b[1] == 0xC0 && b[2] == 0x0B && b[3] == 0xB1;
+    bool nkit = name.find(L".nkit.") != wstring::npos;
+    bool wii = n >= o + 0x60 && b[o + 0x18] == 0x5D && b[o + 0x19] == 0x1C && b[o + 0x1A] == 0x9E && b[o + 0x1B] == 0xA3;
+    if (wii && raw && n >= o + 0x204 && !memcmp(b + o + 0x200, "NKIT", 4)) nkit = true;
+    if (nkit) { iso_state = "nkit"; iso_info = L"NKit images are not supported: they can be missing parts of the disc. Dump the disc again as RVZ or ISO (Dolphin)."; return; }
+    if (wii) { char id[7] = {}; memcpy(id, b + o, 6); probe_id(id, gb); return; }
+    wstring tool = dolphin_tool();
+    if (!tool.empty()) {
+        if (probe_with_tool(tool, gb)) return;
+        iso_state = "not-wii"; iso_info = wstring(L"DolphinTool cannot read this file as a disc image: it is damaged, encrypted in a way Dolphin does not know, or not a Wii disc (use ") + DISC_FORMATS + L").";
+        return;
+    }
+    if (gcz && !cli) { iso_ok = 1; iso_state = "ok"; iso_tool = true; iso_info = L"GCZ image: the disc is checked when the install starts."; return; }   // the payload's DolphinTool reads it in build()
+    if (gcz) { iso_state = "needs-tools"; iso_info = L"A GCZ image is read with DolphinTool: give --tools <folder>."; return; }
+    iso_state = "not-wii"; iso_info = wstring(L"Not a Wii disc image (use ") + DISC_FORMATS + L").";
 }
 
 // ---------- processes ----------
@@ -227,6 +269,11 @@ static bool build(bool update) {
     wstring GD = game_dir(GO);
     wstring data, dol = GD + L"\\DATA\\sys\\main.dol";
     { bool image = !(update && exists(dol)) && data_dir.empty(); if (!ensure_vcrt(HT, image)) return false; }
+    if (iso_tool && data_dir.empty() && !(update && exists(dol))) {   // a GCZ picked before DolphinTool was at hand: its ID, before it is read
+        set_step("disc", L"Checking your copy of the game…", iso, -1);
+        if (!probe_with_tool(HT + L"\\dolphin\\DolphinTool.exe", 0)) return step_fail(wstring(L"DolphinTool cannot read this file as a disc image: it is damaged, encrypted in a way Dolphin does not know, or not a Wii disc (use ") + DISC_FORMATS + L").");
+        cli_disc(); if (iso_ok != 1) return step_fail(iso_info);
+    }
     if (update && exists(dol)) data = GD + L"\\DATA";
     else if (!data_dir.empty()) data = data_dir;   // an extracted disc: read in place, copied into the game folder at the end
     else {
@@ -367,7 +414,7 @@ static bool pick(bool folder, wstring& out) {
     IFileOpenDialog* d = 0; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, 0, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, (void**)&d))) return false;
     DWORD o; d->GetOptions(&o); d->SetOptions(o | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     if (folder) d->SetTitle(L"Choose where to install (a «TvC Stars» folder will be created)");
-    else { COMDLG_FILTERSPEC f[2] = {{L"Wii disc (ISO, RVZ, WBFS)", L"*.iso;*.rvz;*.wbfs;*.wia;*.gcz"}, {L"All files", L"*.*"}}; d->SetFileTypes(2, f); d->SetTitle(L"Choose your copy of Tatsunoko vs. Capcom"); }
+    else { COMDLG_FILTERSPEC f[2] = {{L"Wii disc (ISO, RVZ, WIA, WBFS, GCZ, CISO)", L"*.iso;*.rvz;*.wia;*.wbfs;*.gcz;*.ciso"}, {L"All files", L"*.*"}}; d->SetFileTypes(2, f); d->SetTitle(L"Choose your copy of Tatsunoko vs. Capcom"); }
     bool ok = false; if (SUCCEEDED(d->Show(hwnd))) { IShellItem* it = 0; if (SUCCEEDED(d->GetResult(&it))) { wchar_t* p = 0; if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) { out = p; CoTaskMemFree(p); ok = true; } it->Release(); } }
     d->Release(); return ok;
 }
@@ -442,7 +489,7 @@ static void paint(HDC dc) {
         draw_btn(g, B_UPDATE, nv.empty() ? L"Update" : L"Update to " + nv, nv.empty() ? 1 : 0); draw_btn(g, B_UNINST, L"Uninstall", 1);
         draw_btn(g, B_FOLDER, L"Open folder", 2); draw_btn(g, B_VIDEO, L"HD videos (AI)", 2);
     } else if (mode == IDLE) {
-        card(g, 250, L"YOUR GAME", iso.empty() ? L"Choose your copy or drag it onto this window" : iso, iso.empty() ? L"ISO, RVZ or WBFS (STKP08, STKE08 or STKJ08). The game is not included." : (iso_ok == 1 ? L"✓  " : L"✕  ") + iso_info,
+        card(g, 250, L"YOUR GAME", iso.empty() ? L"Choose your copy or drag it onto this window" : iso, iso.empty() ? L"ISO, RVZ, WIA, WBFS, GCZ or CISO (STKP08, STKE08 or STKJ08). The game is not included." : (iso_ok == 1 ? L"✓  " : L"✕  ") + iso_info,
              iso.empty() ? 0x8D93B8 : iso_ok == 1 ? 0x4ADE80 : 0xFF6B6B);
         wstring dsub = inst_dir.empty() ? L"About 4 GB of free space is needed." : L"Installed: version " + inst_ver + L" in " + inst_dir;
         card(g, 342, L"INSTALL FOLDER", dest, dsub, 0x8D93B8);
@@ -593,7 +640,7 @@ static int cli_main(int argc, wchar_t** argv) {
     bool any = verb != 0 || bad || !tools_dir.empty() || !src_dir.empty();
     if (!any) return -1;
     cli = true; cli_open_out(); out("@tvcs 1 " + w2u(VER));
-    if (verb <= 0 || bad) return cli_fail("usage", L"usage: --prepare <disc|extracted folder|-> <install folder> [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>] | --probe <disc|folder> | --play <install folder> [--wait] [-- args] | --vcruntime --tools <dir>", 2);
+    if (verb <= 0 || bad) return cli_fail("usage", L"usage: --prepare <disc|extracted folder|-> <install folder> [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>] | --probe <disc|folder> [--tools <dir>] | --play <install folder> [--wait] [-- args] | --vcruntime --tools <dir>", 2);
     for (auto& c : cmake_args) {   // only -DNAME=value, so nothing else reaches cmake's command line
         bool ok = c.size() > 3 && c.rfind(L"-D", 0) == 0 && c.find(L'=') != wstring::npos && c.find(L'"') == wstring::npos;
         for (size_t k = 2; ok && c[k] != L'='; k++) ok = iswalnum(c[k]) || c[k] == L'_' || c[k] == L':';
