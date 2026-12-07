@@ -168,6 +168,7 @@ stdout as lines that start with `@` (UTF-8, one per line); when started from a c
                       [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>]
 "TvC Stars Setup.exe" --probe <disc image | extracted disc>
 "TvC Stars Setup.exe" --play <install folder | game folder> [--wait] [-- <tvc.exe arguments>]
+"TvC Stars Setup.exe" --vcruntime --tools <dir>
 ```
 
 - `--prepare` does what the window's Install does, into `<install folder>\TvC_Stars`:
@@ -181,6 +182,14 @@ stdout as lines that start with `@` (UTF-8, one per line); when started from a c
   - `--disc-ids` limits the discs accepted (a build that only plays one region).
   - `--parent` ends the build (the installer and every tool it started, through a job object) when that process ends.
   - After a build, `TvC_Stars\tvcs-build.txt` says what it was built from (installer version, disc ID, options).
+- Before it reads the disc, `--prepare` checks the Microsoft Visual C++ runtime (x64) that DolphinTool and TvC Ember's
+  overlay need, 14.51 or later (`HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64`). Missing or older, it runs
+  the tools' `vcredist\vc_redist.x64.exe /install /quiet /norestart` (Windows asks for permission; step `vcruntime`):
+  0, 1638 (a newer one is there), 3010 and 1641 (restart later) go on, 1602 (cancelled) and other codes stop with
+  `@error build`. Without the redistributable in the tools it stops only when a disc image is to be read.
+  `TVCS_VCRT_FORCE=1` runs the redistributable even when the runtime is there (tests).
+- `--vcruntime` does only that check (and install), for a launcher that skips the build; `@done vcruntime` or
+  `@error vcruntime`.
 - `--probe` only reads the disc and prints its `@disc` line.
 - `--play` starts `tvc.exe <game|juego>\DATA\sys` from the game folder, as `Play.bat` does, and prints `@pid`.
 
@@ -191,12 +200,12 @@ Lines:
 | `@tvcs 1 <version>` | protocol 1, installer version; always first |
 | `@disc <ID or -> <ok, unsupported, not-tvc, not-wii, unreadable> <text>` | what the disc is |
 | `@log <file>` | the build log (`install.log`) |
-| `@step <id> <text>` | `tools`, `source`, `disc`, `check`, `translate`, `compile`, `setup` |
+| `@step <id> <text>` | `tools`, `source`, `vcruntime`, `disc`, `check`, `translate`, `compile`, `setup` |
 | `@progress <0.000 to 1.000, or -1>` | overall progress; -1 when it cannot be told |
 | `@detail <text>` | what is happening now (the file being compiled) |
 | `@done <game folder>` | finished; the folder with `tvc.exe` |
 | `@pid <pid>`, `@exit <code>` | `--play` (`@exit` with `--wait`) |
-| `@error <code> <text>` | `usage`, `disc-unsupported`, `disc-not-tvc`, `disc-not-wii`, `disc-unreadable`, `no-data`, `no-tools`, `folder`, `build`, `cancelled`, `not-installed`, `start` |
+| `@error <code> <text>` | `usage`, `disc-unsupported`, `disc-not-tvc`, `disc-not-wii`, `disc-unreadable`, `no-data`, `no-tools`, `folder`, `build`, `cancelled`, `not-installed`, `start`, `vcruntime` |
 
 Exit codes: 0 done, 1 error, 2 usage, 3 cancelled. Nothing of the game is in the installer or downloaded by it: the
 game is always built from the player's own disc.

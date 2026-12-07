@@ -146,6 +146,56 @@ static wstring known(REFKNOWNFOLDERID id) { wchar_t* p = 0; wstring r; if (SUCCE
 // ---------- install / update ----------
 static wstring fail_msg;
 static bool step_fail(const wstring& m) { fail_msg = m; return false; }
+
+// ---------- the Microsoft Visual C++ runtime ----------
+// DolphinTool.exe (Dolphin 2609b) and TvC Ember's overlay are built with MSVC 14.51 and need its x64 runtime, 14.51 or
+// later. The build tools carry Microsoft's redistributable as vcredist\vc_redist.x64.exe; when the runtime is missing
+// or older, it is installed with Windows' permission (UAC). TVCS_VCRT_FORCE=1 treats the runtime as missing (tests:
+// the redistributable then runs on a PC that has it, and answers 0 or 1638).
+static const wchar_t* VCRT_URL = L"https://aka.ms/vc14/vc_redist.x64.exe";
+static bool vcrt_present(wstring& have) {
+    HKEY k; DWORD inst = 0, maj = 0, mnr = 0, bld = 0;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64", 0, KEY_READ | KEY_WOW64_64KEY, &k) == ERROR_SUCCESS) {
+        DWORD n = 4; RegQueryValueExW(k, L"Installed", 0, 0, (BYTE*)&inst, &n); n = 4; RegQueryValueExW(k, L"Major", 0, 0, (BYTE*)&maj, &n);
+        n = 4; RegQueryValueExW(k, L"Minor", 0, 0, (BYTE*)&mnr, &n); n = 4; RegQueryValueExW(k, L"Bld", 0, 0, (BYTE*)&bld, &n); RegCloseKey(k);
+    }
+    have = inst ? std::to_wstring(maj) + L"." + std::to_wstring(mnr) + L"." + std::to_wstring(bld) : L"none";
+    return inst == 1 && (maj > 14 || (maj == 14 && mnr >= 51));
+}
+static bool vcrt_forced() { wchar_t b[8]; DWORD n = GetEnvironmentVariableW(L"TVCS_VCRT_FORCE", b, 8); return n && n < 8 && b[0] != L'0'; }
+// tools: the build tools folder; needed: false when nothing this run starts needs the runtime yet (a missing
+// redistributable is then only logged).
+static bool ensure_vcrt(const wstring& tools, bool needed) {
+    wstring have; bool ok = vcrt_present(have), forced = vcrt_forced();
+    { std::string l = "\nMicrosoft Visual C++ runtime (x64): " + w2u(have) + (ok ? " (14.51 or later)" : " (missing or older than 14.51)") + (forced ? ", TVCS_VCRT_FORCE: installing anyway" : "") + "\n"; logw(l.c_str()); }
+    if (ok && !forced) return true;
+    wstring exe = tools + L"\\vcredist\\vc_redist.x64.exe";
+    if (!exists(exe)) {
+        if (!needed) { logw("(no vcredist\\vc_redist.x64.exe in the build tools)\n"); return true; }
+        return step_fail(L"The Microsoft Visual C++ runtime (x64, 14.51 or later) is missing. Install it from " + wstring(VCRT_URL) + L", then try again.");
+    }
+    set_step("vcruntime", L"Installing the Microsoft Visual C++ runtime (needs your permission)…", L"TvC Ember and the disc reader need this Microsoft runtime. Windows asks for your permission to install it.", -1);
+    wstring args = L"/install /quiet /norestart";
+    { std::string l = "> \"" + w2u(exe) + "\" " + w2u(args) + "\n"; logw(l.c_str()); }
+    SHELLEXECUTEINFOW se = {sizeof se}; se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI; se.lpFile = exe.c_str(); se.lpParameters = args.c_str(); se.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&se) || !se.hProcess) {
+        DWORD e = GetLastError(); { std::string l = "(could not start: " + std::to_string(e) + ")\n"; logw(l.c_str()); }
+        if (e == ERROR_CANCELLED) return step_fail(L"The Microsoft Visual C++ runtime was not installed: the permission was refused. TvC Ember needs it: run the setup again and allow it.");
+        return step_fail(L"Could not start the Microsoft Visual C++ runtime's installer (error " + std::to_wstring(e) + L"). Install it from " + wstring(VCRT_URL) + L", then try again.");
+    }
+    while (WaitForSingleObject(se.hProcess, 250) == WAIT_TIMEOUT) if (cancel) { CloseHandle(se.hProcess); return step_fail(L"Cancelled."); }
+    DWORD rc = 1; GetExitCodeProcess(se.hProcess, &rc); CloseHandle(se.hProcess);
+    { std::string l = "(exit code " + std::to_string(rc) + ")\n"; logw(l.c_str()); }
+    set_detail(L"The Microsoft Visual C++ runtime\x2019s installer answered " + std::to_wstring(rc) + L".");
+    if (rc == 1602 || rc == 1223) return step_fail(L"The Microsoft Visual C++ runtime was not installed: it was cancelled. TvC Ember needs it: run the setup again and allow it.");
+    if (rc != 0 && rc != 1638 && rc != 3010 && rc != 1641) return step_fail(L"Installing the Microsoft Visual C++ runtime failed (code " + std::to_wstring(rc) + L"). Install it from " + wstring(VCRT_URL) + L", then try again.");
+    if (rc == 3010 || rc == 1641) set_detail(L"The Microsoft Visual C++ runtime is installed; Windows wants a restart later.");
+    if (!vcrt_present(have)) {   // 1638 means a newer one is there: the key must say so now
+        std::string l = "Microsoft Visual C++ runtime after the installer: " + w2u(have) + "\n"; logw(l.c_str());
+        return step_fail(L"The Microsoft Visual C++ runtime is still missing after its installer (" + have + L"). Install it from " + wstring(VCRT_URL) + L", then try again.");
+    }
+    return true;
+}
 static bool extract_payload() {
     set_step("tools", L"Copying the tools…", L"", 0);
     wstring zip = dest + L"\\_setup.zip"; FILE* f = _wfopen(me.c_str(), L"rb"); FILE* o = _wfopen(zip.c_str(), L"wb"); if (!f || !o) { if (f) fclose(f); if (o) fclose(o); return step_fail(L"Cannot write to the chosen folder."); }
@@ -176,6 +226,7 @@ static bool build(bool update) {
     }
     wstring GD = game_dir(GO);
     wstring data, dol = GD + L"\\DATA\\sys\\main.dol";
+    { bool image = !(update && exists(dol)) && data_dir.empty(); if (!ensure_vcrt(HT, image)) return false; }
     if (update && exists(dol)) data = GD + L"\\DATA";
     else if (!data_dir.empty()) data = data_dir;   // an extracted disc: read in place, copied into the game folder at the end
     else {
@@ -187,7 +238,7 @@ static bool build(bool update) {
     if (run0(PY + L" tools\\checkdol.py \"" + data + L"\\sys\\main.dol\"", SRC) != 0) return step_fail(L"This is not the right game: the European (STKP08), American (STKE08) or Japanese (STKJ08) version is required.");
     set_step("translate", L"Translating the game code to C…", L"A few minutes; progress moves in jumps.", -1);
     rmtree(SRC + L"\\gen"); if (run0(PY + L" tools\\emit.py \"" + data + L"\\sys\\main.dol\" gen", SRC) != 0 || run0(PY + L" tools\\postpatch.py gen", SRC) != 0) return step_fail(L"Translating the code failed.");
-    set_step("compile", L"Compiling the PC version…", L"This can take 10-20 minutes; that is normal.", 0.22f);
+    set_step("compile", L"Compiling the PC version…", L"This can take a few minutes; that is normal.", 0.22f);
     wstring extra; for (auto& a : cmake_args) extra += L" \"" + a + L"\"";
     if (run0(L"cmake -S . -B \"" + WK + L"\\build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_SUPPRESS_REGENERATION=ON" + extra, SRC) != 0) return step_fail(L"Preparing the build failed.");
     int rc = run(L"cmake --build \"" + WK + L"\\build\"", SRC, [](const std::string& l) { int a, b; if (l[0] == '[' && sscanf(l.c_str(), "[%d/%d]", &a, &b) == 2 && b > 0) {
@@ -521,7 +572,7 @@ static int cli_play(const wstring& dir, const std::vector<wstring>& args, bool w
     DWORD rc = 0; if (wait) { WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &rc); out("@exit " + std::to_string(rc)); }
     CloseHandle(pi.hProcess); return (int)rc;
 }
-// --prepare <disc|folder|-> <dir> | --probe <disc|folder> | --play <dir> [--wait] [-- <tvc.exe args>]; -1 = not command line mode.
+// --prepare <disc|folder|-> <dir> | --probe <disc|folder> | --play <dir> [--wait] [-- <tvc.exe args>] | --vcruntime --tools <dir>;
 static int cli_main(int argc, wchar_t** argv) {
     int verb = 0; wstring a1, a2; DWORD parent = 0; bool wait = false, bad = false; std::vector<wstring> pass;
     for (int i = 1; i < argc; i++) {
@@ -529,6 +580,7 @@ static int cli_main(int argc, wchar_t** argv) {
         if (a == L"--prepare" && need(2)) { verb = 1; a1 = argv[++i]; a2 = argv[++i]; }
         else if (a == L"--probe" && need(1)) { verb = 2; a1 = argv[++i]; }
         else if (a == L"--play" && need(1)) { verb = 3; a1 = argv[++i]; }
+        else if (a == L"--vcruntime") verb = 4;
         else if (a == L"--tools" && need(1)) tools_dir = argv[++i];
         else if (a == L"--source" && need(1)) src_dir = argv[++i];
         else if (a == L"--cmake" && need(1)) cmake_args.push_back(argv[++i]);
@@ -541,7 +593,7 @@ static int cli_main(int argc, wchar_t** argv) {
     bool any = verb != 0 || bad || !tools_dir.empty() || !src_dir.empty();
     if (!any) return -1;
     cli = true; cli_open_out(); out("@tvcs 1 " + w2u(VER));
-    if (verb <= 0 || bad) return cli_fail("usage", L"usage: --prepare <disc|extracted folder|-> <install folder> [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>] | --probe <disc|folder> | --play <install folder> [--wait] [-- args]", 2);
+    if (verb <= 0 || bad) return cli_fail("usage", L"usage: --prepare <disc|extracted folder|-> <install folder> [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>] | --probe <disc|folder> | --play <install folder> [--wait] [-- args] | --vcruntime --tools <dir>", 2);
     for (auto& c : cmake_args) {   // only -DNAME=value, so nothing else reaches cmake's command line
         bool ok = c.size() > 3 && c.rfind(L"-D", 0) == 0 && c.find(L'=') != wstring::npos && c.find(L'"') == wstring::npos;
         for (size_t k = 2; ok && c[k] != L'='; k++) ok = iswalnum(c[k]) || c[k] == L'_' || c[k] == L':';
@@ -549,6 +601,11 @@ static int cli_main(int argc, wchar_t** argv) {
     }
     if (verb == 2) { iso = a1; probe_iso(); cli_disc(); return iso_ok == 1 ? 0 : 1; }
     if (verb == 3) return cli_play(a1, pass, wait);
+    if (verb == 4) {   // --vcruntime --tools <dir>: only the Microsoft Visual C++ runtime check (and install), for a launcher that skips the build
+        if (tools_dir.empty()) return cli_fail("usage", L"--vcruntime needs --tools <dir>", 2);
+        if (!ensure_vcrt(tools_dir, true)) return cli_fail("vcruntime", fail_msg);
+        out("@done vcruntime"); return 0;
+    }
     return cli_prepare(a1, a2, parent);
 }
 
