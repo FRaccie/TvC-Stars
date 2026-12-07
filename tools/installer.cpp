@@ -1,5 +1,5 @@
 // TvC Stars installer: one exe = this stub + appended zip (tools + source) + 16-byte trailer {u64 offset, u32 files, u32 'TVCS'}.
-// Asks only for the user's game disc (ISO/RVZ/WBFS) and a folder; builds the native PC version there with the bundled toolchain.
+// Asks only for the user's game disc (ISO/RVZ/WIA/WBFS/GCZ/CISO) and a folder; builds the native PC version there with the bundled toolchain.
 // Also: update (GitHub releases, or this installer's newer payload), uninstall, links. Uses only what Windows ships (tar.exe, WinHTTP).
 // No game files are included. Build: clang++ -O2 -municode -mwindows installer.cpp -lgdiplus -lole32 -lshell32 -lwinhttp -ldwmapi -luuid -static
 #define UNICODE
@@ -67,19 +67,38 @@ static void reg_set(HKEY k, const wchar_t* name, const wstring& v) { RegSetValue
 static void load_install() { inst_dir = reg_get(REG, L"InstallDir"); inst_ver = reg_get(REG, L"Version"); if (!inst_dir.empty() && !exists(inst_dir + L"\\TvC_Stars\\tvc.exe")) inst_dir.clear(), inst_ver.clear(); }
 
 // ---------- disc probe ----------
-static void probe_iso() {
-    iso_ok = 0; iso_info = L"Cannot read the file.";
-    FILE* f = _wfopen(iso.c_str(), L"rb"); if (!f) return;
-    unsigned char b[0x400] = {}; size_t n = fread(b, 1, sizeof b, f); _fseeki64(f, 0, SEEK_END); double gb = _ftelli64(f) / 1073741824.0; fclose(f);
-    size_t o = 0; if (!memcmp(b, "RVZ\x01", 4) || !memcmp(b, "WIA\x01", 4)) o = 0x58; else if (!memcmp(b, "WBFS", 4)) o = 0x200;
-    if (n < o + 0x60 || b[o + 0x18] != 0x5D || b[o + 0x19] != 0x1C || b[o + 0x1A] != 0x9E || b[o + 0x1B] != 0xA3) { iso_info = L"Not a Wii disc (use an ISO, RVZ or WBFS)."; return; }
-    char id[7] = {}; memcpy(id, b + o, 6); wchar_t t[160];
-    if (!strcmp(id, "STKP08") || !strcmp(id, "STKE08") || !strcmp(id, "STKJ08")) { iso_ok = 1; swprintf(t, 160, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls · %.1f GB", id[3] == 'E' ? L"USA" : id[3] == 'J' ? L"Japan" : L"Europe", gb); }
-    else if (!strncmp(id, "STK", 3)) swprintf(t, 160, L"Version %hs: the European (STKP08), American (STKE08) and Japanese (STKJ08) versions are supported.", id);
-    else swprintf(t, 160, L"This disc (%hs) is not Tatsunoko vs. Capcom.", id);
+// ISO, RVZ and WIA (disc header copied at 0x58), WBFS (at 0x200) and CISO (first block at 0x8000) are read here at once. A GCZ
+// (compressed blocks) is read with DolphinTool's "header" when the build starts, once the tools are unpacked.
+static const wchar_t* DISC_FORMATS = L"ISO, RVZ, WIA, WBFS, GCZ or CISO";
+static bool iso_tool;                    // the ID is still to be read by DolphinTool (build() does it before anything else)
+static wstring lower(wstring s) { for (auto& c : s) c = towlower(c); return s; }
+static void probe_id(const char* id, double gb) {
+    wchar_t t[160];
+    if (!strcmp(id, "STKP08") || !strcmp(id, "STKE08") || !strcmp(id, "STKJ08")) { iso_ok = 1; if (gb > 0) swprintf(t, 160, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls · %.1f GB", id[3] == 'E' ? L"USA" : id[3] == 'J' ? L"Japan" : L"Europe", gb); else swprintf(t, 160, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls", id[3] == 'E' ? L"USA" : id[3] == 'J' ? L"Japan" : L"Europe"); }
+    else if (!strncmp(id, "STK", 3)) { iso_ok = 0; swprintf(t, 160, L"Version %hs: the European (STKP08), American (STKE08) and Japanese (STKJ08) versions are supported.", id); }
+    else { iso_ok = 0; swprintf(t, 160, L"This disc (%hs) is not Tatsunoko vs. Capcom.", id); }
     iso_info = t;
 }
-
+static void probe_iso() {
+    iso_ok = 0; iso_info = L"Cannot read the file."; iso_tool = false;
+    wstring name = lower(iso), ext = name.substr(name.find_last_of(L".\\/") == wstring::npos ? name.size() : name.find_last_of(L".\\/"));
+    bool part = ext.size() == 5 && ext.compare(0, 4, L".wbf") == 0 && iswdigit(ext[4]);
+    if (part || (ext == L".wbfs" && GetFileAttributesW((iso.substr(0, iso.size() - 1) + L"1").c_str()) != INVALID_FILE_ATTRIBUTES)) {
+        iso_info = L"This is a split WBFS image (.wbfs with .wbf1 parts). Join the parts or convert the disc to RVZ with Dolphin, then pick that file."; return; }
+    FILE* f = _wfopen(iso.c_str(), L"rb"); if (!f) return;
+    static unsigned char b[0x8400]; memset(b, 0, sizeof b); size_t n = fread(b, 1, sizeof b, f); _fseeki64(f, 0, SEEK_END); double gb = _ftelli64(f) / 1073741824.0; fclose(f);
+    bool raw = true; size_t o = 0;   // raw: the disc's own first bytes (ISO, CISO), where an NKit image leaves its mark
+    if (!memcmp(b, "RVZ\x01", 4) || !memcmp(b, "WIA\x01", 4)) o = 0x58, raw = false; else if (!memcmp(b, "WBFS", 4)) o = 0x200, raw = false;
+    else if (!memcmp(b, "CISO", 4)) { if (!b[8]) { iso_info = L"This CISO image does not start with the disc header: convert it to RVZ with Dolphin."; return; } o = 0x8000; }
+    bool gcz = b[0] == 0x01 && b[1] == 0xC0 && b[2] == 0x0B && b[3] == 0xB1;
+    bool nkit = name.find(L".nkit.") != wstring::npos;
+    bool wii = n >= o + 0x60 && b[o + 0x18] == 0x5D && b[o + 0x19] == 0x1C && b[o + 0x1A] == 0x9E && b[o + 0x1B] == 0xA3;
+    if (wii && raw && n >= o + 0x204 && !memcmp(b + o + 0x200, "NKIT", 4)) nkit = true;
+    if (nkit) { iso_info = L"NKit images are not supported: they can be missing parts of the disc. Dump the disc again as RVZ or ISO (Dolphin)."; return; }
+    if (wii) { char id[7] = {}; memcpy(id, b + o, 6); probe_id(id, gb); return; }
+    if (gcz) { iso_ok = 1; iso_tool = true; iso_info = L"GCZ image: the disc is checked when the install starts."; return; }
+    iso_info = wstring(L"Not a Wii disc image (use ") + DISC_FORMATS + L").";
+}
 // ---------- processes ----------
 // runs cmd hidden, feeds every output line to fn; returns exit code (-1 = could not start / cancelled)
 template <class F> static int run(const wstring& cmd, const wstring& cwd, F fn) {
@@ -265,7 +284,7 @@ static bool pick(bool folder, wstring& out) {
     IFileOpenDialog* d = 0; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, 0, CLSCTX_INPROC_SERVER, IID_IFileOpenDialog, (void**)&d))) return false;
     DWORD o; d->GetOptions(&o); d->SetOptions(o | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST));
     if (folder) d->SetTitle(L"Choose where to install (a «TvC Stars» folder will be created)");
-    else { COMDLG_FILTERSPEC f[2] = {{L"Wii disc (ISO, RVZ, WBFS)", L"*.iso;*.rvz;*.wbfs;*.wia;*.gcz"}, {L"All files", L"*.*"}}; d->SetFileTypes(2, f); d->SetTitle(L"Choose your copy of Tatsunoko vs. Capcom"); }
+    else { COMDLG_FILTERSPEC f[2] = {{L"Wii disc (ISO, RVZ, WIA, WBFS, GCZ, CISO)", L"*.iso;*.rvz;*.wia;*.wbfs;*.gcz;*.ciso"}, {L"All files", L"*.*"}}; d->SetFileTypes(2, f); d->SetTitle(L"Choose your copy of Tatsunoko vs. Capcom"); }
     bool ok = false; if (SUCCEEDED(d->Show(hwnd))) { IShellItem* it = 0; if (SUCCEEDED(d->GetResult(&it))) { wchar_t* p = 0; if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) { out = p; CoTaskMemFree(p); ok = true; } it->Release(); } }
     d->Release(); return ok;
 }
@@ -340,7 +359,7 @@ static void paint(HDC dc) {
         draw_btn(g, B_UPDATE, nv.empty() ? L"Update" : L"Update to " + nv, nv.empty() ? 1 : 0); draw_btn(g, B_UNINST, L"Uninstall", 1);
         draw_btn(g, B_FOLDER, L"Open folder", 2); draw_btn(g, B_VIDEO, L"HD videos (AI)", 2);
     } else if (mode == IDLE) {
-        card(g, 250, L"YOUR GAME", iso.empty() ? L"Choose your copy or drag it onto this window" : iso, iso.empty() ? L"ISO, RVZ or WBFS (STKP08, STKE08 or STKJ08). The game is not included." : (iso_ok == 1 ? L"✓  " : L"✕  ") + iso_info,
+        card(g, 250, L"YOUR GAME", iso.empty() ? L"Choose your copy or drag it onto this window" : iso, iso.empty() ? L"ISO, RVZ, WIA, WBFS, GCZ or CISO (STKP08, STKE08 or STKJ08). The game is not included." : (iso_ok == 1 ? L"✓  " : L"✕  ") + iso_info,
              iso.empty() ? 0x8D93B8 : iso_ok == 1 ? 0x4ADE80 : 0xFF6B6B);
         wstring dsub = inst_dir.empty() ? L"About 4 GB of free space is needed." : L"Installed: version " + inst_ver + L" in " + inst_dir;
         card(g, 342, L"INSTALL FOLDER", dest, dsub, 0x8D93B8);
