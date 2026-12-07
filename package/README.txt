@@ -10,21 +10,16 @@ RVZ or WBFS file.
    onto the window) and the folder, and press INSTALL. It takes 10-25 minutes:
    it extracts the game, translates it and compiles it on your PC.
    Nothing else needs to be installed: everything is included.
-   "Update" and "Uninstall" are in the same installer and in
-   Start -> TvC Stars -> "Update or uninstall TvC Stars".
+   "Update" and "Uninstall" are in the game's launcher.
 
 2. PLAY
-   "TvC Stars" shortcut on the desktop (or folder TvC_Stars -> Play.bat).
+   The "TvC Stars" shortcut on the desktop opens the launcher: PLAY,
+   Update (tells you when there is a new version), Uninstall and links.
+   To start without the launcher: folder TvC_Stars -> Play.bat.
    F1 = options menu, F11 = fullscreen, F12 = screenshot.
 
-3. PLAY ONLINE (against a friend)
-   "TvC Stars Online" shortcut (or TvC_Stars -> Play_Online.bat)
-   - One player chooses "Host a match" and gives the room code to the other.
-   - The other chooses "Join" and types the code.
-   Both of you need the same version installed (and the same region
-   of the game).
-   If your opponent cannot connect, the host must enable UPnP on the
-   router or forward UDP port 7777 to their PC.
+3. ONLINE
+   Online play is provided by TvC Ember Netplay (separate project).
 
 4. OPTIONAL: HIGH-QUALITY VIDEOS
    "Enhance_Videos.bat" AI-upscales the game videos (needs a modern

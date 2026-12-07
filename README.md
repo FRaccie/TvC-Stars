@@ -77,7 +77,6 @@ The installer is built with `tools/pack_installer.sh <tools folder> <output.exe>
 - The installer and `build.bat` accept all three versions; the region is detected automatically.
 - `tvc.exe` only runs the disc it was built from. To switch regions, reinstall or run `build.bat` again with the copy of the other region:
   `game\DATA` (or `juego\DATA` in older installs) is replaced and the saves of each region are kept separately.
-- For online play both players need the same region (checked when connecting).
 - The `language` option is meant for the PAL version (five languages); with NTSC-U the game uses the languages on its disc.
 - The Japanese version only uses the Japanese data on its disc (Japanese text): `language` does not apply and the virtual console is set to Japanese.
 - All three regions build from the same sources; the region is detected from `main.dol` (SHA-1). PAL is the reference:
@@ -121,6 +120,10 @@ This (rollback) branch ships `pgo/tvc.profdata` for the PAL version, recorded wi
 (`TVC_DET=1 TVC_DETFAST=1 TVC_QUICKVS=ryu,chu,cas,mor,1 TVC_PERFSTAT=2000 TVC_RENDERER=2`) and the same fight with
 `TVC_SYNCTEST=2 TVC_SYNCTEST_RESIM=1 TVC_RESIMDRAW=1`. For online play both players must use the same `.exe`.
 
+## Online
+
+Online play is provided by TvC Ember Netplay (separate project); this fork does not include upstream's built-in online mode.
+
 ## Controls
 
 | Action | PlayStation | Xbox | Switch Pro | Keyboard P1 |
@@ -152,7 +155,7 @@ Player 2 uses the second controller or the numeric keypad. Everything can be cha
 
 ## Status
 
-Version 0.1.0: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving).
+Version 0.4.2: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving).
 If you notice slowdowns, play with `Play_Diagnostics.bat` and attach the `diag.txt` to an *issue*.
 
 ## How it works
@@ -259,7 +262,6 @@ El instalador se genera con `tools/pack_installer.sh <carpeta tools> <salida.exe
 - El instalador y `build.bat` aceptan las tres versiones; la región se detecta sola.
 - `tvc.exe` solo funciona con el disco con el que se compiló. Para cambiar de región, vuelve a instalar o a ejecutar `build.bat`
   con la copia de la otra región: se sustituye `game\DATA` (o `juego\DATA` en instalaciones anteriores) y las partidas de cada región se conservan por separado.
-- Para jugar online los dos jugadores necesitan la misma región (se comprueba al conectar).
 - La opción `language` está pensada para la versión PAL (cinco idiomas); con NTSC-U el juego usa los idiomas de su disco.
 - La versión japonesa solo usa los datos japoneses de su disco (textos en japonés): `language` no se aplica y la consola virtual se configura en japonés.
 - Las tres regiones se compilan con las mismas fuentes; la región se detecta por `main.dol` (SHA-1). PAL es la referencia:
@@ -303,6 +305,10 @@ coincide y lo aprovecha poco). `pgo/` y los `.profraw` están en `.gitignore`.
 (`TVC_DET=1 TVC_DETFAST=1 TVC_QUICKVS=ryu,chu,cas,mor,1 TVC_PERFSTAT=2000 TVC_RENDERER=2`) y el mismo combate con
 `TVC_SYNCTEST=2 TVC_SYNCTEST_RESIM=1 TVC_RESIMDRAW=1`. Para el juego en red, ambos jugadores deben usar el mismo `.exe`.
 
+### † Online
+
+El juego online lo proporciona TvC Ember Netplay (proyecto aparte); este fork no incluye el modo online propio del original.
+
 ### Controles
 
 | Acción | PlayStation | Xbox | Switch Pro | Teclado J1 |
@@ -334,7 +340,7 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 
 ### Estado
 
-Versión 0.1.0: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
+Versión 0.4.2: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
 Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un *issue*.
 
 ### Cómo funciona

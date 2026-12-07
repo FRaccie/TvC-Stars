@@ -32,7 +32,7 @@ static FILE*cf;static int cfi=-1;
 uint64_t g_di_tb;uint64_t rt_tb(void);static void disc_read_(uint64_t off,uint32_t len,uint32_t dst);static void disc_read(uint64_t off,uint32_t len,uint32_t dst){uint64_t t0=rt_tb();disc_read_(off,len,dst);g_di_tb+=rt_tb()-t0;}static void disc_read_(uint64_t off,uint32_t len,uint32_t dst){dirty_range(dst,len);memset(MP(dst),0,len);
  for(int i=0;i<nvf;i++){uint64_t a=vf[i].off,b=a+vf[i].size;if(b<=off||a>=off+len)continue;
   uint64_t s=off>a?off:a,e=(off+len)<b?(off+len):b;if(cfi!=i){if(cf)fclose(cf);cf=fopen(vf[i].path,"rb");cfi=i;if(getenv("TVC_FILES"))fprintf(stderr,"[file] %s\n",vf[i].path+strlen(vf[i].path)-40>vf[i].path?vf[i].path+strlen(vf[i].path)-40:vf[i].path);}
-  {void vid_read(const char*,uint64_t);vid_read(vf[i].path,s-a);}if(!cf){fprintf(stderr,"[di] missing %s\n",vf[i].path);continue;}_fseeki64(cf,(int64_t)(s-a),SEEK_SET);fread(MP(dst+(uint32_t)(s-off)),1,(size_t)(e-s),cf);}}
+  {void vid_read(const char*,uint64_t);vid_read(vf[i].path,s-a);}if(!cf){fprintf(stderr,"[di] missing %s\n",vf[i].path);continue;}_fseeki64(cf,(int64_t)(s-a),SEEK_SET);{void st_touch(uint32_t,uint32_t);st_touch(dst+(uint32_t)(s-off),(uint32_t)(e-s));}fread(MP(dst+(uint32_t)(s-off)),1,(size_t)(e-s),cf);}}
 /* ---------- devices ---------- */
 enum{D_NONE,D_ES,D_FS,D_STM_IMM,D_STM_EV,D_DI,D_FILE,D_OTHER};
 typedef struct{int type;char name[64];FILE*f;}Fd;static Fd fds[32];
@@ -96,7 +96,7 @@ int ios_request(uint32_t r){
  switch(cmd){
  case 1:res=dev_open((const char*)MP(V(a0)),a1);fprintf(stderr,"[ios] open %s -> %d\n",(const char*)MP(V(a0)),res);{extern volatile int g_save_seen;if(strstr((const char*)MP(V(a0)),"backup.bin"))g_save_seen=1;}break;
  case 2:if(F){if(F->f)fclose(F->f);memset(F,0,sizeof*F);}break;
- case 3:if(F&&F->f){dirty_range(V(a0),a1);res=(int)fread(MP(V(a0)),1,a1,F->f);}else res=-4;break;
+ case 3:if(F&&F->f){dirty_range(V(a0),a1);void st_touch(uint32_t,uint32_t);st_touch(V(a0),a1);res=(int)fread(MP(V(a0)),1,a1,F->f);}else res=-4;break;
  case 4:if(F&&F->f)res=(int)fwrite(MP(V(a0)),1,a1,F->f);else res=-4;break;
  case 5:if(F&&F->f){fseek(F->f,(int32_t)a0,a1);res=(int)ftell(F->f);}else res=-4;break;
  case 6:

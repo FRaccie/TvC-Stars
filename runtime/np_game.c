@@ -1,5 +1,5 @@
 /* The TvC side of the netplay seam (netplay.h sections 1-2): BattleGame-shaped save/load/advance/hash over state.c, det.c
-   and the frame-top hook, with the session on its own host fiber so Advance is a plain call. */
+   and the frame-top hook, with the session on its own host stack so Advance is a plain call. */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,7 +9,7 @@
 #include "netplay.h"
 
 #define MODE_ADDR 0x80478594u
-#define STATE_LAYOUT 3                 /* bump when state.c's save contents change */
+#define STATE_LAYOUT 4                 /* bump when state.c's save contents change (4: guest threads on os.c stack switching) */
 
 /* ---- checksums: on checkpoint frames (every TVC_NET_HASHN-th frame, default 4) one 1 MB chunk of guest RAM, round-robin
    over MEM1 (24) + MEM2 (64): two machines on the same frames compare all of RAM every 88 checkpoints for ~0.07 ms per
@@ -51,18 +51,19 @@ void tvc_np_clear_failure(void){failure=0;}
 void tvc_np_local_input(TvcNpPad*o){uint32_t hi,lo=TVC_NP_NEUTRAL_LO;
  if(!det_script_hi(0,&hi)){void si_local_pad(uint32_t*,uint32_t*);si_local_pad(&hi,&lo);}o->hi=hi;o->lo=lo;}
 
-/* ---- the inversion: session fiber <-> guest parked at a frame top ---- */
-static void*guest_fiber,*sess_fiber;static void(*sess_main)(void*);static void*sess_user;static int attached;
-static VOID CALLBACK sess_entry(LPVOID p){(void)p;sess_main(sess_user);
+/* ---- the inversion: session stack <-> guest parked at a frame top (os.c side stack, the same stack switching as the
+   guest threads) ---- */
+void*os_side_new(void(*fn)(void*),void*arg,size_t size);void os_side_enter(void*s);void os_side_leave(void*s);
+static void*sess;static void(*sess_main)(void*);static void*sess_user;static int attached;
+static void sess_entry(void*p){(void)p;sess_main(sess_user);
  fprintf(stderr,"[np] session main returned: detaching\n");tvc_np_detach();}
 void tvc_np_attach(void(*m)(void*),void*u){sess_main=m;sess_user=u;attached=1;}
-void tvc_np_detach(void){attached=0;g_np=0;g_resim=0;for(;;)SwitchToFiber(guest_fiber);}   /* never resumed */
-void np_frame_top(void){           /* det.c rt_frame_top, on the guest fiber */
+void tvc_np_detach(void){attached=0;g_np=0;g_resim=0;for(;;)os_side_leave(sess);}   /* never resumed */
+void np_frame_top(void){           /* det.c rt_frame_top, on the guest thread */
  if(!attached)return;
- if(!sess_fiber){sess_fiber=CreateFiberEx(64<<10,4<<20,0,sess_entry,0);if(!sess_fiber){fprintf(stderr,"[np] CreateFiber failed\n");attached=0;g_np=0;return;}}
- guest_fiber=GetCurrentFiber();SwitchToFiber(sess_fiber);}
-void tvc_np_advance(const TvcNpFrameInputs*in,TvcNpPass pass){
+ if(!sess){sess=os_side_new(sess_entry,0,4u<<20);if(!sess){fprintf(stderr,"[np] session stack alloc failed\n");attached=0;g_np=0;return;}}
+ os_side_enter(sess);}void tvc_np_advance(const TvcNpFrameInputs*in,TvcNpPass pass){
  det_set_input(0,in->machine[0].hi,in->machine[0].lo);det_set_input(1,in->machine[1].hi,in->machine[1].lo);
  g_resim=pass!=TVC_NP_LIVE;
- SwitchToFiber(guest_fiber);         /* the guest runs one frame and switches back at its next frame top */
+ os_side_leave(sess);                /* the guest runs one frame and switches back at its next frame top */
  g_resim=0;}

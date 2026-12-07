@@ -26,25 +26,25 @@ static void*bput(Buf*b,const void*s,size_t n){if(b->n+n>b->cap){size_t c=b->cap?
 
 typedef struct{int id,cur;Buf undo;Buf misc;uint32_t nundo,stackbytes,misc_core,fgen;}Slot;
 static Slot slots[STATE_SLOTS];static int s_head=-1,s_count,s_nextid;   /* s_head = newest */
-static int inited;
 
 /* ---- external runtime state (os.c / runtime.c accessors) ---- */
-int os_nth(void);int os_cur(void);void*os_fiber(int i);Ctx*os_fiber_ctx(int i);void os_state_blobs(void(*cb)(void*,size_t));uint32_t os_fiber_gen(void);uint32_t*rt_spr_regs(void);
+int os_nth(void);int os_cur(void);Ctx*os_fiber_ctx(int i);void os_state_blobs(void(*cb)(void*,size_t));uint32_t os_fiber_gen(void);uint32_t*rt_spr_regs(void);
+int os_thread_parked(int i,uint8_t**sp,uint8_t**lo,uint8_t**hi);int os_thread_check(char*why,size_t n);int st_active(void);
 
-/* Win32 FIBER layout (x64, undocumented but stable since Vista): +0x10 StackBase, +0x18 StackLimit, +0x20 DeallocationStack,
-   +0x30 CONTEXT. Verified at runtime; fiber host restore is disabled if the check fails. */
-#define F_BASE 0x10
-#define F_LIMIT 0x18
-#define F_CTX 0x30
-#define F_END (F_CTX+sizeof(CONTEXT))
+/* Guest threads run on os.c's own stack switching (upstream's fib_switch): a parked thread's host state is its stack from
+   the saved sp (where fib_switch left its callee-saved registers and return address) up to the stack top, plus th[].sp
+   in the OS blob. Slots keep their stacks for good, and the thread generation guard (state_load) refuses a load when any
+   slot changed thread since the save. Checked once at the first save (os_thread_check); stack restore is off if it fails. */
 static int fiber_ok=-1;
-static int check_fiber_layout(void){uint8_t*f=(uint8_t*)GetCurrentFiber();NT_TIB*t=(NT_TIB*)NtCurrentTeb();
- if(*(void**)(f+F_BASE)!=t->StackBase){fprintf(stderr,"[state] FIBER layout check failed (StackBase)\n");return 0;}
- int n=os_nth(),cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*g=os_fiber(i);if(!g)continue;
-  uint64_t base=*(uint64_t*)(g+F_BASE),lim=*(uint64_t*)(g+F_LIMIT),rsp=((CONTEXT*)(g+F_CTX))->Rsp;
-  if(!(lim<=rsp&&rsp<base)){fprintf(stderr,"[state] FIBER layout check failed: fiber %d rsp=%llx not in [%llx,%llx)\n",i,(unsigned long long)rsp,(unsigned long long)lim,(unsigned long long)base);return 0;}}
- fprintf(stderr,"[state] FIBER layout ok (%d fibers, current %d)\n",n,cur);return 1;}
-
+static int check_thread_layout(void){char why[160];int ok=os_thread_check(why,sizeof why);
+ fprintf(stderr,"[state] thread layout %s (%s)\n",ok?"ok":"check FAILED, thread stacks are not saved",why);return ok;}
+/* this runtime's rollback is in use (si.c then leaves upstream's snapshot tests TVC_RBTEST / TVC_STTEST off): state.c
+   saved or loaded once, or a user of it was asked for in the environment */
+static int inited;
+int state_in_use(void){static int env=-1;if(env<0){const char*v[]={"TVC_SYNCTEST","TVC_STATETEST","TVC_STATEPROF","TVC_PERFSTAT_SAVE","TVC_NET","TVC_EMBER_NET"};env=0;
+  for(unsigned i=0;i<sizeof v/sizeof*v;i++){const char*e=getenv(v[i]);if(e&&*e&&*e!='0')env=1;}
+  if(env&&(getenv("TVC_RBTEST")||getenv("TVC_STTEST")))fprintf(stderr,"[state] TVC_RBTEST / TVC_STTEST ignored: this runtime's rollback (state.c) is in use\n");}
+ return inited||env;}
 /* misc state: serialize in a fixed order; load replays the same order */
 static Buf*mb;static uint8_t*mp_;
 static void cb_save(void*p,size_t n){bput(mb,p,n);}
@@ -77,13 +77,12 @@ static uint32_t misc_save(Buf*b,uint32_t*core){mb=b;b->n=0;uint32_t stk=0;if(mmi
  else{grp("mmio",0);bput(b,g_mmio_touched,sizeof g_mmio_touched);for(int k=0;k<512;k++)if(g_mmio_touched[k])bput(b,mmio_blk(k),256);}
  grp("locked cache",0);bput(b,MP(0xE0000000u),0x4000);                                      /* locked cache */
  *core=(uint32_t)b->n;grp("fiber stacks",0);
- /* parked fibers: host context + the live part of the stack, from just below the saved Rsp to StackBase (fullmisc: the
-    whole committed stack) */
- if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
-  uint64_t base=*(uint64_t*)(f+F_BASE),lim=*(uint64_t*)(f+F_LIMIT);
-  if(!fullmisc){uint64_t rsp=((CONTEXT*)(f+F_CTX))->Rsp,lo=(rsp-256)&~63ull;if(lo>lim&&lo<base)lim=lo;}
-  uint64_t len=base-lim;
-  bput(b,&lim,8);bput(b,&len,8);bput(b,f+F_BASE,F_END-F_BASE);bput(b,(void*)lim,len);stk+=(uint32_t)len;}}
+ /* parked threads: the live part of each stack, from just below the saved sp (fib_switch's frame) up to the stack top
+    (fullmisc: the whole stack). Records [slot int][len u64][bytes], ended by slot -1 */
+ if(fiber_ok){for(int i=0;i<n;i++){uint8_t*sp,*lo,*hi;if(!os_thread_parked(i,&sp,&lo,&hi))continue;
+  uint8_t*from=lo;if(!fullmisc){uint8_t*l=(uint8_t*)(((uint64_t)sp-256)&~63ull);if(l>lo&&l<hi)from=l;}
+  uint64_t len=(uint64_t)(hi-from);bput(b,&i,sizeof i);bput(b,&len,8);bput(b,from,len);stk+=(uint32_t)len;}}
+ {int end=-1;bput(b,&end,sizeof end);}
  return stk;}
 static void misc_load(Buf*b){mp_=b->d;
  ext_blobs(cb_load,1);
@@ -95,9 +94,11 @@ static void misc_load(Buf*b){mp_=b->d;
   for(int k=0;k<512;k++){if(msk[k]){memcpy(mmio_blk(k),mp_,256);mp_+=256;}
    else if(g_mmio_touched[k])memcpy(mmio_blk(k),mmio_init+k*256,256);}}   /* first written after that save: back to the initial contents */
  memcpy(MP(0xE0000000u),mp_,0x4000);mp_+=0x4000;
- if(fiber_ok){int cur=os_cur();for(int i=0;i<n;i++){if(i==cur)continue;uint8_t*f=os_fiber(i);if(!f)continue;
-  uint64_t lim,len;memcpy(&lim,mp_,8);memcpy(&len,mp_+8,8);mp_+=16;memcpy(f+F_BASE,mp_,F_END-F_BASE);mp_+=F_END-F_BASE;
-  memcpy((void*)lim,mp_,len);mp_+=len;}}}
+ /* thread stacks: the OS blob above has put back th[] (which thread is parked in which slot, at which sp) */
+ for(;;){int i;memcpy(&i,mp_,sizeof i);mp_+=sizeof i;if(i<0)break;uint64_t len;memcpy(&len,mp_,8);mp_+=8;uint8_t*sp,*lo,*hi;
+  if(os_thread_parked(i,&sp,&lo,&hi)&&len<=(uint64_t)(hi-lo))memcpy(hi-len,mp_,len);
+  else fprintf(stderr,"[state] load: thread %d has no parked stack for its saved %llu bytes (skipped)\n",i,(unsigned long long)len);
+  mp_+=len;}}
 
 static int undoold;static uint64_t*seenm;static uint32_t*touched;static uint32_t lut4[256];   /* lut4: 8 dirty-block bits -> 32 line bits */
 static void init(void){
@@ -108,7 +109,7 @@ static void init(void){
  mmio_init=malloc(512*256);for(int k=0;k<512;k++)memcpy(mmio_init+k*256,mmio_blk(k),256);
  seenm=calloc(M1_PAGES+M2_PAGES,8);touched=malloc((M1_PAGES+M2_PAGES)*4);
  for(int b=0;b<256;b++){uint32_t m=0;for(int i=0;i<8;i++)if(b>>i&1)m|=0xFu<<(4*i);lut4[b]=m;}
- if(fiber_ok<0)fiber_ok=check_fiber_layout();inited=1;}
+ if(fiber_ok<0)fiber_ok=check_thread_layout();if(st_active())fprintf(stderr,"[state] upstream's snapshot core (st_save) is active too: TVC_RBTEST / TVC_STTEST stop now\n");inited=1;}
 
 static uint32_t last_dirty;
 /* undo record: page index (4), mask of changed 64-byte lines (8), then the old shadow contents of those lines.

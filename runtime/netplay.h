@@ -25,12 +25,12 @@
 
      guest fiber (CPU thread)                         session fiber (tvc_np_attach'd main, runs GGPO/RollbackSession)
      ... game frame F-1 ...
-     rt_frame_top -> np_frame_top: SwitchToFiber --> session code runs with the guest PARKED at the top of frame F:
+     rt_frame_top -> np_frame_top: os_side_enter --> session code runs with the guest PARKED at the top of frame F:
                                                        Save(slot,F), Load(slot), checksums, network waits, ...
-                                                       Advance(inputs F,pass): set pads, SwitchToFiber(guest) ---+
+                                                       Advance(inputs F,pass): set pads, os_side_leave ------+
      <------------------------------------------------------------------------------------------------------------+
      ... game frame F runs (pads latched at its VIs) ...
-     rt_frame_top -> SwitchToFiber --> ----------------> Advance returns: the guest is parked at the top of F+1.
+     rt_frame_top -> os_side_enter --> ----------------> Advance returns: the guest is parked at the top of F+1.
 
    So "the state the next frame starts from" is always "the guest parked at a frame top", Save/Load/hash are only ever
    called there, and a rollback is Load(slot of G) followed by Advance(G..now-1, Resim) as plain calls, exactly like
