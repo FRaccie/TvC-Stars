@@ -17,7 +17,7 @@ The rename is fork-only. Pull requests meant for upstream are branched from `ori
 | `capturas\` | `screenshots\` | created at run time (F12) |
 | `dist/Jugar.bat` | `dist/Play.bat` | launcher |
 | `dist/Jugar_diagnostico.bat` | `dist/Play_Diagnostics.bat` | launcher |
-| `dist/Jugar_online.bat` | `dist/Play_Online.bat` | launcher |
+| `dist/Jugar_online.bat` | `dist/Play_Online.bat` (deleted since upstream online was switched off, see below) | launcher |
 | `dist/LEEME.txt`, `dist/textures/LEEME.txt` | `README.txt` | player notes |
 | `paquete/` | `package/` | installer payload sources |
 | `paquete/Mejorar_videos.bat` | `package/Enhance_Videos.bat` | optional video upscaler |
@@ -64,7 +64,7 @@ its README, apply the change to the Spanish part and translate it into the Engli
 The runtime never names the game folder: it gets `<folder>\DATA\sys` on the command line and keeps the save next to
 `DATA` (`<folder>\nand`, `<folder>\nand_online`). The data and the save therefore always stay together.
 
-- `Play.bat`, `Play_Diagnostics.bat`, `Play_Online.bat`: use `game\DATA\sys` when `game\DATA\sys\main.dol` exists,
+- `Play.bat`, `Play_Diagnostics.bat`: use `game\DATA\sys` when `game\DATA\sys\main.dol` exists,
   otherwise `juego\DATA\sys` if that exists. Nothing is moved, so an old install keeps its save in `juego\nand`.
 - `Enhance_Videos.bat`: same lookup for the videos (`game\` then `juego\`) and for the tools
   (`tools\` then `herramientas\`).
@@ -76,8 +76,8 @@ The runtime never names the game folder: it gets `<folder>\DATA\sys` on the comm
   - Deletes the superseded launcher and note files it shipped before (`Jugar*.bat`, `LEEME.txt`,
     `Mejorar_videos.bat`) and the old Start menu shortcuts. Since v0.4.2 the desktop and Start menu `TvC Stars`
     shortcuts open the launcher (the installed stub), which starts `tvc.exe` with `game\DATA\sys` (or `juego\DATA\sys`);
-    `TvC Stars (direct, no launcher)` runs `Play.bat`. The old `TvC Stars Online` shortcuts are deleted (online is a
-    main-menu entry now; `Play_Online.bat` is still shipped).
+    `TvC Stars (direct, no launcher)` runs `Play.bat`. The old `TvC Stars Online` shortcuts and a left-over
+    `Play_Online.bat` are deleted (online play is TvC Ember Netplay, see below).
   - Never moves, copies over or deletes `juego\nand`, `juego\nand_online` or `capturas\`.
 - Screenshots go to `screenshots\`. An existing `capturas\` folder is left as it is.
 
@@ -114,6 +114,48 @@ messages, `checkdol.py`, `build.bat`, the region-mismatch message box, the F1 me
 new commits, merge it again; when upstream merges a PR, the next `origin/main` merge brings the same change and git
 resolves it as already present.
 
+## Upstream online play (switched off)
+
+Online play in this fork is provided by TvC Ember Netplay, a separate project. Upstream's own online stack (delay /
+rollback netplay in `runtime/net.c`, the in-game lobby `runtime/lobby.cpp`, `--host` / `--join` / `--match`, save
+transfer to `nand_online`, UPnP / STUN, the firewall-rule prompt, the main-menu label ONLINE ROLLBACK, F2) is switched
+off by the CMake option `TVC_UPSTREAM_ONLINE` (default `OFF`; neither `build.bat` nor the installer sets it).
+Upstream's files stay in the tree unchanged so `git merge origin/main` stays easy; only upstream's snapshot core
+(`st_save` / `st_load` in `os.c`, thread switching, `TVC_RBTEST`, `TVC_DET`) is used, Ember brings its own netplay.
+
+With `OFF`, `tvc.exe` opens no network socket, creates no firewall rule and ignores `--host` / `--join` / `--match`
+(one `[online] ... ignored` log line). `-DTVC_UPSTREAM_ONLINE=ON` builds upstream's online play as before.
+
+Guarded spots (all marked `fork: upstream online off`):
+
+| File | What |
+|---|---|
+| `CMakeLists.txt` | the `option(TVC_UPSTREAM_ONLINE ...)` block after `target_link_options`: `OFF` marks `net.c` and `lobby.cpp` `HEADER_FILE_ONLY` (not compiled) and adds `runtime/net_off.c`; `ON` defines `TVC_UPSTREAM_ONLINE=1`. Upstream's `add_executable` source list is untouched. |
+| `runtime/net_off.c` | fork-only: do-nothing versions of the symbols of `net.c` / `lobby.cpp` (`g_net` = 0, `g_nand` = `"nand"`, `net_init`, `net_frame`, `net_quit`, `net_desync`, `net_key`, `lobby_*`). |
+| `runtime/hires.c` | `lbl_hook()` returns 0 at once: the Nintendo Wi-Fi Connection label keeps the game's own texture. |
+| `runtime/si.c` | the main-menu block that opens the lobby when A/Start is pressed on that entry (the entry does what the game does). |
+| `runtime/menu.cpp` | the F2 line in `menu_key()` (F2 is not taken). |
+| `runtime/config.c` | appending `online_name=` to `tvc.ini` (the `lobby=` / `online_name=` keys are still read and ignored). |
+| `runtime/region.c` | the `open the online lobby with F2` log line. |
+
+Player entry points removed: `dist/Play_Online.bat` (the installer deletes a copy left by an older install), the
+launcher's online hint (now "Online play: TvC Ember Netplay"), the online sections of `README.md` (both parts) and
+`package/README.txt` (one line each now). There never was an online item in the F1 menu or an installer firewall step.
+
+Merging upstream: a change to `net.c`, `lobby.cpp`, `lobby_proto.h` or `tools/lobby/` merges as usual (take upstream's
+version; the fork's English strings in `net.c` / `lobby.cpp` are only seen with `ON`). If upstream adds a new non-static
+function to `net.c` or `lobby.cpp` that other files call, add a stub to `net_off.c` (the `OFF` build fails to link
+otherwise). A new online call site elsewhere (another menu hook, a new socket user) gets its own
+`#ifdef TVC_UPSTREAM_ONLINE` with the marker comment and a row above. Upstream changes next to the guarded lines
+conflict only on those few lines: keep upstream's code inside the guard. If upstream adds online text to its README or
+`paquete/LEEME.txt`, leave it out of the fork's files. A new online file in `dist/` (launcher) is deleted in the fork.
+Check after a merge: build with the default options, then
+
+```powershell
+git grep -n -E 'lobby_|net_init|WSAStartup|socket\(|netsh|LBL_WFC' -- runtime ':!runtime/net.c' ':!runtime/lobby.cpp' ':!runtime/net_off.c'
+```
+
+and confirm every hit is inside a `TVC_UPSTREAM_ONLINE` guard or calls a stub.
 ## Syncing upstream
 
 Remotes: `origin` = kensaiken/TvC-Stars, `fork` = FRaccie/TvC-Stars.
@@ -169,7 +211,7 @@ Region items (upstream added PAL-only addresses; `runtime/region.c` now has them
 
 The data addresses were mapped through nearby `lis`/`addi` references with `tools/regionmap.py` (constant offset
 -0x400 for NTSC-U and -0x4580 for NTSC-J in that area, as for the mode struct). A region with `lbl_wfc = 0` does not
-rename the label and logs `[region] ... open the online lobby with F2`; F2 opens the lobby in every region.
+rename the label and logs `[region] ... open the online lobby with F2`; F2 opens the lobby in every region (all of this only with `TVC_UPSTREAM_ONLINE=ON`, see above).
 ### Expected conflicts
 
 Upstream changes to these files touch the renamed names or lines next to them:
@@ -185,8 +227,8 @@ Upstream changes to these files touch the renamed names or lines next to them:
 | `README.md` | the file is bilingual in the fork (English part + upstream's Spanish text). Upstream README changes always conflict: apply them to the Spanish part and translate them into the English part. |
 | `.gitignore` | `game/` and `screenshots/` lines. |
 | `runtime/menu.cpp` | (UI commit) the label / help / value string tables and key hints. A new upstream option adds a row to `label_of()` and `help_of()`: translate it. |
-| `runtime/net.c` | (UI commit) the `printf` / `fail()` / `MessageBoxA` lines; most are long one-liners, so any upstream change to the online code there conflicts. Easiest: take upstream's file, re-apply the strings (list in the v0.4.2 merge commit) and `sf_init()`. |
-| `runtime/lobby.cpp` | (UI) every `L"..."` the player sees; re-translate upstream's new lines. |
+| `runtime/net.c` | (only built with `TVC_UPSTREAM_ONLINE=ON`) (UI commit) the `printf` / `fail()` / `MessageBoxA` lines; most are long one-liners, so any upstream change to the online code there conflicts. Easiest: take upstream's file, re-apply the strings (list in the v0.4.2 merge commit) and `sf_init()`. |
+| `runtime/lobby.cpp` | (only built with `TVC_UPSTREAM_ONLINE=ON`) (UI) every `L"..."` the player sees; re-translate upstream's new lines. |
 | `runtime/gx.c`, `runtime/render.c` | PR #4 (det EFB stamp) sits in `wgp_push` / `efb_lookup`; any upstream change to the FIFO write path conflicts. Keep `dl_track()` before every ring write. |
 | `runtime/os.c`, `runtime/runtime.c` | `g_region` lookups (`is_idle`, `TVC_MODELOG`) and the PGO writer next to upstream's scheduling / pacing code. |
 | `runtime/si.c`, `runtime/hires.c` | upstream adds raw PAL addresses / texture hashes here; move each into `Region` (`region.h` / `region.c`). |
