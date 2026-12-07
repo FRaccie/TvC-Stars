@@ -51,9 +51,28 @@ static bool launcher() { return !pay_off && !inst_dir.empty(); }   // installed 
 static std::mutex nv_mu; static wstring new_ver;                    // newer release on GitHub, if any
 static void play();
 
-static void set_status(const wstring& t, const wstring& d, float p) { std::lock_guard<std::mutex> l(mu); st_title = t; st_detail = d; prog = p; }
-static void set_detail(const wstring& d) { std::lock_guard<std::mutex> l(mu); st_detail = d; }
-static void set_prog(float p) { std::lock_guard<std::mutex> l(mu); prog = p; }
+// ---------- command line mode (--prepare / --play / --probe): no window, progress as "@" lines on stdout ----------
+// Used by launchers (Ember Games Launcher, RecompLauncher). Protocol: docs/FORK.md, "Installer command line".
+static bool cli;                                 // no window, no registry, no shortcuts
+static wstring tools_dir, src_dir, data_dir;     // --tools, --source, and a disc given as an extracted folder
+static std::vector<wstring> cmake_args;          // --cmake -DNAME=value (all builds of one release must match)
+static std::string disc_ids;                     // --disc-ids: the discs the caller accepts (empty: every supported one)
+static HANDLE out_h = INVALID_HANDLE_VALUE, job;
+static float out_prog = -2;
+static std::string w2u(const wstring& s);
+static void out(const std::string& line) {
+    if (!cli || out_h == INVALID_HANDLE_VALUE) return;
+    std::string l = line; for (char& c : l) if (c == '\n' || c == '\r') c = ' '; l += '\n';
+    static std::mutex om; std::lock_guard<std::mutex> g(om); DWORD n; WriteFile(out_h, l.data(), (DWORD)l.size(), &n, 0);
+}
+static void out_progress(float p) {   // only real changes, so a compile does not flood the pipe
+    if (p == out_prog || (p >= 0 && out_prog >= 0 && fabsf(p - out_prog) < 0.002f && p < 1)) return;
+    out_prog = p; char b[32]; snprintf(b, sizeof b, "@progress %.3f", p < 0 ? -1.f : p); out(b);
+}
+static void set_status(const wstring& t, const wstring& d, float p) { { std::lock_guard<std::mutex> l(mu); st_title = t; st_detail = d; prog = p; } if (!d.empty()) out("@detail " + w2u(d)); out_progress(p); }
+static void set_step(const char* id, const wstring& t, const wstring& d, float p) { out(std::string("@step ") + id + " " + w2u(t)); set_status(t, d, p); }
+static void set_detail(const wstring& d) { { std::lock_guard<std::mutex> l(mu); st_detail = d; } out("@detail " + w2u(d)); }
+static void set_prog(float p) { { std::lock_guard<std::mutex> l(mu); prog = p; } out_progress(p); }
 static void logw(const char* s) { if (glog) { fputs(s, glog); fflush(glog); } }
 static bool exists(const wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
 static wstring u2w(const std::string& s) { int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, 0, 0); wstring w(n ? n - 1 : 0, 0); if (n) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n); return w; }
@@ -67,17 +86,35 @@ static void reg_set(HKEY k, const wchar_t* name, const wstring& v) { RegSetValue
 static void load_install() { inst_dir = reg_get(REG, L"InstallDir"); inst_ver = reg_get(REG, L"Version"); if (!inst_dir.empty() && !exists(inst_dir + L"\\TvC_Stars\\tvc.exe")) inst_dir.clear(), inst_ver.clear(); }
 
 // ---------- disc probe ----------
+static std::string iso_id, iso_state;   // the disc's ID and, for --probe / --prepare: ok, unsupported, not-tvc, not-wii, unreadable
+static void probe_id(const char* id, double gb) {
+    wchar_t t[200]; iso_id = id;
+    bool known = !strcmp(id, "STKP08") || !strcmp(id, "STKE08") || !strcmp(id, "STKJ08");
+    bool wanted = disc_ids.empty() || disc_ids.find(id) != std::string::npos;
+    const wchar_t* region = id[3] == 'E' ? L"USA" : id[3] == 'J' ? L"Japan" : L"Europe";
+    if (known && wanted) { iso_ok = 1; iso_state = "ok"; if (gb > 0) swprintf(t, 200, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls · %.1f GB", region, gb); else swprintf(t, 200, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls", region); }
+    else if (known) { iso_state = "unsupported"; swprintf(t, 200, L"Version %hs (%ls) is not supported by this build; it needs %hs.", id, region, disc_ids.c_str()); }
+    else if (!strncmp(id, "STK", 3)) { iso_state = "unsupported"; swprintf(t, 200, L"Version %hs: the European (STKP08), American (STKE08) and Japanese (STKJ08) versions are supported.", id); }
+    else { iso_state = "not-tvc"; swprintf(t, 200, L"This disc (%hs) is not Tatsunoko vs. Capcom.", id); }
+    iso_info = t;
+}
+// The data partition of an extracted disc: <folder>\sys\main.dol or <folder>\DATA\sys\main.dol (Dolphin's "Extract Entire Partition").
+static wstring data_of(const wstring& f) { if (exists(f + L"\\sys\\main.dol")) return f; if (exists(f + L"\\DATA\\sys\\main.dol")) return f + L"\\DATA"; return L""; }
 static void probe_iso() {
-    iso_ok = 0; iso_info = L"Cannot read the file.";
+    iso_ok = 0; iso_info = L"Cannot read the file."; iso_state = "unreadable"; iso_id.clear(); data_dir.clear();
+    DWORD a = GetFileAttributesW(iso.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {   // an extracted disc
+        wstring d = data_of(iso); char id[7] = {};
+        FILE* f = d.empty() ? 0 : _wfopen((d + L"\\sys\\boot.bin").c_str(), L"rb");
+        if (!f) { iso_state = "not-wii"; iso_info = L"No sys\\main.dol in this folder: pick the extracted data partition (the folder with sys and files)."; return; }
+        size_t n = fread(id, 1, 6, f); fclose(f); if (n != 6) return;
+        data_dir = d; probe_id(id, 0); return;
+    }
     FILE* f = _wfopen(iso.c_str(), L"rb"); if (!f) return;
     unsigned char b[0x400] = {}; size_t n = fread(b, 1, sizeof b, f); _fseeki64(f, 0, SEEK_END); double gb = _ftelli64(f) / 1073741824.0; fclose(f);
     size_t o = 0; if (!memcmp(b, "RVZ\x01", 4) || !memcmp(b, "WIA\x01", 4)) o = 0x58; else if (!memcmp(b, "WBFS", 4)) o = 0x200;
-    if (n < o + 0x60 || b[o + 0x18] != 0x5D || b[o + 0x19] != 0x1C || b[o + 0x1A] != 0x9E || b[o + 0x1B] != 0xA3) { iso_info = L"Not a Wii disc (use an ISO, RVZ or WBFS)."; return; }
-    char id[7] = {}; memcpy(id, b + o, 6); wchar_t t[160];
-    if (!strcmp(id, "STKP08") || !strcmp(id, "STKE08") || !strcmp(id, "STKJ08")) { iso_ok = 1; swprintf(t, 160, L"Tatsunoko vs. Capcom: Ultimate All-Stars · %ls · %.1f GB", id[3] == 'E' ? L"USA" : id[3] == 'J' ? L"Japan" : L"Europe", gb); }
-    else if (!strncmp(id, "STK", 3)) swprintf(t, 160, L"Version %hs: the European (STKP08), American (STKE08) and Japanese (STKJ08) versions are supported.", id);
-    else swprintf(t, 160, L"This disc (%hs) is not Tatsunoko vs. Capcom.", id);
-    iso_info = t;
+    if (n < o + 0x60 || b[o + 0x18] != 0x5D || b[o + 0x19] != 0x1C || b[o + 0x1A] != 0x9E || b[o + 0x1B] != 0xA3) { iso_state = "not-wii"; iso_info = L"Not a Wii disc (use an ISO, RVZ or WBFS)."; return; }
+    char id[7] = {}; memcpy(id, b + o, 6); probe_id(id, gb);
 }
 
 // ---------- processes ----------
@@ -85,6 +122,7 @@ static void probe_iso() {
 template <class F> static int run(const wstring& cmd, const wstring& cwd, F fn) {
     SECURITY_ATTRIBUTES sa = {sizeof sa, 0, TRUE}; HANDLE rd, wr; if (!CreatePipe(&rd, &wr, &sa, 0)) return -1; SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     STARTUPINFOW si = {sizeof si}; si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE; si.hStdOutput = si.hStdError = wr; si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    static HANDLE nul = INVALID_HANDLE_VALUE; if (cli) { if (nul == INVALID_HANDLE_VALUE) nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, 0); si.hStdInput = nul; }   // never the caller's pipe
     PROCESS_INFORMATION pi; wstring c = cmd; { std::string l = "\n> " + w2u(cmd) + "\n"; logw(l.c_str()); }
     if (!CreateProcessW(0, &c[0], 0, 0, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, 0, cwd.empty() ? 0 : cwd.c_str(), &si, &pi)) { CloseHandle(rd); CloseHandle(wr); logw("(could not start)\n"); return -1; }
     CloseHandle(wr); child = pi.hProcess; std::string line; char buf[4096]; DWORD got;
@@ -109,7 +147,7 @@ static wstring known(REFKNOWNFOLDERID id) { wchar_t* p = 0; wstring r; if (SUCCE
 static wstring fail_msg;
 static bool step_fail(const wstring& m) { fail_msg = m; return false; }
 static bool extract_payload() {
-    set_status(L"Copying the tools…", L"", 0);
+    set_step("tools", L"Copying the tools…", L"", 0);
     wstring zip = dest + L"\\_setup.zip"; FILE* f = _wfopen(me.c_str(), L"rb"); FILE* o = _wfopen(zip.c_str(), L"wb"); if (!f || !o) { if (f) fclose(f); if (o) fclose(o); return step_fail(L"Cannot write to the chosen folder."); }
     _fseeki64(f, 0, SEEK_END); int64_t end = _ftelli64(f) - 16, left = end - (int64_t)pay_off; _fseeki64(f, (int64_t)pay_off, SEEK_SET); static char buf[1 << 20]; int64_t tot = left;
     while (left > 0) { size_t c = fread(buf, 1, left > (int64_t)sizeof buf ? sizeof buf : (size_t)left, f); if (!c || fwrite(buf, 1, c, o) != c) break; left -= c; set_prog(0.03f * (1 - (float)left / tot)); }
@@ -126,30 +164,37 @@ static bool extract_payload() {
     return true;
 }
 static std::string game_id(const wstring& data) { char id[7] = {}; FILE* f = _wfopen((data + L"\\sys\\boot.bin").c_str(), L"rb"); if (f) { fread(id, 1, 6, f); fclose(f); } return id; }
+static wstring game_dir(const wstring& GO) {   // game data + save live in "game"; installs made before the rename keep using "juego" in place (Play*.bat fall back to it)
+    return GO + (!exists(GO + L"\\game\\DATA\\sys\\main.dol") && exists(GO + L"\\juego\\DATA\\sys\\main.dol") ? L"\\juego" : L"\\game"); }
 static bool build(bool update) {
-    wstring HT = dest + L"\\tools", TC = HT + L"\\toolchain", PY = L"\"" + TC + L"\\python\\python.exe\"", SRC = dest + L"\\source", WK = dest + L"\\work", GO = dest + L"\\TvC_Stars";
+    wstring HT = tools_dir.empty() ? dest + L"\\tools" : tools_dir, TC = HT + L"\\toolchain", PY = L"\"" + TC + L"\\python\\python.exe\"", SRC = dest + L"\\source", WK = dest + L"\\work", GO = dest + L"\\TvC_Stars";
     rmtree(dest + L"\\trabajo");   // pre-rename work folder
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); wstring path = TC + L"\\bin;" + sys + L";" + wstring(sys).substr(0, wcslen(sys) - 9); SetEnvironmentVariableW(L"PATH", path.c_str());
-    // game data + save live in "game"; installs made before the rename keep using "juego" in place (Play*.bat fall back to it)
-    wstring GD = GO + (!exists(GO + L"\\game\\DATA\\sys\\main.dol") && exists(GO + L"\\juego\\DATA\\sys\\main.dol") ? L"\\juego" : L"\\game");
+    if (!src_dir.empty()) {   // --source: build this tree instead of the payload's (a copy: gen\ is made inside the source folder)
+        set_step("source", L"Copying the source…", src_dir, -1); rmtree(SRC);
+        if (!copytree(src_dir, SRC) || !exists(SRC + L"\\CMakeLists.txt")) return step_fail(L"Could not copy the source (" + src_dir + L").");
+    }
+    wstring GD = game_dir(GO);
     wstring data, dol = GD + L"\\DATA\\sys\\main.dol";
     if (update && exists(dol)) data = GD + L"\\DATA";
+    else if (!data_dir.empty()) data = data_dir;   // an extracted disc: read in place, copied into the game folder at the end
     else {
-        set_status(L"Reading your copy of the game…", iso, -1); rmtree(WK); CreateDirectoryW(WK.c_str(), 0);
+        set_step("disc", L"Reading your copy of the game…", iso, -1); rmtree(WK); CreateDirectoryW(WK.c_str(), 0);
         if (run0(L"\"" + HT + L"\\dolphin\\DolphinTool.exe\" extract -i \"" + iso + L"\" -o \"" + WK + L"\\disc\" -q", L"") != 0) return step_fail(L"Could not read the game disc.");
         if (exists(WK + L"\\disc\\DATA\\sys\\main.dol")) data = WK + L"\\disc\\DATA"; else if (exists(WK + L"\\disc\\sys\\main.dol")) data = WK + L"\\disc"; else return step_fail(L"The file does not look like a valid Wii disc.");
     }
-    CreateDirectoryW(WK.c_str(), 0); set_status(L"Checking the game…", L"", 0.14f);
+    CreateDirectoryW(WK.c_str(), 0); set_step("check", L"Checking the game…", L"", 0.14f);
     if (run0(PY + L" tools\\checkdol.py \"" + data + L"\\sys\\main.dol\"", SRC) != 0) return step_fail(L"This is not the right game: the European (STKP08), American (STKE08) or Japanese (STKJ08) version is required.");
-    set_status(L"Translating the game code to C…", L"A few minutes; progress moves in jumps.", -1);
+    set_step("translate", L"Translating the game code to C…", L"A few minutes; progress moves in jumps.", -1);
     rmtree(SRC + L"\\gen"); if (run0(PY + L" tools\\emit.py \"" + data + L"\\sys\\main.dol\" gen", SRC) != 0 || run0(PY + L" tools\\postpatch.py gen", SRC) != 0) return step_fail(L"Translating the code failed.");
-    set_status(L"Compiling the PC version…", L"This can take 10-20 minutes; that is normal.", 0.22f);
-    if (run0(L"cmake -S . -B \"" + WK + L"\\build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_SUPPRESS_REGENERATION=ON", SRC) != 0) return step_fail(L"Preparing the build failed.");
+    set_step("compile", L"Compiling the PC version…", L"This can take 10-20 minutes; that is normal.", 0.22f);
+    wstring extra; for (auto& a : cmake_args) extra += L" \"" + a + L"\"";
+    if (run0(L"cmake -S . -B \"" + WK + L"\\build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_SUPPRESS_REGENERATION=ON" + extra, SRC) != 0) return step_fail(L"Preparing the build failed.");
     int rc = run(L"cmake --build \"" + WK + L"\\build\"", SRC, [](const std::string& l) { int a, b; if (l[0] == '[' && sscanf(l.c_str(), "[%d/%d]", &a, &b) == 2 && b > 0) {
         set_prog(0.22f + 0.73f * a / b); size_t p = l.find_last_of("/\\ "); set_detail(L"Compiling " + std::to_wstring(a) + L" of " + std::to_wstring(b) + L"  ·  " + u2w(p == std::string::npos ? l : l.substr(p + 1))); } });
     if (rc != 0) return step_fail(L"Compiling failed.");
     rmtree(SRC + L"\\gen");
-    set_status(L"Setting up the game folder…", L"", 0.96f);
+    set_step("setup", L"Setting up the game folder…", L"", 0.96f);
     CreateDirectoryW(GO.c_str(), 0); wstring ini = GO + L"\\tvc.ini", keep = WK + L"\\tvc.ini.keep"; bool had = exists(ini); if (had) CopyFileW(ini.c_str(), keep.c_str(), FALSE);
     if (!copytree(SRC + L"\\dist", GO)) return step_fail(L"Could not copy the game files.");
     if (had) CopyFileW(keep.c_str(), ini.c_str(), FALSE);
@@ -158,7 +203,13 @@ static bool build(bool update) {
     if (!CopyFileW((WK + L"\\build\\tvc.exe").c_str(), (GO + L"\\tvc.exe").c_str(), FALSE)) return step_fail(L"Could not copy tvc.exe (is the game running?).");
     // tvc.exe only runs the disc it was built from: a DATA folder of the other region is replaced (saves in nand are kept)
     if (exists(dol) && game_id(data) != game_id(GD + L"\\DATA")) rmtree(GD + L"\\DATA");
-    if (!exists(dol)) { CreateDirectoryW(GD.c_str(), 0); if (!MoveFileExW(data.c_str(), (GD + L"\\DATA").c_str(), MOVEFILE_COPY_ALLOWED)) return step_fail(L"Could not move the game data."); }
+    if (!exists(dol)) { CreateDirectoryW(GD.c_str(), 0);
+        if (data == data_dir) { set_detail(L"Copying the game data…"); if (!copytree(data, GD + L"\\DATA")) { rmtree(GD + L"\\DATA"); return step_fail(L"Could not copy the game data (enough free space?)."); } }   // the player's folder is never moved
+        else if (!MoveFileExW(data.c_str(), (GD + L"\\DATA").c_str(), MOVEFILE_COPY_ALLOWED)) return step_fail(L"Could not move the game data."); }
+    if (cli) {   // what this folder was built from, for the caller's "rebuild only when needed"
+        FILE* s = _wfopen((GO + L"\\tvcs-build.txt").c_str(), L"w");
+        if (s) { fprintf(s, "installer=%s\ndisc=%s\ncmake=", w2u(VER).c_str(), game_id(GD + L"\\DATA").c_str()); for (auto& a : cmake_args) fprintf(s, "%s ", w2u(a).c_str()); fprintf(s, "\n"); fclose(s); }
+    }
     rmtree(WK); return true;
 }
 static void finish_install() {
@@ -417,10 +468,95 @@ static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+// ---------- command line mode ----------
+static void cli_open_out() {
+    out_h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!out_h || out_h == INVALID_HANDLE_VALUE || GetFileType(out_h) == FILE_TYPE_UNKNOWN) {   // started from a console: write there
+        out_h = AttachConsole(ATTACH_PARENT_PROCESS) ? CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0) : INVALID_HANDLE_VALUE;
+    }
+    if (out_h != INVALID_HANDLE_VALUE) SetHandleInformation(out_h, HANDLE_FLAG_INHERIT, 0);   // the tools started below never hold the caller's pipe
+}
+static int cli_fail(const char* code, const wstring& msg, int rc = 1) { out(std::string("@error ") + code + " " + w2u(msg)); return rc; }
+static void cli_disc() { out("@disc " + (iso_id.empty() ? std::string("-") : iso_id) + " " + iso_state + " " + w2u(iso_info)); }
+// Stops the build when the caller goes away: everything this process started is in a job that ends with it.
+static DWORD WINAPI parent_watch(LPVOID h) { WaitForSingleObject((HANDLE)h, INFINITE); cancel = true; HANDLE c = child; if (c) TerminateProcess(c, 1); if (job) TerminateJobObject(job, 3); ExitProcess(3); }
+static int cli_prepare(const wstring& disc, const wstring& dir, DWORD parent) {
+    job = CreateJobObjectW(0, 0);
+    if (job) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li); AssignProcessToJobObject(job, GetCurrentProcess()); }
+    if (parent) { HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, parent); if (!p) return cli_fail("usage", L"--parent: no such process"); CloseHandle(CreateThread(0, 0, parent_watch, p, 0, 0)); }
+    dest = dir; while (dest.size() > 3 && (dest.back() == L'\\' || dest.back() == L'/')) dest.pop_back();
+    wstring GO = dest + L"\\TvC_Stars", have = game_dir(GO) + L"\\DATA";
+    bool update = false;
+    if (disc == L"-") {   // no disc: the data already in the folder (an update, or a rebuild with other source)
+        if (!exists(have + L"\\sys\\main.dol")) return cli_fail("no-data", L"There is no game data in " + GO + L" yet: give your disc.");
+        iso = have; probe_iso(); cli_disc(); if (iso_ok != 1) return cli_fail(("disc-" + iso_state).c_str(), iso_info);
+        update = true; data_dir.clear();
+    } else {
+        iso = disc; probe_iso(); cli_disc();
+        if (iso_ok != 1) return cli_fail(("disc-" + iso_state).c_str(), iso_info);
+        if (exists(have + L"\\sys\\main.dol") && game_id(have) == iso_id) { update = true; data_dir.clear(); }   // same disc already there: no need to read it again
+    }
+    if (tools_dir.empty() && !pay_off && !exists(dest + L"\\tools\\toolchain\\bin")) return cli_fail("no-tools", L"No tools: give --tools <folder> or use the full installer.");
+    if (!tools_dir.empty() && !exists(tools_dir + L"\\toolchain\\python\\python.exe")) return cli_fail("no-tools", L"--tools: no toolchain\\python\\python.exe in " + tools_dir);
+    if (!tools_dir.empty() && !exists(tools_dir + L"\\dolphin\\DolphinTool.exe") && !update && data_dir.empty()) return cli_fail("no-tools", L"--tools: no dolphin\\DolphinTool.exe in " + tools_dir);
+    if (!src_dir.empty() && !exists(src_dir + L"\\CMakeLists.txt")) return cli_fail("usage", L"--source: no CMakeLists.txt in " + src_dir);
+    if (src_dir.empty() && !pay_off && !exists(dest + L"\\source\\CMakeLists.txt")) return cli_fail("usage", L"No source: give --source <folder> or use the full installer.");
+    if (SHCreateDirectoryExW(0, dest.c_str(), 0) != ERROR_SUCCESS && !exists(dest)) return cli_fail("folder", L"Cannot create " + dest);
+    logpath = dest + L"\\install.log"; glog = _wfopen(logpath.c_str(), L"w"); out("@log " + w2u(logpath));
+    bool ok = (!tools_dir.empty() || !pay_off || extract_payload()) && build(update);
+    if (glog) { fclose(glog); glog = 0; }
+    if (!ok) return cancel ? cli_fail("cancelled", L"Cancelled.", 3) : cli_fail("build", fail_msg);
+    out_progress(1); out("@done " + w2u(GO)); return 0;
+}
+// Starts the game the way Play.bat does: tvc.exe <game data>\sys from its own folder.
+static int cli_play(const wstring& dir, const std::vector<wstring>& args, bool wait) {
+    wstring GO = exists(dir + L"\\tvc.exe") ? dir : dir + L"\\TvC_Stars";
+    if (!exists(GO + L"\\tvc.exe")) return cli_fail("not-installed", L"No tvc.exe in " + GO);
+    wstring GD = game_dir(GO);
+    if (!exists(GD + L"\\DATA\\sys\\main.dol")) return cli_fail("no-data", L"No game data in " + GO);
+    wstring cmd = L"\"" + GO + L"\\tvc.exe\" \"" + GD.substr(GO.size() + 1) + L"\\DATA\\sys\""; for (auto& a : args) cmd += L" \"" + a + L"\"";
+    STARTUPINFOW si = {sizeof si}; PROCESS_INFORMATION pi;
+    if (!CreateProcessW(0, &cmd[0], 0, 0, FALSE, 0, 0, GO.c_str(), &si, &pi)) return cli_fail("start", L"Could not start tvc.exe");
+    out("@pid " + std::to_string(pi.dwProcessId)); CloseHandle(pi.hThread);
+    DWORD rc = 0; if (wait) { WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &rc); out("@exit " + std::to_string(rc)); }
+    CloseHandle(pi.hProcess); return (int)rc;
+}
+// --prepare <disc|folder|-> <dir> | --probe <disc|folder> | --play <dir> [--wait] [-- <tvc.exe args>]; -1 = not command line mode.
+static int cli_main(int argc, wchar_t** argv) {
+    int verb = 0; wstring a1, a2; DWORD parent = 0; bool wait = false, bad = false; std::vector<wstring> pass;
+    for (int i = 1; i < argc; i++) {
+        wstring a = argv[i]; auto need = [&](int n) { return i + n < argc; };
+        if (a == L"--prepare" && need(2)) { verb = 1; a1 = argv[++i]; a2 = argv[++i]; }
+        else if (a == L"--probe" && need(1)) { verb = 2; a1 = argv[++i]; }
+        else if (a == L"--play" && need(1)) { verb = 3; a1 = argv[++i]; }
+        else if (a == L"--tools" && need(1)) tools_dir = argv[++i];
+        else if (a == L"--source" && need(1)) src_dir = argv[++i];
+        else if (a == L"--cmake" && need(1)) cmake_args.push_back(argv[++i]);
+        else if (a == L"--disc-ids" && need(1)) disc_ids = w2u(argv[++i]);
+        else if (a == L"--parent" && need(1)) parent = wcstoul(argv[++i], 0, 10);
+        else if (a == L"--wait") wait = true;
+        else if (a == L"--") { while (++i < argc) pass.push_back(argv[i]); }
+        else if (a.rfind(L"--", 0) == 0) bad = true;
+    }
+    bool any = verb != 0 || bad || !tools_dir.empty() || !src_dir.empty();
+    if (!any) return -1;
+    cli = true; cli_open_out(); out("@tvcs 1 " + w2u(VER));
+    if (verb <= 0 || bad) return cli_fail("usage", L"usage: --prepare <disc|extracted folder|-> <install folder> [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>] | --probe <disc|folder> | --play <install folder> [--wait] [-- args]", 2);
+    for (auto& c : cmake_args) {   // only -DNAME=value, so nothing else reaches cmake's command line
+        bool ok = c.size() > 3 && c.rfind(L"-D", 0) == 0 && c.find(L'=') != wstring::npos && c.find(L'"') == wstring::npos;
+        for (size_t k = 2; ok && c[k] != L'='; k++) ok = iswalnum(c[k]) || c[k] == L'_' || c[k] == L':';
+        if (!ok) return cli_fail("usage", L"--cmake takes -DNAME=value, not " + c, 2);
+    }
+    if (verb == 2) { iso = a1; probe_iso(); cli_disc(); return iso_ok == 1 ? 0 : 1; }
+    if (verb == 3) return cli_play(a1, pass, wait);
+    return cli_prepare(a1, a2, parent);
+}
+
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); CoInitializeEx(0, COINIT_APARTMENTTHREADED);
     wchar_t mp[MAX_PATH * 2]; GetModuleFileNameW(0, mp, MAX_PATH * 2); me = mp;
     { FILE* f = _wfopen(me.c_str(), L"rb"); if (f) { struct { uint64_t off; uint32_t n, magic; } tr = {}; _fseeki64(f, -16, SEEK_END); if (fread(&tr, 16, 1, f) == 1 && tr.magic == 0x53435654u) { pay_off = tr.off; pay_files = tr.n; } fclose(f); } }
+    { int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc); int rc = cli_main(argc, argv); if (rc >= 0) { CoUninitialize(); return rc; } }
     load_install(); dest = !inst_dir.empty() ? inst_dir : known(FOLDERID_Profile) + L"\\Games\\TvC Stars";
     int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc); bool want_un = false;
     for (int i = 1; i < argc; i++) { if (!_wcsicmp(argv[i], L"/uninstall")) want_un = true; else if (!_wcsicmp(argv[i], L"/install") && i + 2 < argc) { iso = argv[++i]; dest = argv[++i]; probe_iso(); auto_install = true; } else if (!_wcsicmp(argv[i], L"/update") && i + 1 < argc) { dest = inst_dir = argv[++i]; auto_update = true; } }

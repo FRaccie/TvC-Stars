@@ -156,6 +156,51 @@ git grep -n -E 'lobby_|net_init|WSAStartup|socket\(|netsh|LBL_WFC' -- runtime ':
 ```
 
 and confirm every hit is inside a `TVC_UPSTREAM_ONLINE` guard or calls a stub.
+
+## Installer command line
+
+Launchers (the Ember Games Launcher, later RecompLauncher) set the game up without the installer's window. Any of the
+options below starts the command line mode: no window, no registry entries, no shortcuts, no updater. Progress goes to
+stdout as lines that start with `@` (UTF-8, one per line); when started from a console the lines are printed there.
+
+```
+"TvC Stars Setup.exe" --prepare <disc image | extracted disc | -> <install folder>
+                      [--tools <dir>] [--source <dir>] [--cmake -DNAME=value]... [--disc-ids STKP08,...] [--parent <pid>]
+"TvC Stars Setup.exe" --probe <disc image | extracted disc>
+"TvC Stars Setup.exe" --play <install folder | game folder> [--wait] [-- <tvc.exe arguments>]
+```
+
+- `--prepare` does what the window's Install does, into `<install folder>\TvC_Stars`:
+  - the disc can be an image (ISO, RVZ, WBFS, read with DolphinTool) or an extracted data partition (the folder with
+    `sys` and `files`, or the folder above its `DATA`). An extracted disc is copied, never moved or changed.
+  - `-` builds again from the data the folder already has (an update or another source). The same disc as the one
+    already there is not read again either.
+  - `--tools` uses a toolchain folder in place (`toolchain\`, `dolphin\`), `--source` builds that source tree (copied to
+    `<install folder>\source` first). Without them the installer's own payload is used, as in the window.
+  - `--cmake` adds a `-DNAME=value` to the build's configure step (all builds of one release must use the same options).
+  - `--disc-ids` limits the discs accepted (a build that only plays one region).
+  - `--parent` ends the build (the installer and every tool it started, through a job object) when that process ends.
+  - After a build, `TvC_Stars\tvcs-build.txt` says what it was built from (installer version, disc ID, options).
+- `--probe` only reads the disc and prints its `@disc` line.
+- `--play` starts `tvc.exe <game|juego>\DATA\sys` from the game folder, as `Play.bat` does, and prints `@pid`.
+
+Lines:
+
+| Line | Meaning |
+|---|---|
+| `@tvcs 1 <version>` | protocol 1, installer version; always first |
+| `@disc <ID or -> <ok, unsupported, not-tvc, not-wii, unreadable> <text>` | what the disc is |
+| `@log <file>` | the build log (`install.log`) |
+| `@step <id> <text>` | `tools`, `source`, `disc`, `check`, `translate`, `compile`, `setup` |
+| `@progress <0.000 to 1.000, or -1>` | overall progress; -1 when it cannot be told |
+| `@detail <text>` | what is happening now (the file being compiled) |
+| `@done <game folder>` | finished; the folder with `tvc.exe` |
+| `@pid <pid>`, `@exit <code>` | `--play` (`@exit` with `--wait`) |
+| `@error <code> <text>` | `usage`, `disc-unsupported`, `disc-not-tvc`, `disc-not-wii`, `disc-unreadable`, `no-data`, `no-tools`, `folder`, `build`, `cancelled`, `not-installed`, `start` |
+
+Exit codes: 0 done, 1 error, 2 usage, 3 cancelled. Nothing of the game is in the installer or downloaded by it: the
+game is always built from the player's own disc.
+
 ## Syncing upstream
 
 Remotes: `origin` = kensaiken/TvC-Stars, `fork` = FRaccie/TvC-Stars.
