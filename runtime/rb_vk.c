@@ -22,7 +22,7 @@ uint64_t rt_tb(void);
 #define VK_IFUNCS(X) X(vkDestroySurfaceKHR)X(vkEnumeratePhysicalDevices)X(vkGetPhysicalDeviceProperties)X(vkGetPhysicalDeviceQueueFamilyProperties)X(vkGetPhysicalDeviceMemoryProperties)\
  X(vkGetPhysicalDeviceFeatures2)X(vkCreateDevice)X(vkGetDeviceProcAddr)X(vkCreateWin32SurfaceKHR)X(vkGetPhysicalDeviceSurfaceSupportKHR)X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)\
  X(vkGetPhysicalDeviceSurfaceFormatsKHR)X(vkGetPhysicalDeviceSurfacePresentModesKHR)X(vkEnumerateDeviceExtensionProperties)
-#define VK_DFUNCS(X) X(vkGetDeviceQueue)X(vkCreateSwapchainKHR)X(vkDestroySwapchainKHR)X(vkGetSwapchainImagesKHR)X(vkAcquireNextImageKHR)X(vkQueuePresentKHR)X(vkQueueSubmit)\
+#define VK_DFUNCS(X) X(vkGetDeviceQueue)X(vkCreateSwapchainKHR)X(vkDestroySwapchainKHR)X(vkGetSwapchainImagesKHR)X(vkAcquireNextImageKHR)X(vkQueuePresentKHR)X(vkQueueSubmit)X(vkGetFenceStatus)\
  X(vkDeviceWaitIdle)X(vkQueueWaitIdle)X(vkCreateCommandPool)X(vkAllocateCommandBuffers)X(vkBeginCommandBuffer)X(vkEndCommandBuffer)X(vkResetCommandBuffer)X(vkCreateFence)X(vkWaitForFences)X(vkResetFences)\
  X(vkCreateSemaphore)X(vkDestroySemaphore)X(vkCreateBuffer)X(vkDestroyBuffer)X(vkGetBufferMemoryRequirements)X(vkAllocateMemory)X(vkFreeMemory)X(vkBindBufferMemory)X(vkMapMemory)\
  X(vkCreateImage)X(vkDestroyImage)X(vkGetImageMemoryRequirements)X(vkBindImageMemory)X(vkCreateImageView)X(vkDestroyImageView)X(vkCreateSampler)X(vkCreateShaderModule)\
@@ -427,8 +427,15 @@ static void vk_present(int x,int y,int w,int h,int winw,int winh,int dx,int dy,i
  {float rect[4]={x/640.f,y/528.f,w/640.f,h/528.f},prm[4]={(float)filter,sharp,0,0};VkViewport vp={(float)dx,(float)dy,(float)dw,(float)dh,0,1};post(p_pres,src->view,rect,prm,vp);}
  if(menu_on&&mn_w&&menu_t){float rect[4]={0,0,1,1},prm[4]={0};VkViewport vp={(float)mx,(float)my,(float)mn_w,(float)mn_h,0,1};post(p_menu,tget(menu_t)->view,rect,prm,vp);}
  vkCmdEndRendering(cb);}
+static int kicked;
+/* submit the frame (incl. the present blit) now, so the GPU renders it during the pacing wait instead of after it */
+static void vk_kick(void){thr_chk("kick");if(!acquired||kicked)return;barrier(sc_img[ai],VK_IMAGE_ASPECT_COLOR_BIT,sc_lay[ai],VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,0,1);submit(1);kicked=1;}
 static void vk_swap(void){thr_chk("swap");if(!acquired){/* nothing presented (minimized): just flush the work */submit(0);}
- else{barrier(sc_img[ai],VK_IMAGE_ASPECT_COLOR_BIT,sc_lay[ai],VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,0,1);submit(1);
+ else{if(kicked)kicked=0;else{barrier(sc_img[ai],VK_IMAGE_ASPECT_COLOR_BIT,sc_lay[ai],VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,0,1);submit(1);}
+  {static int gl=-1;if(gl<0)gl=getenv("TVC_GPULATE")!=0;if(gl){/* diagnostic: is the frame finished on the GPU at present time? (late -> shown one vblank later) */
+    static uint32_t n,late;static double worst;uint64_t rt_tb(void);uint64_t t0=rt_tb();int ok=vkGetFenceStatus(dev,fr[fi].f)==VK_SUCCESS;
+    if(!ok){vkWaitForFences(dev,1,&fr[fi].f,VK_TRUE,1000000000ull);double ms=(rt_tb()-t0)/60750.0;if(ms>worst)worst=ms;if(ms>1.4)late++;}
+    if(++n%600==0){fprintf(stderr,"[gpulate] %u/600 frames not done 1.4 ms after present time, worst %.2f ms\n",late,worst);late=0;worst=0;}}}
   VkPresentInfoKHR pi={VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&ren_sem[ai];pi.swapchainCount=1;pi.pSwapchains=&sc;pi.pImageIndices=&ai;
   VkResult r=vkQueuePresentKHR(q,&pi);if(r<0&&r!=VK_ERROR_OUT_OF_DATE_KHR)vk_err("present",r);if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR)sc_w=0;acquired=0;}
  fi=(fi+1)%NF;cb=fr[fi].cb;wait_slot(fi);collect();cb_begin();invalidate();
@@ -443,7 +450,7 @@ static int vk_readback(int W,int H,uint8_t*bgr){if(!acquired||(uint32_t)W!=sc_w|
  VkBufferImageCopy c={0,0,0,{VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},{0,0,0},{(uint32_t)W,(uint32_t)H,1}};vkCmdCopyImageToBuffer(cb,sc_img[ai],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,rb_buf,1,&c);flush_wait();
  int bgrsrc=sc_fmt==VK_FORMAT_B8G8R8A8_UNORM;for(int yy=0;yy<H;yy++){const uint8_t*s=rb_ptr+(size_t)(H-1-yy)*W*4;uint8_t*d=bgr+(size_t)yy*W*3;
   for(int i=0;i<W;i++){if(bgrsrc){d[i*3]=s[i*4];d[i*3+1]=s[i*4+1];d[i*3+2]=s[i*4+2];}else{d[i*3]=s[i*4+2];d[i*3+1]=s[i*4+1];d[i*3+2]=s[i*4];}}}return 1;}
-const RB rb_vk={"Vulkan",vk_init,vk_gpu,vk_tex_alloc,vk_tex_upload,vk_tex_mips,vk_draw,vk_clear,vk_efb_copy,vk_present,vk_swap,vk_readback,vk_spec_start,vk_spec_build,vk_spec_state};
+const RB rb_vk={"Vulkan",vk_init,vk_gpu,vk_tex_alloc,vk_tex_upload,vk_tex_mips,vk_draw,vk_clear,vk_efb_copy,vk_present,vk_swap,vk_readback,vk_spec_start,vk_spec_build,vk_spec_state,vk_kick};
 #endif
 
 /* device lost: release the window so another backend can take it (the lost device itself is abandoned) */

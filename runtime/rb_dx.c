@@ -231,5 +231,6 @@ static int dx_readback(int W,int H,uint8_t*bgr){if((UINT)W!=bb_w||(UINT)H!=bb_h)
   if(SUCCEEDED(ID3D11DeviceContext_Map(cx,(ID3D11Resource*)st,0,D3D11_MAP_READ,0,&m))){for(int y=0;y<H;y++){const uint8_t*s=(const uint8_t*)m.pData+(size_t)(H-1-y)*m.RowPitch;uint8_t*o=bgr+(size_t)y*W*3;
     for(int i=0;i<W;i++){o[i*3]=s[i*4];o[i*3+1]=s[i*4+1];o[i*3+2]=s[i*4+2];}}ID3D11DeviceContext_Unmap(cx,(ID3D11Resource*)st,0);ok=1;}ID3D11Texture2D_Release(st);}
  ID3D11Texture2D_Release(b);return ok;}
-const RB rb_dx={"Direct3D 11",dx_init,dx_gpu,dx_tex_alloc,dx_tex_upload,dx_tex_mips,dx_draw,dx_clear,dx_efb_copy,dx_present,dx_swap,dx_readback,dx_spec_start,dx_spec_build,dx_spec_state};
+static void dx_kick(void){ID3D11DeviceContext_Flush(cx);}
+const RB rb_dx={"Direct3D 11",dx_init,dx_gpu,dx_tex_alloc,dx_tex_upload,dx_tex_mips,dx_draw,dx_clear,dx_efb_copy,dx_present,dx_swap,dx_readback,dx_spec_start,dx_spec_build,dx_spec_state,dx_kick};
 #endif
