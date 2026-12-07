@@ -38,7 +38,7 @@ static void pace_init(void){int hz=cur_hz();
    if(m.dmPelsWidth==c.dmPelsWidth&&m.dmPelsHeight==c.dmPelsHeight&&m.dmBitsPerPel==c.dmBitsPerPel&&(int)m.dmDisplayFrequency==want[w]){
     m.dmFields=DM_PELSWIDTH|DM_PELSHEIGHT|DM_BITSPERPEL|DM_DISPLAYFREQUENCY;if(ChangeDisplaySettingsExA(0,&m,0,CDS_FULLSCREEN,0)==DISP_CHANGE_SUCCESSFUL){done=1;fprintf(stderr,"[pace] display %d Hz -> %d Hz\n",hz,want[w]);hz=want[w];}}}}
  if(hz_ok(hz)){vs_k=(hz+30)/60;if(vs_k<1)vs_k=1;g_vi_period=(uint64_t)(60750000.0*vs_k/(hz%60==59?(hz+1)*1000.0/1001.0:(double)hz));}
- else{vs_k=0;}}
+ else{vs_k=0;}fprintf(stderr,"[pace] display %d Hz: %s\n",hz,vs_k?"VI locked to vblank":"internal timer");}
 extern volatile LONG g_vi_req;extern volatile int g_vi_ext;
 static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAdapter;LUID luid;UINT src;}OAH;typedef struct{UINT hAdapter;UINT hDevice;UINT src;}WVB;
  typedef LONG(APIENTRY*FO)(OAH*);typedef LONG(APIENTRY*FW)(WVB*);HMODULE m=GetModuleHandleA("gdi32.dll");FO fo=(FO)GetProcAddress(m,"D3DKMTOpenAdapterFromHdc");FW fw=(FW)GetProcAddress(m,"D3DKMTWaitForVerticalBlankEvent");
@@ -106,7 +106,7 @@ static void bind_tex(RDraw*d,int n){if(d->tmask&(1u<<n))return;int b=n<4?n:0x20+
  if(fmt==1&&((w==640&&h==480)||(w==320&&h==240)))bicmask|=1u<<n;else bicmask&=~(1u<<n);
  static const uint8_t wr[4]={0,1,2,1};RSamp s;s.ws=wr[m0&3];s.wt=wr[(m0>>2)&3];s.mag=(m0>>4)&1;s.min=(m0>>7)&1;s.mip=nl<=1?0:mm==1?1:2;
  s.aniso=(nl>1&&s.min&&cfg_aniso>1)?(uint8_t)cfg_aniso:1;s.bias=nl>1?(int8_t)((m0>>9)&255):0;s.minl=nl>1?(uint8_t)(m1&255):0;s.maxl=nl>1?(uint8_t)((m1>>8)&255):0;
- d->tex[n]=id;d->smp[n]=s;d->tmask|=1u<<n;}
+ d->tex[n]=id;d->smp[n]=s;d->tmask|=1u<<n;{extern uint32_t g_wfc_tex,g_wfc_seen,g_frames,g_wfc_cnt;if(id&&id==g_wfc_tex){g_wfc_seen=g_frames;g_wfc_cnt++;}}}
 static void get_state(RDraw*d){RState*s=&d->s;uint32_t z=g_bp[0x40];s->zen=z&1;s->zfunc=(z>>1)&7;s->zwrite=(z>>4)&1;
  uint32_t bm=g_bp[0x41];s->cmask=((bm>>3)&1)|((bm>>4)&1)<<1;
  {int pf=g_bp[0x43]&7,da=pf==1;uint32_t dc=g_bp[0x42];int cda=(dc>>8)&1;int bs=BF_ONE,bd=BF_ZERO,eq=0;
@@ -221,7 +221,7 @@ static int efb_ahead(uint32_t addr,uint32_t m){if((m>>28)!=0xD)return 0;for(int 
 uint32_t efb_lookup(uint32_t addr){addr&=0x1FFFFFFF;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==addr){uint32_t m=ld32(addr|0x80000000u);if(m==ec[i].stamp||efb_ahead(addr,m))return ec[i].tex;}return 0;}
 static uint32_t nx_st,nx_dst;static int nx_have;      /* stamp for the next copy, from the CPU thread (gx.c op 0x01) */
 void efb_det_next(uint32_t st,uint32_t dst){nx_st=st;nx_dst=dst;nx_have=1;}
-uint32_t g_ndraw;uint64_t g_gxb;uint32_t g_texnew,g_texpx,g_ncopy;
+uint32_t g_wfc_seen,g_wfc_cnt;uint32_t g_ndraw;uint64_t g_gxb;uint32_t g_texnew,g_texpx,g_ncopy;
 static void efb_to_tex(void){g_ncopy++;uint32_t s=g_bp[0x49],d=g_bp[0x4A],dst=(g_bp[0x4B]&0xFFFFFF)<<5;int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
  EC*e=0;for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){e=&ec[i];break;}if(!e)e=&ec[ec_n++&255];
  uint32_t v=g_bp[0x52];int tf=(int)(((v>>4)&7)|((v>>3)&1)<<3),pf=(int)(g_bp[0x43]&7),intens=(v>>15)&1,noalpha=(pf!=1)||tf==4;
@@ -247,9 +247,15 @@ static void prof(void){static int pf=-1;if(pf<0)pf=getenv("TVC_PROF")!=0;if(!pf)
   double gly=(g_gly_tb-lg_)/60750.0,spc=(g_spc_tb-ls_)/60750.0,txt=(g_tex_tb-lt_)/60750.0;lg_=g_gly_tb;ls_=g_spc_tb;lt_=g_tex_tb;
   if(dv>1)fprintf(stderr,"[miss] tex %.1f glyph %.1f spec %.1f cpubusy %u/%ums vis=%u gxreal %.1fms texnew %u (%ukpx) draws %u irq %.1f ax %.1f disc %.1f\n",txt,gly,spc,bs,as,dv,busy,g_texnew,g_texpx/1000,g_ndraw,(g_irq_tb-li)/60750.0,(g_ax_tb-la)/60750.0,(g_di_tb-ld2)/60750.0);
   li=g_irq_tb;la=g_ax_tb;ld2=g_di_tb;ls=g_swap_tb;g_ndraw=0;}lt=t;lb=g_gxb;g_texnew=g_texpx=g_ncopy=0;}
-void r_copy(uint32_t v){if(!rb)return;r_flush();
+uint32_t g_npresent;/* Vulkan device lost (seen on RTX 50 + driver 621): continue on Direct3D 11 instead of a frozen picture */
+static void rb_recover(void){extern volatile int g_rb_lost;if(!g_rb_lost||rb!=&rb_vk)return;g_rb_lost=0;void vk_lost_release(void);vk_lost_release();
+ fprintf(stderr,"[r] Vulkan device lost: switching to Direct3D 11\n");const RB*nr=rb_dx.init(hwnd,scale,cfg_msaa)?&rb_dx:rb_gl.init(hwnd,scale,cfg_msaa)?&rb_gl:0;if(!nr)return;rb=nr;
+ void tex_reset(void);tex_reset();void vid_tex_reset(void);vid_tex_reset();memset(ec,0,sizeof ec);memset(spc,0,sizeof spc);sp_init=0;sp_n=0;
+ fprintf(stderr,"[r] %s: %s\n",rb->name,rb->gpu());menu_set_gpu(rb->gpu());}
+void r_copy(uint32_t v){if(!rb)return;rb_recover();r_flush();
  if(!(v&0x4000))efb_to_tex();
  if(v&0x4000){uint32_t s=g_bp[0x49],d=g_bp[0x4A];int x=s&0x3FF,y=(s>>10)&0x3FF,w=(d&0x3FF)+1,h=((d>>10)&0x3FF)+1;
+  extern volatile int g_noshow;if(!g_noshow){   /* rollback resimulation: frames are computed but not shown */
   present(x,y,w,h);
   {static int fr;fr++;const char*e=getenv("TVC_SHOT");int f12=g_f12;g_f12=0;if(g_f11==1)g_f11=0;else if(g_f11==2)g_f11=1;
    {extern volatile int g_autolog;if(g_autolog>0){int k=g_autolog++;if(k%20==10&&k<=130){g_f11=1;f12=1;static FILE*lf;if(!lf)lf=fopen("f11.txt","a");if(lf){fprintf(lf,"=== FRAME k=%d\n",k);fflush(lf);}}}}
@@ -257,11 +263,11 @@ void r_copy(uint32_t v){if(!rb)return;r_flush();
   {uint64_t tp0=rt_tb();
    {static int np=-1;if(np<0)np=getenv("TVC_NOPACER")!=0;if(!(g_vi_ext&&np)){extern volatile uint64_t g_vi_tb;uint64_t per=g_vi_period,tgt=g_vi_tb+per-(vs_k?91125:30375),t=rt_tb();if(t<tgt&&tgt-t<per)pace_wait(tgt);}}
    prof();g_swap_tb+=rt_tb()-tp0;}
-  {uint64_t t0=rt_tb();rb->swap();g_swap_tb+=rt_tb()-t0;}
+  {uint64_t t0=rt_tb();rb->swap();g_swap_tb+=rt_tb()-t0;g_npresent++;}}
   {static int pc=-1;if(pc<0)pc=getenv("TVC_PACE")!=0;if(pc){static uint64_t lt,h[8];static int n;uint64_t t=rt_tb();if(lt){double ms=(t-lt)/60750.0;int b=ms<12?0:ms<15?1:ms<16?2:ms<17.5?3:ms<20?4:ms<30?5:ms<40?6:7;h[b]++;}lt=t;if(++n%600==0){fprintf(stderr,"[pace] <12:%llu <15:%llu <16:%llu <17.5:%llu <20:%llu <30:%llu <40:%llu more:%llu\n",h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7]);memset(h,0,sizeof h);}}}
   {static DWORD lt;static int fc;fc++;DWORD now=GetTickCount();if(now-lt>=1000){char tt[96];snprintf(tt,96,"TvC - %d fps",fc*1000/(int)(now-lt?now-lt:1));SetWindowTextA(hwnd,tt);
    if(getenv("TVC_FPS")){extern volatile uint32_t g_vi_cnt;static uint32_t lv;extern uint64_t g_si_max,g_si_tot;fprintf(stderr,"[fps] %d vi %u si %.2fms max %.2fms\n",fc,g_vi_cnt-lv,g_si_tot/60750.0,g_si_max/60750.0);g_si_max=0;g_si_tot=0;lv=g_vi_cnt;}fc=0;lt=now;}}
   MSG m;while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}
   /* menu open: the game waits (CPU blocks on the GX fifo); keep redrawing the last frame + menu */
-  while(menu_open()){present(x,y,w,h);rb->swap();while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}Sleep(cfg_vsync?1:15);}}
+  while(menu_open()){present(x,y,w,h);{static int pf;const char*e=getenv("TVC_SHOT");if(e&&++pf%40==0)shot(0,90000+pf);}rb->swap();while(PeekMessageA(&m,0,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageA(&m);}Sleep(cfg_vsync?1:15);}}
  if(v&0x800){uint32_t ar=g_bp[0x4F],gb=g_bp[0x50];rb->clear((ar&255)|((gb>>8)&255)<<8|(gb&255)<<16,(ar>>8)&255,(g_bp[0x51]&0xFFFFFF)/16777215.f);}}

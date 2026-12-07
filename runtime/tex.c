@@ -71,3 +71,5 @@ static uint32_t tex_get_(uint32_t addr,int w,int h,int fmt,int tlo,int tlf,int n
   }}}free(px);
  e->addr=addr;e->key=key;e->hash=hv;e->tl=tl;e->used=tick;e->chk=g_frames;dm[slot]=(int)(e-tc);*fresh=1;return e->id;}
 void tex_load_tlut(uint32_t src,uint32_t v){uint32_t off=(v&0x3FF)<<9,cnt=((v>>10)&0x7FF)*32;if(off+cnt<=sizeof g_tmem)memcpy(g_tmem+off,MP(src|0x80000000u),cnt);}
+
+void tex_reset(void){memset(tc,0,sizeof tc);memset(dm,0,sizeof dm);}   /* renderer switched: every texture id is gone */

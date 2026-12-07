@@ -19,11 +19,11 @@ uint64_t rt_tb(void);
 /* ---------- loader ---------- */
 #define VKG(n) static PFN_##n n;
 #define VK_FUNCS(X) X(vkCreateInstance)X(vkEnumerateInstanceVersion)
-#define VK_IFUNCS(X) X(vkEnumeratePhysicalDevices)X(vkGetPhysicalDeviceProperties)X(vkGetPhysicalDeviceQueueFamilyProperties)X(vkGetPhysicalDeviceMemoryProperties)\
+#define VK_IFUNCS(X) X(vkDestroySurfaceKHR)X(vkEnumeratePhysicalDevices)X(vkGetPhysicalDeviceProperties)X(vkGetPhysicalDeviceQueueFamilyProperties)X(vkGetPhysicalDeviceMemoryProperties)\
  X(vkGetPhysicalDeviceFeatures2)X(vkCreateDevice)X(vkGetDeviceProcAddr)X(vkCreateWin32SurfaceKHR)X(vkGetPhysicalDeviceSurfaceSupportKHR)X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)\
  X(vkGetPhysicalDeviceSurfaceFormatsKHR)X(vkGetPhysicalDeviceSurfacePresentModesKHR)X(vkEnumerateDeviceExtensionProperties)
 #define VK_DFUNCS(X) X(vkGetDeviceQueue)X(vkCreateSwapchainKHR)X(vkDestroySwapchainKHR)X(vkGetSwapchainImagesKHR)X(vkAcquireNextImageKHR)X(vkQueuePresentKHR)X(vkQueueSubmit)\
- X(vkDeviceWaitIdle)X(vkCreateCommandPool)X(vkAllocateCommandBuffers)X(vkBeginCommandBuffer)X(vkEndCommandBuffer)X(vkResetCommandBuffer)X(vkCreateFence)X(vkWaitForFences)X(vkResetFences)\
+ X(vkDeviceWaitIdle)X(vkQueueWaitIdle)X(vkCreateCommandPool)X(vkAllocateCommandBuffers)X(vkBeginCommandBuffer)X(vkEndCommandBuffer)X(vkResetCommandBuffer)X(vkCreateFence)X(vkWaitForFences)X(vkResetFences)\
  X(vkCreateSemaphore)X(vkDestroySemaphore)X(vkCreateBuffer)X(vkDestroyBuffer)X(vkGetBufferMemoryRequirements)X(vkAllocateMemory)X(vkFreeMemory)X(vkBindBufferMemory)X(vkMapMemory)\
  X(vkCreateImage)X(vkDestroyImage)X(vkGetImageMemoryRequirements)X(vkBindImageMemory)X(vkCreateImageView)X(vkDestroyImageView)X(vkCreateSampler)X(vkCreateShaderModule)\
  X(vkCreateDescriptorSetLayout)X(vkCreatePipelineLayout)X(vkCreateGraphicsPipelines)X(vkCreatePipelineCache)X(vkGetPipelineCacheData)\
@@ -42,16 +42,18 @@ static int scale,EW,EH;static VkSampleCountFlagBits ms=VK_SAMPLE_COUNT_1_BIT;sta
 static int mem_type(uint32_t bits,VkMemoryPropertyFlags want,VkMemoryPropertyFlags avoid){for(uint32_t i=0;i<mprops.memoryTypeCount;i++)
  if((bits&(1u<<i))&&(mprops.memoryTypes[i].propertyFlags&want)==want&&!(mprops.memoryTypes[i].propertyFlags&avoid))return (int)i;return -1;}
 /* images: sub-allocated from 64 MB blocks (first fit, merge on free); the allocation count limit is often 4096 */
-typedef struct{VkDeviceSize o,s;}FR;typedef struct{VkDeviceMemory m;VkDeviceSize size;FR*fr;int nf,cap;}BLK;static BLK blk[256];static int nblk;
+typedef struct{VkDeviceSize o,s;}FR;typedef struct{VkDeviceMemory m;VkDeviceSize size;FR*fr;int nf,cap,mt;}BLK;static BLK blk[256];static int nblk;
 typedef struct{int b;VkDeviceSize o,s;}AL;
 static int blk_alloc(VkMemoryRequirements r,AL*a){int mt=mem_type(r.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,0);if(mt<0)return 0;
- for(int pass=0;pass<2;pass++){for(int b=0;b<nblk;b++){BLK*k=&blk[b];for(int i=0;i<k->nf;i++){VkDeviceSize o=(k->fr[i].o+r.alignment-1)&~(r.alignment-1);
+ {static uint32_t seen;if(!(seen&(1u<<mt))){seen|=1u<<mt;fprintf(stderr,"[vk] image memory type %d (bits %X)\n",mt,r.memoryTypeBits);}}
+ for(int pass=0;pass<2;pass++){for(int b=0;b<nblk;b++){BLK*k=&blk[b];if(k->mt!=mt)continue;   /* a block only serves images of its own memory type (binding an image to another type is invalid: GPU hang on NVIDIA) */
+   for(int i=0;i<k->nf;i++){VkDeviceSize o=(k->fr[i].o+r.alignment-1)&~(r.alignment-1);
     if(o+r.size<=k->fr[i].o+k->fr[i].s){VkDeviceSize e=k->fr[i].o+k->fr[i].s,pre=o-k->fr[i].o;a->b=b;a->o=o;a->s=r.size;
      if(pre){k->fr[i].s=pre;if(o+r.size<e){if(k->nf==k->cap){k->cap*=2;k->fr=realloc(k->fr,k->cap*sizeof(FR));}memmove(&k->fr[i+2],&k->fr[i+1],(k->nf-i-1)*sizeof(FR));k->fr[i+1].o=o+r.size;k->fr[i+1].s=e-o-r.size;k->nf++;}}
      else if(o+r.size<e){k->fr[i].o=o+r.size;k->fr[i].s=e-o-r.size;}else{memmove(&k->fr[i],&k->fr[i+1],(k->nf-i-1)*sizeof(FR));k->nf--;}return 1;}}}
   if(pass||nblk==256)break;VkDeviceSize bs=64ull<<20;if(r.size>bs)bs=(r.size+(1<<20))&~((VkDeviceSize)(1<<20)-1);
   VkMemoryAllocateInfo ai={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,0,bs,(uint32_t)mt};BLK*k=&blk[nblk];if(vkAllocateMemory(dev,&ai,0,&k->m)!=VK_SUCCESS)return 0;
-  k->size=bs;k->cap=64;k->fr=malloc(k->cap*sizeof(FR));k->fr[0].o=0;k->fr[0].s=bs;k->nf=1;nblk++;}return 0;}
+  k->size=bs;k->mt=mt;k->cap=64;k->fr=malloc(k->cap*sizeof(FR));k->fr[0].o=0;k->fr[0].s=bs;k->nf=1;nblk++;}return 0;}
 static void blk_free(AL a){BLK*k=&blk[a.b];int i=0;while(i<k->nf&&k->fr[i].o<a.o)i++;
  if(k->nf==k->cap){k->cap*=2;k->fr=realloc(k->fr,k->cap*sizeof(FR));}memmove(&k->fr[i+1],&k->fr[i],(k->nf-i)*sizeof(FR));k->fr[i].o=a.o;k->fr[i].s=a.s;k->nf++;
  if(i+1<k->nf&&k->fr[i].o+k->fr[i].s==k->fr[i+1].o){k->fr[i].s+=k->fr[i+1].s;memmove(&k->fr[i+1],&k->fr[i+2],(k->nf-i-2)*sizeof(FR));k->nf--;}
@@ -64,7 +66,41 @@ static VkSemaphore acq_sem[NF],ren_sem[8];static int acquired,acq_waited;static 
 typedef struct{int kind;uint64_t serial;VkImage img;VkImageView view;AL al;VkPipeline p;VkBuffer b;VkDeviceMemory m;}GB;static GB*gb;static int ngb,gbcap;
 static void garbage(GB g){g.serial=cur_serial;if(ngb==gbcap){gbcap=gbcap?gbcap*2:256;gb=realloc(gb,gbcap*sizeof(GB));}gb[ngb++]=g;}
 static void collect(void){int j=0;for(int i=0;i<ngb;i++){GB*g=&gb[i];if(g->serial<=done_serial){if(g->view)vkDestroyImageView(dev,g->view,0);if(g->img)vkDestroyImage(dev,g->img,0);if(g->al.s)blk_free(g->al);}else gb[j++]=*g;}ngb=j;}
-static void wait_slot(int s){if(fr[s].serial>done_serial){vkWaitForFences(dev,1,&fr[s].f,VK_TRUE,~0ull);if(fr[s].serial>done_serial)done_serial=fr[s].serial;}}
+static int vk_ckp;static PFN_vkCmdSetCheckpointNV pSetCkp;static PFN_vkGetQueueCheckpointDataNV pGetCkp;
+typedef struct{uint32_t id,ni,nv,fr,kind,a,b,tm;uint64_t p,vo;float vp[4];int sc[4];uint32_t tx[4][4];float vp4[4][3];uint32_t mi;float m[12];}CkI;static CkI cki[4096];static uint32_t ck_n;
+static CkI*ck_mark(VkCommandBuffer c,uint32_t kind,uint32_t a,uint32_t b){if(!vk_ckp)return 0;uint32_t id=++ck_n;CkI*k=&cki[id&4095];memset(k,0,sizeof*k);k->id=id;k->kind=kind;k->a=a;k->b=b;extern uint32_t g_frames;k->fr=g_frames;pSetCkp(c,(void*)(uintptr_t)id);return k;}   /* per-draw info for the GPU checkpoints */
+volatile int g_rb_lost;
+/* every recording call must come from one thread: a second thread writing into the command buffer corrupts it (GPU hang) */
+static uint32_t g_frames_ext(void){extern uint32_t g_frames;return g_frames;}static DWORD own_tid;static volatile LONG xthr;
+static void thr_chk(const char*f){DWORD t=GetCurrentThreadId();if(!own_tid)own_tid=t;else if(t!=own_tid&&InterlockedIncrement(&xthr)<=20)fprintf(stderr,"[vkthr] %s called from thread %lu (owner %lu) frame %u\n",f,t,own_tid,g_frames_ext());}
+/* GPU fault diagnosis: driver-reported fault addresses + log of every memory binding, so a fault maps to the object (and whether it was already freed) */
+typedef struct{uint64_t a,sz,h;uint32_t ot,ty,fr;uint64_t ser;}AB;static AB abl[1<<18];static volatile LONG abn;static int vk_dfault;static PFN_vkGetDeviceFaultInfoEXT pFault;
+static VkBool32 VKAPI_PTR dbg_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sv,VkDebugUtilsMessageTypeFlagsEXT ty,const VkDebugUtilsMessengerCallbackDataEXT*cd,void*u){(void)sv;(void)u;
+ if(ty&VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT){for(const VkBaseInStructure*p=cd->pNext;p;p=p->pNext)if(p->sType==VK_STRUCTURE_TYPE_DEVICE_ADDRESS_BINDING_CALLBACK_DATA_EXT){const VkDeviceAddressBindingCallbackDataEXT*b=(const void*)p;
+   AB*e=&abl[(InterlockedIncrement(&abn)-1)&((1<<18)-1)];e->a=b->baseAddress;e->sz=b->size;e->ty=b->bindingType;e->h=cd->objectCount?cd->pObjects[0].objectHandle:0;e->ot=cd->objectCount?(uint32_t)cd->pObjects[0].objectType:0;extern uint32_t g_frames;e->fr=g_frames;e->ser=cur_serial;}}
+ return VK_FALSE;}
+static void obj_name(uint64_t h,char*o);
+static void fault_dump(void){if(!vk_dfault||!pFault)return;VkDeviceFaultCountsEXT c={VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};if(pFault(dev,&c,0)<0)return;
+ VkDeviceFaultAddressInfoEXT ai[32];VkDeviceFaultVendorInfoEXT vi[16];if(c.addressInfoCount>32)c.addressInfoCount=32;if(c.vendorInfoCount>16)c.vendorInfoCount=16;c.vendorBinarySize=0;
+ VkDeviceFaultInfoEXT fi2={VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT};fi2.pAddressInfos=ai;fi2.pVendorInfos=vi;pFault(dev,&c,&fi2);
+ fprintf(stderr,"[vkf] fault: %s (addresses %u, vendor %u, bindings logged %ld)\n",fi2.description,c.addressInfoCount,c.vendorInfoCount,abn);
+ for(uint32_t i=0;i<c.vendorInfoCount;i++)fprintf(stderr,"[vkf] vendor %s code %llX data %llX\n",vi[i].description,(unsigned long long)vi[i].vendorFaultCode,(unsigned long long)vi[i].vendorFaultData);
+ for(uint32_t i=0;i<c.addressInfoCount;i++){uint64_t a=ai[i].reportedAddress,pr=ai[i].addressPrecision?ai[i].addressPrecision:1,lo=a&~(pr-1),hi=lo+pr;
+  fprintf(stderr,"[vkf] addr %llX type %d precision %llX\n",(unsigned long long)a,(int)ai[i].addressType,(unsigned long long)pr);
+  LONG n=abn,first=n>(1<<18)?n-(1<<18):0;int shown=0;for(LONG k=n-1;k>=first&&shown<12;k--){AB*e=&abl[k&((1<<18)-1)];if(e->a<hi&&e->a+e->sz>lo){char nm[96];obj_name(e->h,nm);
+    fprintf(stderr,"[vkf]   %s %llX+%llX objtype %u h %llX frame %u serial %llu -> %s\n",e->ty?"UNBIND":"bind",(unsigned long long)e->a,(unsigned long long)e->sz,e->ot,(unsigned long long)e->h,e->fr,(unsigned long long)e->ser,nm);shown++;}}
+  if(!shown)fprintf(stderr,"[vkf]   no logged binding covers it\n");}}
+static int vk_nerr;static void vk_err(const char*w,VkResult r){if(r==VK_ERROR_DEVICE_LOST){if(!g_rb_lost)fault_dump();g_rb_lost=1;}if(vk_nerr++<8){fprintf(stderr,"[vk] %s failed: %d%s\n",w,(int)r,r==VK_ERROR_DEVICE_LOST?" (device lost: driver reset the GPU)":"");
+  if(r==VK_ERROR_DEVICE_LOST&&vk_ckp&&vk_nerr==1){uint32_t n=0;pGetCkp(q,&n,0);VkCheckpointDataNV cd[16];for(uint32_t i=0;i<16;i++)cd[i]=(VkCheckpointDataNV){VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV};if(n>16)n=16;pGetCkp(q,&n,cd);
+   {uint32_t lo=~0u,hi=0;for(uint32_t i=0;i<n;i++){uint32_t id=(uint32_t)(uintptr_t)cd[i].pCheckpointMarker;if(id<lo)lo=id;if(id>hi)hi=id;}
+    if(hi>lo&&hi-lo<4000)for(uint32_t id=lo;id<=hi;id++){CkI*c=&cki[id&4095];if(c->id!=id)continue;static const char*kn[]={"?","draw","efbcopy","upload","mips","clear"};
+     if(c->kind!=1){fprintf(stderr,"[vkd] %u %s %u %X\n",id,kn[c->kind<6?c->kind:0],c->a,c->b);continue;}
+     fprintf(stderr,"[vkd] %u draw ni %u nv %u vp %.0f,%.0f %.0fx%.0f pipe %llX tm %X",id,c->ni,c->nv,c->vp[0],c->vp[1],c->vp[2],c->vp[3],(unsigned long long)c->p,c->tm);
+     for(int j=0;j<4;j++)if(c->tx[j][0])fprintf(stderr," [t%u %ux%u lay %u fmt %u lv %u]",c->tx[j][0],c->tx[j][1],c->tx[j][2],c->tx[j][3]&0xFFFF,c->tx[j][3]>>24,(c->tx[j][3]>>16)&255);
+     if(c->nv&&c->nv<=4){fprintf(stderr," mi %u pos",c->mi);for(uint32_t i=0;i<c->nv;i++)fprintf(stderr," (%g,%g,%g)",c->vp4[i][0],c->vp4[i][1],c->vp4[i][2]);fprintf(stderr," m");for(int j=0;j<12;j++)fprintf(stderr," %g",c->m[j]);}fprintf(stderr,"\n");}}
+   for(uint32_t i=0;i<n;i++){uint32_t id=(uint32_t)(uintptr_t)cd[i].pCheckpointMarker;CkI*c=&cki[id&4095];fprintf(stderr,"[vk] checkpoint stage %X draw %u (last %u): %s ni %u pipe %llX vo %llu frame %u\n",(unsigned)cd[i].stage,id,ck_n,c->id==id?"":"(stale)",c->ni,(unsigned long long)c->p,(unsigned long long)c->vo,c->fr);}}
+  fflush(stderr);}}
+static void wait_slot(int s){if(fr[s].serial>done_serial){VkResult e=vkWaitForFences(dev,1,&fr[s].f,VK_TRUE,5000000000ull);if(e)vk_err("fence wait",e);if(fr[s].serial>done_serial)done_serial=fr[s].serial;}}
 static void wait_serial(uint64_t s){for(int i=0;i<NF;i++)if(fr[i].serial&&fr[i].serial<=s)wait_slot(i);if(done_serial<s)done_serial=s;}
 static void cb_begin(void){VkCommandBufferBeginInfo bi={VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,0,VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};vkResetCommandBuffer(cb,0);vkBeginCommandBuffer(cb,&bi);}
 static void end_rp(void);static void invalidate(void);
@@ -72,7 +108,7 @@ static void submit(int last){end_rp();vkEndCommandBuffer(cb);VkPipelineStageFlag
  VkSubmitInfo si={VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cb;
  if(acquired&&!acq_waited){si.waitSemaphoreCount=1;si.pWaitSemaphores=&acq_sem[fi];si.pWaitDstStageMask=&ws;acq_waited=1;}
  if(last&&acquired){si.signalSemaphoreCount=1;si.pSignalSemaphores=&ren_sem[ai];}
- vkResetFences(dev,1,&fr[fi].f);vkQueueSubmit(q,1,&si,fr[fi].f);fr[fi].serial=cur_serial++;}
+ vkResetFences(dev,1,&fr[fi].f);{VkResult e=vkQueueSubmit(q,1,&si,fr[fi].f);if(e<0)vk_err("submit",e);static int idl=-1;if(idl<0)idl=getenv("TVC_VKIDLE")!=0;if(idl)vkQueueWaitIdle(q);}fr[fi].serial=cur_serial++;}
 /* submit what is recorded and wait (ring overflow, screenshot) */
 static void flush_wait(void){submit(0);wait_slot(fi);cb_begin();invalidate();}
 
@@ -80,19 +116,19 @@ static void flush_wait(void){submit(0);wait_slot(fi);cb_begin();invalidate();}
 typedef struct{VkBuffer b;VkDeviceMemory m;uint8_t*p;VkDeviceSize sz,ofs;uint64_t seg_ser[3];int seg;}RING;static RING rv,ri,ru,rs;
 static int ring_init(RING*r,VkDeviceSize sz,VkBufferUsageFlags us){r->sz=sz;VkBufferCreateInfo bi={VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,0,0,sz,us};CHK(vkCreateBuffer(dev,&bi,0,&r->b));
  VkMemoryRequirements mr;vkGetBufferMemoryRequirements(dev,r->b,&mr);int mt=-1;
- if(us!=VK_BUFFER_USAGE_TRANSFER_SRC_BIT){for(uint32_t i=0;i<mprops.memoryTypeCount;i++){VkMemoryPropertyFlags f=mprops.memoryTypes[i].propertyFlags;uint32_t h=mprops.memoryTypes[i].heapIndex;
+ if(us!=VK_BUFFER_USAGE_TRANSFER_SRC_BIT&&!getenv("TVC_VKNOREBAR")){for(uint32_t i=0;i<mprops.memoryTypeCount;i++){VkMemoryPropertyFlags f=mprops.memoryTypes[i].propertyFlags;uint32_t h=mprops.memoryTypes[i].heapIndex;
    if((mr.memoryTypeBits&(1u<<i))&&(f&7)==7&&mprops.memoryHeaps[h].size>(512ull<<20)){mt=(int)i;break;}}}   /* resizable BAR: device local + host visible */
  if(mt<0)mt=mem_type(mr.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,0);if(mt<0)return 0;
  VkMemoryAllocateInfo ma={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,0,mr.size,(uint32_t)mt};CHK(vkAllocateMemory(dev,&ma,0,&r->m));CHK(vkBindBufferMemory(dev,r->b,r->m,0));
  CHK(vkMapMemory(dev,r->m,0,sz,0,(void**)&r->p));return 1;}
-static VkDeviceSize ring_put(RING*r,const void*d,VkDeviceSize n,VkDeviceSize al){VkDeviceSize o=(r->ofs+al-1)&~(al-1),ss=r->sz/3;
- if(o+n>r->sz)o=r->sz;else if(o/ss!=(o+n-1)/ss)o=((o+n-1)/ss)*ss;int ns=(int)(o/ss);
+static VkDeviceSize ring_put(RING*r,const void*d,VkDeviceSize n,VkDeviceSize al){VkDeviceSize o=(r->ofs+al-1)&~(al-1),ss=(r->sz/3)&~(VkDeviceSize)255;   /* segment starts must stay aligned (sz/3 is not: misaligned vertex/index/uniform offsets hung the GPU) */
+ if(o+n>ss*3)o=ss*3;else if(o/ss!=(o+n-1)/ss)o=((o+n-1)/ss)*ss;int ns=(int)(o/ss);
  if(ns!=r->seg){if(ns>2){ns=0;o=0;}
   uint64_t s=r->seg_ser[ns];if(s&&s>done_serial){if(s>=cur_serial)flush_wait();else wait_serial(s);}r->seg=ns;}
  r->seg_ser[ns]=cur_serial;if(d)memcpy(r->p+o,d,n);r->ofs=o+n;return o;}
 
 /* ---------- images ---------- */
-typedef struct{VkImage img;VkImageView view;AL al;int w,h,lv,fmt;VkImageLayout lay;}VT;static VT*vt;static uint32_t nvt,vtcap;static uint32_t*vfree;static uint32_t nvfree;
+typedef struct{VkImage img;VkImageView view;AL al;int w,h,lv,fmt;VkImageLayout lay;}VT;static VT*vt;static uint32_t vtcap;uint32_t nvt;static uint32_t*vfree;static uint32_t nvfree;
 static int img_make(VT*t,VkFormat f,int w,int h,int lv,VkSampleCountFlagBits s,VkImageUsageFlags us,VkImageAspectFlags asp,int r8){
  VkImageCreateInfo ci={VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,0,0,VK_IMAGE_TYPE_2D,f,{(uint32_t)w,(uint32_t)h,1},(uint32_t)lv,1,s,VK_IMAGE_TILING_OPTIMAL,us,VK_SHARING_MODE_EXCLUSIVE,0,0,VK_IMAGE_LAYOUT_UNDEFINED};
  CHK(vkCreateImage(dev,&ci,0,&t->img));VkMemoryRequirements mr;vkGetImageMemoryRequirements(dev,t->img,&mr);if(!blk_alloc(mr,&t->al))return 0;CHK(vkBindImageMemory(dev,t->img,blk[t->al.b].m,t->al.o));
@@ -217,9 +253,12 @@ static int vk_init(HWND h,int s,int msaa){hwnd=h;scale=s;EW=640*s;EH=528*s;if(ge
 #define LG(n) n=(PFN_##n)(void*)vkGetInstanceProcAddr(0,#n);
  VK_FUNCS(LG);if(!vkCreateInstance||!vkEnumerateInstanceVersion)return 0;uint32_t iv=0;vkEnumerateInstanceVersion(&iv);if(iv<VK_API_VERSION_1_3){fprintf(stderr,"[vk] instance 1.%u < 1.3\n",VK_API_VERSION_MINOR(iv));return 0;}
  VkApplicationInfo app={VK_STRUCTURE_TYPE_APPLICATION_INFO,0,"TvC Stars",1,"tvc",1,VK_API_VERSION_1_3};const char*iext[2]={"VK_KHR_surface","VK_KHR_win32_surface"};
- VkInstanceCreateInfo ici={VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,0,0,&app,0,0,2,iext};CHK(vkCreateInstance(&ici,0,&inst));
+ const char*iext3[3]={"VK_KHR_surface","VK_KHR_win32_surface","VK_EXT_debug_utils"};
+ VkDebugUtilsMessengerCreateInfoEXT dmi={VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};dmi.messageSeverity=VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT|VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;dmi.messageType=VK_DEBUG_UTILS_MESSAGE_TYPE_DEVICE_ADDRESS_BINDING_BIT_EXT;dmi.pfnUserCallback=dbg_cb;
+ int dbgu=1;VkInstanceCreateInfo ici={VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,&dmi,0,&app,0,0,3,iext3};if(getenv("TVC_VKNODIAG")||vkCreateInstance(&ici,0,&inst)!=VK_SUCCESS){dbgu=0;ici.pNext=0;ici.enabledExtensionCount=2;ici.ppEnabledExtensionNames=iext;CHK(vkCreateInstance(&ici,0,&inst));}
 #define LI(n) n=(PFN_##n)(void*)vkGetInstanceProcAddr(inst,#n);if(!n){fprintf(stderr,"[vk] missing %s\n",#n);return 0;}
  VK_IFUNCS(LI);
+ if(dbgu){PFN_vkCreateDebugUtilsMessengerEXT cm=(PFN_vkCreateDebugUtilsMessengerEXT)(void*)vkGetInstanceProcAddr(inst,"vkCreateDebugUtilsMessengerEXT");VkDebugUtilsMessengerEXT m;if(!cm||cm(inst,&dmi,0,&m)!=VK_SUCCESS)dbgu=0;}
  VkWin32SurfaceCreateInfoKHR wci={VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR,0,0,GetModuleHandleA(0),hwnd};CHK(vkCreateWin32SurfaceKHR(inst,&wci,0,&surf));
  /* device: prefer discrete, needs 1.3 + push descriptors + a graphics queue that presents */
  uint32_t np=16;VkPhysicalDevice pds[16];vkEnumeratePhysicalDevices(inst,&np,pds);int best=-1,bs=-1;
@@ -233,11 +272,18 @@ static int vk_init(HWND h,int s,int msaa){hwnd=h;scale=s;EW=640*s;EH=528*s;if(ge
  VkPhysicalDeviceVulkan13Features f13={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};VkPhysicalDeviceFeatures2 f2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&f13};vkGetPhysicalDeviceFeatures2(pd,&f2);
  if(!f13.dynamicRendering||!f13.synchronization2){fprintf(stderr,"[vk] missing dynamic rendering/sync2\n");return 0;}
  VkPhysicalDeviceVulkan13Features e13={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};e13.dynamicRendering=1;e13.synchronization2=1;
- VkPhysicalDeviceFeatures2 e2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&e13};e2.features.samplerAnisotropy=f2.features.samplerAnisotropy;e2.features.shaderSampledImageArrayDynamicIndexing=f2.features.shaderSampledImageArrayDynamicIndexing;
- float pri=1;VkDeviceQueueCreateInfo qci={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,0,0,qf,1,&pri};const char*dext[2]={"VK_KHR_swapchain","VK_KHR_push_descriptor"};
- VkDeviceCreateInfo dci={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&e2,0,1,&qci,0,0,2,dext,0};CHK(vkCreateDevice(pd,&dci,0,&dev));
+ VkPhysicalDeviceFeatures2 e2={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,&e13};e2.features.samplerAnisotropy=f2.features.samplerAnisotropy;e2.features.robustBufferAccess=f2.features.robustBufferAccess;e13.robustImageAccess=f13.robustImageAccess;   /* out-of-range reads return 0 instead of faulting the GPU */
+ e2.features.shaderSampledImageArrayDynamicIndexing=f2.features.shaderSampledImageArrayDynamicIndexing;
+ float pri=1;VkDeviceQueueCreateInfo qci={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,0,0,qf,1,&pri};const char*dext[5]={"VK_KHR_swapchain","VK_KHR_push_descriptor","VK_NV_device_diagnostic_checkpoints"};int hasf=0,hasab=0;
+ {uint32_t ne=0;vkEnumerateDeviceExtensionProperties(pd,0,&ne,0);VkExtensionProperties*ep=malloc(ne*sizeof*ep);vkEnumerateDeviceExtensionProperties(pd,0,&ne,ep);for(uint32_t k=0;k<ne;k++){if(!strcmp(ep[k].extensionName,dext[2]))vk_ckp=1;if(!strcmp(ep[k].extensionName,"VK_EXT_device_fault"))hasf=1;if(!strcmp(ep[k].extensionName,"VK_EXT_device_address_binding_report"))hasab=1;}free(ep);}
+ uint32_t ndx=2;if(vk_ckp)dext[ndx++]=dext[2];if(getenv("TVC_VKNODIAG"))hasf=hasab=0;
+ VkPhysicalDeviceFaultFeaturesEXT ff={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};VkPhysicalDeviceAddressBindingReportFeaturesEXT abf={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT};
+ if(hasf){dext[ndx++]="VK_EXT_device_fault";ff.deviceFault=1;ff.pNext=e13.pNext;e13.pNext=&ff;vk_dfault=1;}
+ if(hasab&&dbgu){dext[ndx++]="VK_EXT_device_address_binding_report";abf.reportAddressBinding=1;abf.pNext=e13.pNext;e13.pNext=&abf;}
+ VkDeviceCreateInfo dci={VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&e2,0,1,&qci,0,0,ndx,dext,0};CHK(vkCreateDevice(pd,&dci,0,&dev));
 #define LD(n) n=(PFN_##n)(void*)vkGetDeviceProcAddr(dev,#n);if(!n){fprintf(stderr,"[vk] missing %s\n",#n);return 0;}
- VK_DFUNCS(LD);vkGetDeviceQueue(dev,qf,0,&q);
+ VK_DFUNCS(LD);vkGetDeviceQueue(dev,qf,0,&q);if(vk_dfault)pFault=(PFN_vkGetDeviceFaultInfoEXT)(void*)vkGetDeviceProcAddr(dev,"vkGetDeviceFaultInfoEXT");if(vk_ckp){pSetCkp=(PFN_vkCmdSetCheckpointNV)(void*)vkGetDeviceProcAddr(dev,"vkCmdSetCheckpointNV");pGetCkp=(PFN_vkGetQueueCheckpointDataNV)(void*)vkGetDeviceProcAddr(dev,"vkGetQueueCheckpointDataNV");if(!pSetCkp||!pGetCkp)vk_ckp=0;}
+ fprintf(stderr,"[vk] robust buffers %d images %d checkpoints %d fault %d bindlog %d\n",(int)f2.features.robustBufferAccess,(int)f13.robustImageAccess,vk_ckp,vk_dfault,hasab&&dbgu);
  snprintf(gpu_s,sizeof gpu_s,"%s / Vulkan %u.%u.%u",props.deviceName,VK_API_VERSION_MAJOR(props.apiVersion),VK_API_VERSION_MINOR(props.apiVersion),VK_API_VERSION_PATCH(props.apiVersion));
  max_aniso=f2.features.samplerAnisotropy?props.limits.maxSamplerAnisotropy:1;ub_al=props.limits.minUniformBufferOffsetAlignment;sb_al=props.limits.minStorageBufferOffsetAlignment;if(ub_al<16)ub_al=16;if(sb_al<16)sb_al=16;
  {VkSampleCountFlags ok=props.limits.framebufferColorSampleCounts&props.limits.framebufferDepthSampleCounts;int m=msaa<1?1:msaa;while(m>1&&!(ok&(VkSampleCountFlags)m))m>>=1;ms=(VkSampleCountFlagBits)m;}
@@ -290,13 +336,13 @@ static const char*vk_gpu(void){return gpu_s;}
 
 /* ---------- textures ---------- */
 static VT*tget(uint32_t t){return &vt[t];}
-static uint32_t vk_tex_alloc(uint32_t t,int w,int h,int lv,int fmt){if(!t){if(nvfree)t=vfree[--nvfree];else{if(nvt+1>=vtcap){vtcap=vtcap?vtcap*2:4096;vt=realloc(vt,vtcap*sizeof(VT));}t=++nvt;}memset(&vt[t],0,sizeof(VT));}
+static uint32_t vk_tex_alloc(uint32_t t,int w,int h,int lv,int fmt){thr_chk("tex_alloc");if(!t){if(nvfree)t=vfree[--nvfree];else{if(!vt){vtcap=1<<17;vt=calloc(vtcap,sizeof(VT));}if(nvt+1>=vtcap){static int w;if(!w++)fprintf(stderr,"[vk] texture table full\n");return 0;}t=++nvt;   /* fixed table: VT pointers held across an alloc stay valid (a realloc here left them dangling -> freed images reached the GPU -> device lost) */}memset(&vt[t],0,sizeof(VT));}
  VT*x=tget(t);if(x->img&&x->w==w&&x->h==h&&x->lv==lv&&x->fmt==fmt)return t;
  if(x->img){GB g={0};g.img=x->img;g.view=x->view;g.al=x->al;garbage(g);}memset(x,0,sizeof*x);
  if(!img_make(x,fmt==1?VK_FORMAT_R8_UNORM:VK_FORMAT_R8G8B8A8_UNORM,w,h,lv,VK_SAMPLE_COUNT_1_BIT,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,VK_IMAGE_ASPECT_COLOR_BIT,fmt==1)){
   fprintf(stderr,"[vk] texture %dx%d failed\n",w,h);memset(x,0,sizeof*x);}x->fmt=fmt;return t;}
-static void vk_tex_upload(uint32_t t,int lvl,int w,int h,const void*px,int bgra,int stride){VT*x=tget(t);if(!x->img)return;int bpp=x->fmt==1?1:4;if(!stride)stride=w;
- VkDeviceSize n=(VkDeviceSize)w*h*bpp;if(n>rs.sz/3){fprintf(stderr,"[vk] texture too big %dx%d\n",w,h);return;}VkDeviceSize o=ring_put(&rs,0,n,16);uint8_t*d=rs.p+o;const uint8_t*s=px;
+static void vk_tex_upload(uint32_t t,int lvl,int w,int h,const void*px,int bgra,int stride){thr_chk("tex_upload");VT*x=tget(t);if(!x->img)return;int bpp=x->fmt==1?1:4;if(!stride)stride=w;
+ VkDeviceSize n=(VkDeviceSize)w*h*bpp;if(n>rs.sz/3){fprintf(stderr,"[vk] texture too big %dx%d\n",w,h);return;}VkDeviceSize o=ring_put(&rs,0,n,16);uint8_t*d=rs.p+o;const uint8_t*s=px;ck_mark(cb,3,t,(uint32_t)(w<<16|h));
  for(int y=0;y<h;y++){const uint8_t*sr=s+(size_t)y*stride*bpp;uint8_t*dr=d+(size_t)y*w*bpp;if(bgra&&bpp==4){for(int i=0;i<w;i++){dr[i*4]=sr[i*4+2];dr[i*4+1]=sr[i*4+1];dr[i*4+2]=sr[i*4];dr[i*4+3]=sr[i*4+3];}}else memcpy(dr,sr,(size_t)w*bpp);}
  end_rp();barrier(x->img,VK_IMAGE_ASPECT_COLOR_BIT,x->lay==VK_IMAGE_LAYOUT_UNDEFINED?VK_IMAGE_LAYOUT_UNDEFINED:x->lay,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,lvl,1);
  VkBufferImageCopy c={o,0,0,{VK_IMAGE_ASPECT_COLOR_BIT,(uint32_t)lvl,0,1},{0,0,0},{(uint32_t)w,(uint32_t)h,1}};vkCmdCopyBufferToImage(cb,rs.b,x->img,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&c);
@@ -304,7 +350,7 @@ static void vk_tex_upload(uint32_t t,int lvl,int w,int h,const void*px,int bgra,
  barrier(x->img,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,lvl,1);
  if(x->lay==VK_IMAGE_LAYOUT_UNDEFINED&&x->lv>1){for(int l=0;l<x->lv;l++)if(l!=lvl)barrier(x->img,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,l,1);}
  x->lay=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;}
-static void vk_tex_mips(uint32_t t){VT*x=tget(t);if(!x->img||x->lv<2)return;end_rp();int w=x->w,h=x->h;
+static void vk_tex_mips(uint32_t t){thr_chk("tex_mips");VT*x=tget(t);if(!x->img||x->lv<2)return;ck_mark(cb,4,t,(uint32_t)x->lv);end_rp();int w=x->w,h=x->h;
  barrier(x->img,VK_IMAGE_ASPECT_COLOR_BIT,x->lay,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,0,1);
  for(int l=1;l<x->lv;l++){int nw=w>1?w/2:1,nh=h>1?h/2:1;barrier(x->img,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,l,1);
   VkImageBlit b={{VK_IMAGE_ASPECT_COLOR_BIT,(uint32_t)l-1,0,1},{{0,0,0},{w,h,1}},{VK_IMAGE_ASPECT_COLOR_BIT,(uint32_t)l,0,1},{{0,0,0},{nw,nh,1}}};
@@ -329,7 +375,7 @@ static VkPipeline main_pipe(const RDraw*d){uint32_t bk=bkey(&d->s);
    if(p){if(p->k==k){if(p->st==2)return p->p;}else{p->k=k;p->st=1;JOB j={1,e,0,0,0,k,bk,0};jpush(j);}}}}
  uint64_t k=((uint64_t)d->s.early<<32)|bk;PE*p=pe_slot(k);if(!p)return 0;
  if(p->k!=k){p->k=k;p->p=make_pipe(vs_main,fs_uber[d->s.early],pl_main,1,bk,VK_FORMAT_R8G8B8A8_UNORM,ms,0);p->st=2;}return p->p;}
-static void vk_draw(const RDraw*d){VkPipeline p=main_pipe(d);if(!p)return;
+static void vk_draw(const RDraw*d){thr_chk("draw");VkPipeline p=main_pipe(d);if(!p)return;
  VkDescriptorImageInfo ii[8];for(int n=0;n<8;n++){VT*t=(d->tmask&(1u<<n))&&d->tex[n]?tget(d->tex[n]):&dummy;if(!t->img||t->lay!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL){if(t==&efb_c||t==&efb_r)t=&dummy;else if(t->img)to_layout(t,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);else t=&dummy;}
   ii[n].sampler=(d->tmask&(1u<<n))?sampler(&d->smp[n]):s_lin;ii[n].imageView=t->view;ii[n].imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;}
  static VkDeviceSize xo,uo;static UB last;static int have;
@@ -350,22 +396,25 @@ static void vk_draw(const RDraw*d){VkPipeline p=main_pipe(d);if(!p)return;
  if(s->zen!=d_zen){vkCmdSetDepthTestEnable(cb,s->zen);d_zen=s->zen;}if(s->zwrite!=d_zw){vkCmdSetDepthWriteEnable(cb,s->zwrite);d_zw=s->zwrite;}
  if(s->zfunc!=d_zf){vkCmdSetDepthCompareOp(cb,(VkCompareOp)s->zfunc);d_zf=s->zfunc;}   /* GX compare order = Vulkan order */
  if(s->bconst!=d_bc){float bc[4]={0,0,0,s->bconst};vkCmdSetBlendConstants(cb,bc);d_bc=s->bconst;}
- vkCmdBindVertexBuffers(cb,0,1,&rv.b,&vo);vkCmdBindIndexBuffer(cb,ri.b,io,VK_INDEX_TYPE_UINT32);vkCmdDrawIndexed(cb,d->ni,1,0,0,0);}
-static void vk_clear(uint32_t rgb,uint32_t a,float z){begin_rp();efb_dirty=1;VkClearAttachment ca[2]={{VK_IMAGE_ASPECT_COLOR_BIT,0},{VK_IMAGE_ASPECT_DEPTH_BIT,0}};
+ vkCmdBindVertexBuffers(cb,0,1,&rv.b,&vo);vkCmdBindIndexBuffer(cb,ri.b,io,VK_INDEX_TYPE_UINT32);
+ {CkI*c=ck_mark(cb,1,0,0);if(c){c->ni=d->ni;c->nv=d->nv;memcpy(c->vp,d->vp,sizeof c->vp);memcpy(c->sc,d->sc,sizeof c->sc);c->p=(uint64_t)(uintptr_t)p;c->vo=(uint64_t)vo;c->tm=d->tmask;if(d->nv<=4&&d->nv){const Vtx*v=(const Vtx*)d->vb;for(uint32_t i=0;i<d->nv;i++)memcpy(c->vp4[i],v[i].pos,12);c->mi=v[0].mi[0];if(d->xf&&c->mi<0x100)for(int j=0;j<12;j++){uint32_t w=((const uint32_t*)d->xf)[c->mi*4+j];memcpy(&c->m[j],&w,4);}}
+  for(int n=0,j=0;n<8&&j<4;n++)if((d->tmask&(1u<<n))&&d->tex[n]){VT*t=tget(d->tex[n]);c->tx[j][0]=d->tex[n];c->tx[j][1]=(uint32_t)t->w;c->tx[j][2]=(uint32_t)t->h;c->tx[j][3]=(uint32_t)t->lay|((uint32_t)t->fmt<<24)|((uint32_t)t->lv<<16);j++;}}}
+ vkCmdDrawIndexed(cb,d->ni,1,0,0,0);}
+static void vk_clear(uint32_t rgb,uint32_t a,float z){thr_chk("clear");begin_rp();ck_mark(cb,5,rgb,a);efb_dirty=1;VkClearAttachment ca[2]={{VK_IMAGE_ASPECT_COLOR_BIT,0},{VK_IMAGE_ASPECT_DEPTH_BIT,0}};
  ca[0].clearValue.color.float32[0]=(rgb&255)/255.f;ca[0].clearValue.color.float32[1]=((rgb>>8)&255)/255.f;ca[0].clearValue.color.float32[2]=((rgb>>16)&255)/255.f;ca[0].clearValue.color.float32[3]=a/255.f;
  ca[1].clearValue.depthStencil.depth=z;VkClearRect cr={{{0,0},{(uint32_t)EW,(uint32_t)EH}},0,1};vkCmdClearAttachments(cb,2,ca,1,&cr);}
 static void post(VkPipeline p,VkImageView src,const float*rect,const float*prm,VkViewport vp){if(p!=cur_p){vkCmdBindPipeline(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,p);cur_p=p;}
  VkDescriptorImageInfo ii={s_lin,src,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};VkWriteDescriptorSet w={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,0,0,0,0,1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,&ii};
  vkCmdPushDescriptorSetKHR(cb,VK_PIPELINE_BIND_POINT_GRAPHICS,pl_post,0,1,&w);float pc[8];memcpy(pc,rect,16);memcpy(pc+4,prm,16);vkCmdPushConstants(cb,pl_post,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,32,pc);
  vkCmdSetViewport(cb,0,1,&vp);VkRect2D r={{(int32_t)vp.x,(int32_t)vp.y},{(uint32_t)vp.width,(uint32_t)vp.height}};if(r.offset.x<0)r.offset.x=0;if(r.offset.y<0)r.offset.y=0;vkCmdSetScissor(cb,0,1,&r);vkCmdDraw(cb,3,1,0,0);invalidate();}
-static uint32_t vk_efb_copy(uint32_t t,int x,int y,int w,int h,int mode,int intens,int noalpha){VT*src=efb_src();int W=w*scale,H=h*scale;t=vk_tex_alloc(t,W,H,1,0);VT*d=tget(t);if(!d->img)return t;
+static uint32_t vk_efb_copy(uint32_t t,int x,int y,int w,int h,int mode,int intens,int noalpha){thr_chk("efb_copy");VT*src=efb_src();int W=w*scale,H=h*scale;t=vk_tex_alloc(t,W,H,1,0);VT*d=tget(t);if(!d->img)return t;ck_mark(cb,2,t,(uint32_t)(W<<16|H));
  end_rp();barrier(d->img,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,0,1);
  VkRenderingAttachmentInfo ca={VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};ca.imageView=d->view;ca.imageLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;ca.loadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE;ca.storeOp=VK_ATTACHMENT_STORE_OP_STORE;
  VkRenderingInfo ri2={VK_STRUCTURE_TYPE_RENDERING_INFO};ri2.renderArea.extent.width=(uint32_t)W;ri2.renderArea.extent.height=(uint32_t)H;ri2.layerCount=1;ri2.colorAttachmentCount=1;ri2.pColorAttachments=&ca;
  vkCmdBeginRendering(cb,&ri2);float rect[4]={x/640.f,y/528.f,w/640.f,h/528.f},prm[4]={(float)mode,(float)intens,(float)noalpha,0};VkViewport vp={0,0,(float)W,(float)H,0,1};post(p_conv,src->view,rect,prm,vp);vkCmdEndRendering(cb);
  barrier(d->img,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,0,1);d->lay=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;return t;}
 static uint32_t menu_t;static int mn_w,mn_h;
-static void vk_present(int x,int y,int w,int h,int winw,int winh,int dx,int dy,int dw,int dh,int filter,float sharp,const uint32_t*menu,int mw,int mh,int mx,int my,int menu_on){
+static void vk_present(int x,int y,int w,int h,int winw,int winh,int dx,int dy,int dw,int dh,int filter,float sharp,const uint32_t*menu,int mw,int mh,int mx,int my,int menu_on){thr_chk("present");
  if(winw<=0||winh<=0)return;VT*src=efb_src();
  if(menu&&mw&&mh){menu_t=vk_tex_alloc(menu_t,mw,mh,1,0);vk_tex_upload(menu_t,0,mw,mh,menu,1,0);mn_w=mw;mn_h=mh;}
  if(!acquired){if((uint32_t)winw!=sc_w||(uint32_t)winh!=sc_h)make_swapchain((uint32_t)winw,(uint32_t)winh);
@@ -378,10 +427,10 @@ static void vk_present(int x,int y,int w,int h,int winw,int winh,int dx,int dy,i
  {float rect[4]={x/640.f,y/528.f,w/640.f,h/528.f},prm[4]={(float)filter,sharp,0,0};VkViewport vp={(float)dx,(float)dy,(float)dw,(float)dh,0,1};post(p_pres,src->view,rect,prm,vp);}
  if(menu_on&&mn_w&&menu_t){float rect[4]={0,0,1,1},prm[4]={0};VkViewport vp={(float)mx,(float)my,(float)mn_w,(float)mn_h,0,1};post(p_menu,tget(menu_t)->view,rect,prm,vp);}
  vkCmdEndRendering(cb);}
-static void vk_swap(void){if(!acquired){/* nothing presented (minimized): just flush the work */submit(0);}
+static void vk_swap(void){thr_chk("swap");if(!acquired){/* nothing presented (minimized): just flush the work */submit(0);}
  else{barrier(sc_img[ai],VK_IMAGE_ASPECT_COLOR_BIT,sc_lay[ai],VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,0,1);submit(1);
   VkPresentInfoKHR pi={VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};pi.waitSemaphoreCount=1;pi.pWaitSemaphores=&ren_sem[ai];pi.swapchainCount=1;pi.pSwapchains=&sc;pi.pImageIndices=&ai;
-  VkResult r=vkQueuePresentKHR(q,&pi);if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR)sc_w=0;acquired=0;}
+  VkResult r=vkQueuePresentKHR(q,&pi);if(r<0&&r!=VK_ERROR_OUT_OF_DATE_KHR)vk_err("present",r);if(r==VK_ERROR_OUT_OF_DATE_KHR||r==VK_SUBOPTIMAL_KHR)sc_w=0;acquired=0;}
  fi=(fi+1)%NF;cb=fr[fi].cb;wait_slot(fi);collect();cb_begin();invalidate();
  {static DWORD ls;DWORD now=GetTickCount();if(pc_new>0&&now-ls>15000){ls=now;InterlockedExchange(&pc_new,0);pcache_save();}}}
 static VkBuffer rb_buf;static VkDeviceMemory rb_mem;static uint8_t*rb_ptr;static VkDeviceSize rb_size;
@@ -396,3 +445,11 @@ static int vk_readback(int W,int H,uint8_t*bgr){if(!acquired||(uint32_t)W!=sc_w|
   for(int i=0;i<W;i++){if(bgrsrc){d[i*3]=s[i*4];d[i*3+1]=s[i*4+1];d[i*3+2]=s[i*4+2];}else{d[i*3]=s[i*4+2];d[i*3+1]=s[i*4+1];d[i*3+2]=s[i*4];}}}return 1;}
 const RB rb_vk={"Vulkan",vk_init,vk_gpu,vk_tex_alloc,vk_tex_upload,vk_tex_mips,vk_draw,vk_clear,vk_efb_copy,vk_present,vk_swap,vk_readback,vk_spec_start,vk_spec_build,vk_spec_state};
 #endif
+
+/* device lost: release the window so another backend can take it (the lost device itself is abandoned) */
+void vk_lost_release(void){for(uint32_t i=0;i<sc_n;i++)vkDestroyImageView(dev,sc_view[i],0);if(sc)vkDestroySwapchainKHR(dev,sc,0);sc=0;sc_n=0;if(surf)vkDestroySurfaceKHR(inst,surf,0);surf=0;}
+
+static void obj_name(uint64_t h,char*o){sprintf(o,"?");if(!h)return;for(uint32_t i=1;i<=nvt;i++)if((uint64_t)(uintptr_t)vt[i].img==h){sprintf(o,"tex t%u %dx%d lv%d",i,vt[i].w,vt[i].h,vt[i].lv);return;}
+ for(int i=0;i<ngb;i++)if((uint64_t)(uintptr_t)gb[i].img==h){sprintf(o,"GARBAGE img (freed at serial %llu, done %llu)",(unsigned long long)gb[i].serial,(unsigned long long)done_serial);return;}
+ if(h==(uint64_t)(uintptr_t)efb_c.img)sprintf(o,"efb color");else if(h==(uint64_t)(uintptr_t)efb_d.img)sprintf(o,"efb depth");else if(h==(uint64_t)(uintptr_t)efb_r.img)sprintf(o,"efb resolve");
+ else if(h==(uint64_t)(uintptr_t)rv.b)sprintf(o,"ring vtx");else if(h==(uint64_t)(uintptr_t)ri.b)sprintf(o,"ring idx");else if(h==(uint64_t)(uintptr_t)ru.b)sprintf(o,"ring uni");else if(h==(uint64_t)(uintptr_t)rs.b)sprintf(o,"ring staging");}

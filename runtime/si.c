@@ -51,6 +51,8 @@ static DWORD WINAPI joy_scan(LPVOID p){(void)p;SetThreadPriority(GetCurrentThrea
  for(UINT i=0;i<nd&&i<16&&n<2;i++){JOYCAPSA c;JOYINFO ji;if(joyGetDevCapsA(i,&c,sizeof c)||joyGetPos(i,&ji))continue;if(c.wMid!=0x054C&&c.wMid!=0x057E)continue;x[n]=(int)i;v[n]=c.wMid;n++;}
  for(int k=0;k<2;k++){ajv[k]=v[k];ajx[k]=x[k];}Sleep(2000);}}
 static int auto_joy(int ch){static int st;if(!st){st=1;CreateThread(0,0,joy_scan,0,0,0);}return ajx[ch];}
+/* TVC_INPUT / TVC_INPUT2 script position: part of the snapshots (si_state), so a rollback replays the same scripted input */
+static const char*sc_ips[2];static int sc_left[2],sc_cur[2],sc_init[2],sc_ph[2];
 static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);int px=ch<2?padix[ch]:-1;int xok=0;
  /* XInput: a missing pad costs ~0.2 ms per query, so retry disconnected slots once a second */
  {static int miss[4];if(xget&&px>=0&&px<4){if(miss[px]>0)miss[px]--;else{if(xget((DWORD)px,&s)==0)xok=1;else{memset(&s,0,sizeof s);miss[px]=60;}}}}
@@ -66,10 +68,16 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);i
  {static int np=-1;if(np<0)np=getenv("TVC_NOPADS")!=0;if(np){memset(&g,0,sizeof g);k=0;}}  /* tests: ignore real pads and keyboard */
  {
  {static int fc;const char*ap=getenv("TVC_AUTOPRESS");if(ap&&ch==0){fc++;if((fc/20)%4==0)k|=(ap[0]!='2'&&(fc/80)%8==7)?0x1000:0x0100;}}
- {static const char*ips[2];static int lefts[2],curs[2],inits[2],phs[2];if(ch>1)goto noscr;if(!inits[ch]){inits[ch]=1;ips[ch]=getenv(ch?"TVC_INPUT2":"TVC_INPUT");}const char*ip=ips[ch];int left=lefts[ch],cur=curs[ch];  /* "polls:keys,..." keys: LRDUABXYSZ */
-  while(ip&&*ip&&left<=0){left=atoi(ip);while(*ip&&*ip!=':')ip++;if(*ip)ip++;cur=0;while(*ip&&*ip!=','){const char*m="LRDUZ..*ABXYS",*f=strchr(m,*ip);if(f&&*f!='.')cur|=1<<(f-m);ip++;}if(*ip)ip++;if(getenv("TVC_INLOG")){extern uint32_t g_frames;fprintf(stderr,"[in] f=%u k=%X n=%d\n",g_frames,cur,left);}}
+ {const char**ips=sc_ips;int*lefts=sc_left,*curs=sc_cur,*inits=sc_init,*phs=sc_ph;if(ch>1)goto noscr;if(!inits[ch]){inits[ch]=1;ips[ch]=getenv(ch?"TVC_INPUT2":"TVC_INPUT");}const char*ip=ips[ch];int left=lefts[ch],cur=curs[ch];  /* "polls:keys,..." keys: LRDUABXYSZ */
+  while(ip&&*ip&&left<=0){left=atoi(ip);while(*ip&&*ip!=':')ip++;if(*ip)ip++;cur=0;while(*ip&&*ip!=','){if(*ip=='M'){static int dn;char fn[32];snprintf(fn,32,"memdump_%d.bin",dn++);FILE*df=fopen(fn,"wb");if(df){fwrite(MP(0x80000000u),1,24u<<20,df);fclose(df);}fprintf(stderr,"[dump] %s cur=%u\n",fn,ld32(g_region->in_dump));}const char*m="LRDUZ..*ABXYS",*f=strchr(m,*ip);if(f&&*f!='.')cur|=1<<(f-m);ip++;}if(*ip)ip++;if(getenv("TVC_INLOG")){extern uint32_t g_frames;fprintf(stderr,"[in] f=%u k=%X n=%d\n",g_frames,cur,left);}}
   if(left>0){left--;{uint32_t c2=cur&~0x80u;int ph=++phs[ch];if(!(cur&0x80)||ph%20<5)k|=c2;}if((k&1))g.lx=-32000;if((k&2))g.lx=32000;if((k&8))g.ly=32000;if((k&4))g.ly=-32000;}ips[ch]=ip;lefts[ch]=left;curs[ch]=cur;noscr:;}
  }
+ /* main menu, cursor on "Nintendo Wi-Fi Connection" (now ONLINE ROLLBACK), A pressed: open the online lobby instead */
+ if(ch==0){static int pa;int a=(k&0x1100)!=0;extern uint32_t g_wfc_seen,g_frames;extern int g_net;   /* A or Start */
+  if(a&&!pa&&!g_net){uint32_t mo=ld32(g_region->main_menu),cur=(mo>=0x80000000u&&mo<0x817FFC00u)?ld32(mo+0x224):~0u;int seen=g_wfc_seen&&g_frames-g_wfc_seen<30;
+   if(g_wfc_seen&&g_frames-g_wfc_seen<600)fprintf(stderr,"[wfc] press k=%04x seen=%u now=%u cur=%u -> %s\n",k,g_wfc_seen,g_frames,cur,seen&&cur==12?"lobby":"game");
+   if(seen&&cur==12){void lobby_open(void);int menu_open(void);if(!menu_open())lobby_open();}}
+  pa=a;}
  {int menu_open(void);if(menu_open()){k=0;memset(&g,0,sizeof g);}}
  *h=(k<<16)|0x00800000u|((uint32_t)s8(g.lx)<<8)|s8(g.ly);
  *l=((uint32_t)s8(g.rx)<<24)|((uint32_t)s8(g.ry)<<16)|((uint32_t)g.lt<<8)|g.rt;}
@@ -110,7 +118,27 @@ static uint32_t si_r_(uint32_t r){r&=0xFF;
    static int det=-1,hn=-1;if(det<0){det=getenv("TVC_DET")!=0;const char*e=getenv("TVC_HASH");hn=e?atoi(e):0;}
    {extern int g_net;if(g_net){uint32_t h,l;pad_state(0,&h,&l);uint64_t a,b;void net_frame(uint32_t,uint64_t,uint64_t*,uint64_t*);net_frame(g_gframe,(uint64_t)h<<32|l,&a,&b);inh[0]=(uint32_t)(a>>32);inl[0]=(uint32_t)a;inh[1]=(uint32_t)(b>>32);inl[1]=(uint32_t)b;}
    else if(det){pad_state(0,&inh[0],&inl[0]);if(connected(1))pad_state(1,&inh[1],&inl[1]);}}
-   {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}if(da>0&&(int)g_gframe==da){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
+   {static int da=-2;if(da==-2){const char*e=getenv("TVC_DUMPAT");da=e?atoi(e):-1;}static int dv=-2,ddone;if(dv==-2){const char*e=getenv("TVC_DUMPVI");dv=e?atoi(e):-1;}extern uint32_t g_frames;
+    if((da>0&&(int)g_gframe==da)||(dv>0&&!ddone&&(int)g_frames>=dv&&(ddone=1))){FILE*f=fopen("memdump.bin","wb");if(f){fwrite(MP(0x80000000u),1,24u<<20,f);fclose(f);}f=fopen("memdump2.bin","wb");if(f){fwrite(MP(0x90000000u),1,64u<<20,f);fclose(f);}fprintf(stderr,"[dump] f=%u\n",g_gframe);}}
+   {static int dp=-1;static uint8_t*cp;if(dp<0)dp=getenv("TVC_DIRTY")!=0;   /* measure: 4 KB pages changed in one frame (MEM1+MEM2), every 120 frames */
+    if(dp&&g_gframe%120==0){if(!cp)cp=malloc(88u<<20);memcpy(cp,MP(0x80000000u),24u<<20);memcpy(cp+(24u<<20),MP(0x90000000u),64u<<20);}
+    if(dp&&g_gframe%120==1&&cp){int n1=0,n2=0;for(uint32_t o=0;o<(24u<<20);o+=4096)n1+=memcmp(cp+o,MP(0x80000000u+o),4096)!=0;for(uint32_t o=0;o<(64u<<20);o+=4096)n2+=memcmp(cp+(24u<<20)+o,MP(0x90000000u+o),4096)!=0;
+     fprintf(stderr,"[dirty] f=%u mem1 %d pages mem2 %d pages\n",g_gframe,n1,n2);}}
+   {static int rb=-2;static uint32_t last;if(rb==-2){const char*e=getenv("TVC_RBTEST");rb=e?atoi(e):0;}   /* TVC_RBTEST=n: snapshot every frame, roll back n frames every 30 */
+    if(rb>0&&g_gframe>300){int st_save(uint32_t);void st_load(uint32_t);int st_have(uint32_t);extern uint64_t g_st_save_tb,g_st_load_tb;extern uint32_t g_st_pages;
+     st_save(g_gframe);if(g_gframe%30==0&&g_gframe>last&&st_have(g_gframe-rb)){last=g_gframe;if(g_gframe%600==0)fprintf(stderr,"[rb] f=%u pages=%u save %.3f ms/f load %.3f ms\n",g_gframe,g_st_pages,g_st_save_tb/60.75e3/600,g_st_load_tb/60.75e3/20),g_st_save_tb=g_st_load_tb=0;st_load(g_gframe-rb);}}}
+   {static int gt=-2;if(gt==-2){const char*e=getenv("TVC_GXTEST");gt=e?atoi(e):-1;}   /* inject the logged freeze pattern: flash quad XYZ f32 sent with a format saying XY s16 */
+    if(gt>0&&(int)g_gframe%gt==0){void wgp_push(uint32_t,int);void gx_drain(void);extern uint32_t g_cp[256];gx_drain();uint32_t lo=g_cp[0x50],hi=g_cp[0x60],v7=g_cp[0x77],v6=g_cp[0x76],v0=g_cp[0x70];
+     #define CPW(r,v) wgp_push(0x08,1),wgp_push(r,1),wgp_push(v,4)
+     CPW(0x50,0x2200);CPW(0x60,0);CPW(0x70,0x41377006);CPW(0x77,0x41377008);CPW(0x76,0x41377009);
+     wgp_push(0x80,1);wgp_push(4,2);const uint32_t q[4][4]={{0,0,0,0xFFFFFF20},{0x44200000,0,0,0xFFFFFF20},{0x44200000,0x43F00000,0,0xFFFFFF20},{0,0x43F00000,0,0xFFFFFF20}};
+     for(int i=0;i<4;i++)for(int j=0;j<4;j++)wgp_push(q[i][j],4);
+     CPW(0x50,lo);CPW(0x60,hi);CPW(0x77,v7);CPW(0x76,v6);CPW(0x70,v0);
+     #undef CPW
+     fprintf(stderr,"[gxtest] injected at f=%u\n",g_gframe);}}
+   {static int sa=-2,la,done;if(sa==-2){const char*e=getenv("TVC_STTEST");sa=-1;if(e)sscanf(e,"%d,%d",&sa,&la);}   /* TVC_STTEST=save,load: snapshot test */
+    if((int)g_gframe==sa){int st_save(uint32_t);uint64_t t0=GetTickCount64();int r=st_save(g_gframe);fprintf(stderr,"[st] %s at f=%u (%llu ms)\n",r?"resumed":"saved",g_gframe,GetTickCount64()-t0);}
+    else if((int)g_gframe==la&&!done){void st_load(uint32_t);done=1;fprintf(stderr,"[st] loading at f=%u\n",g_gframe);st_load((uint32_t)sa);}}
    if(hn&&g_gframe%hn==0){const uint64_t*p=(const uint64_t*)MP(0x80000000u);uint64_t h=1469598103934665603ull;for(uint32_t i=0;i<(24u<<20)/8;i++){h^=p[i];h*=1099511628211ull;}fprintf(stderr,"[hash] f=%u %016llx\n",g_gframe,(unsigned long long)h);}}
   if(o==4){sr&=~(0x20u<<(8*(3-ch)));if(!(sr&0x20202020u))csr&=~(1u<<28);return inh[ch];}return inl[ch];}
  if(r==0x30)return poll_;if(r==0x34)return csr;if(r==0x38)return sr;if(r>=0x80)return buf[(r-0x80)>>2];return 0;}
@@ -123,3 +151,6 @@ static void si_w_(uint32_t r,uint32_t v){r&=0xFF;
   if(v&1){csr&=~(1u<<29);transfer();csr|=1u<<31;si_irq();}return;}
  if(r==0x38){sr&=~(v&0x0F0F0F0Fu);return;}
  if(r>=0x80)buf[(r-0x80)>>2]=v;}
+
+void si_state(void(*f)(void*,size_t)){f(sc_ips,sizeof sc_ips);f(sc_left,sizeof sc_left);f(sc_cur,sizeof sc_cur);f(sc_init,sizeof sc_init);f(sc_ph,sizeof sc_ph);f((void*)&g_gframe,4);f(out,sizeof out);f(inh,sizeof inh);f(inl,sizeof inl);f(&poll_,4);f(&csr,4);f(&sr,4);f(buf,sizeof buf);}
+uint32_t ld32_dbg(uint32_t a){return ld32(a);}

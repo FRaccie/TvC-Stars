@@ -43,10 +43,14 @@ A separate commit after the rename translates the text the player sees to Englis
 - `runtime/menu.cpp`: the F1 options menu (tabs, labels, values, help lines, key hints, restart banner). The language
   names stay in their own language (Español, Français, ...).
 - `runtime/net.c`: online console messages and message boxes. `runtime/render.c`: the "no OpenGL/Vulkan" error box.
+- `runtime/lobby.cpp` (upstream v0.4.0+): the in-game online lobby (menu rows, help lines, status messages, key hints).
+  `runtime/config.c`: the default online nickname (`Player1234` instead of `Jugador1234`).
 - `echo` / prompt lines of `Play_Online.bat`, `Enhance_Videos.bat` and `build.bat`.
 - `dist/README.txt`, `dist/textures/README.txt`, `package/README.txt`.
 
-Left in Spanish: stderr log lines such as `[gpu] preferencia ...`.
+Left in Spanish: stderr log lines such as `[gpu] preferencia ...`, the `tvc.ini` value `lobby=servidor` and the log file
+name `ultimo_log.txt` (upstream v0.3.1+ writes it next to the exe when stderr is not redirected; players are asked for
+it by that name in upstream issues).
 
 ## README
 
@@ -70,8 +74,10 @@ The runtime never names the game folder: it gets `<folder>\DATA\sys` on the comm
   - Moves an old `herramientas\` to `tools\` before unpacking (it only holds bundled tools), then deletes what is left
     of `herramientas\`, `fuente\` and `trabajo\`.
   - Deletes the superseded launcher and note files it shipped before (`Jugar*.bat`, `LEEME.txt`,
-    `Mejorar_videos.bat`) and the old Start menu shortcut. Desktop shortcuts are recreated for `Play.bat` /
-    `Play_Online.bat`.
+    `Mejorar_videos.bat`) and the old Start menu shortcuts. Since v0.4.2 the desktop and Start menu `TvC Stars`
+    shortcuts open the launcher (the installed stub), which starts `tvc.exe` with `game\DATA\sys` (or `juego\DATA\sys`);
+    `TvC Stars (direct, no launcher)` runs `Play.bat`. The old `TvC Stars Online` shortcuts are deleted (online is a
+    main-menu entry now; `Play_Online.bat` is still shipped).
   - Never moves, copies over or deletes `juego\nand`, `juego\nand_online` or `capturas\`.
 - Screenshots go to `screenshots\`. An existing `capturas\` folder is left as it is.
 
@@ -99,8 +105,8 @@ request branches stay based on `origin/main` and open upstream; `fork-main` merg
 | `rb-ntsc` | #1 | NTSC-U (STKE08) support |
 | `rb-jp` | #2 (stacked on #1) | Japanese (STKJ08) support |
 | `rb-perf` | #3 | codegen (restrict Ctx, local memory base, inline psq), indirect-call table, `TVC_MARCH` / `TVC_LTO` / `TVC_PGO`, high-resolution pacing |
-| `det-efb-stamp` | #4 | `TVC_DET`: EFB-copy stamp written from the CPU thread |
-| `fix/movie-replay-thread` | #7 | second movie playback (OSCreateThread hook, dead thread fibers freed) |
+| `det-efb-stamp` | #4 (not updated any more) | `TVC_DET`: EFB-copy stamp written from the CPU thread. The PR branch stays on v0.3.0; the v0.4.2 version (CPU-side counter saved in `gx_state`, merged with upstream's display-list copy) exists only in `fork-main` |
+| `fix/movie-replay-thread` | #7 (closed) | second movie playback. Superseded by upstream f0e4a21 (v0.4.1): the v0.4.2 merge took upstream's `hook_OSCreateThread` + thread-stack reuse and dropped the fork's fiber version |
 | `fix/installer-ninja-dirty-fork` | issue #5 | installer extracts with `tar -m` ("build.ninja still dirty after 100 tries") |
 
 Player-facing strings these branches add in Spanish are translated to English in the merge commit (installer region
@@ -130,6 +136,40 @@ git push fork fork-main
 
 If the rename is ever dropped (upstream adopts English names), `git revert <rename commit>` and merge upstream.
 
+### Merge of upstream v0.4.2 (f323b74, 2026-12-07)
+
+What upstream brought: own guest-thread stack switching (`fib_switch`, c3b0776) and snapshots (`st_save` / `st_load`,
+`TVC_RBTEST`), GGPO-style rollback netplay, the in-game online lobby (`lobby.cpp`, F2 or the main-menu entry renamed
+ONLINE ROLLBACK), GX display lists copied at call time (bebcd41) and the GX safety net, the Vulkan TDR fix, the launcher
+stub, the power-throttling opt-out + high-resolution 1 ms tick.
+
+Conflicts (10 files) and how they were resolved:
+
+| File | Resolution |
+|---|---|
+| `runtime/os.c` | upstream's thread switching and `hook_OSCreateThread` (stack reuse) taken; the fork's Win32-fiber version of #7 dropped. `is_idle` keeps `g_region->idle` (NTSC-U/JP). The fork's `rt_sleep1` (waitable timer, PR #3) removed: upstream's `tick_sleep` + power-throttling opt-out do the same. `det_events` is upstream's (netplay slow-down cap). |
+| `runtime/runtime.c` | one power-throttling opt-out (upstream's, inline in `main`); the fork's `rt_no_throttle` removed. Kept from the fork: `TVC_MODELOG` (region mode struct), the PGO profile writer (`TVC_PGO_GEN`), `region_init`. Upstream's `ultimo_log.txt` and `[au]`/`[wd]` watchdog lines taken. |
+| `runtime/gx.c` | upstream's display-list copy moved into `dl_track()`, called for every byte that reaches the ring (also after a held det BP byte), so its ring positions stay right with the det stamp op `0x01` in the stream; `wgp_sh`/`wgp_s5` kept; `run_ok()` (GX safety net lookahead) knows op `0x01` in det mode. The EFB stamp is now a CPU-side counter `det_ec`; `gx_state` (snapshots) also saves `det_held`, `det_bpm`, `det_4b`, `det_ec`. |
+| `runtime/render.c` | the det `efb_lookup` / `efb_det_next` kept, plus upstream's `g_wfc_seen` / `g_wfc_cnt`. |
+| `runtime/net.c` | upstream's file, the ~30 English strings re-applied, and the save path from the disc's game ID (`sf_init`, `ios_title_dir`) instead of the hard-coded `53544b50`. |
+| `tools/installer.cpp` | the fork's file with upstream's launcher changes ported and translated (PLAY / Update / Uninstall / Open folder / HD videos, new-version check on `GH_REPO`, HD-videos checkbox, stub copy retries, `-DCMAKE_SUPPRESS_REGENERATION=ON`). `play()` uses `game\DATA\sys` or the old `juego\DATA\sys`. Shortcuts: desktop / Start menu open the launcher, `TvC Stars (direct, no launcher)` runs `Play.bat`. |
+| `runtime/si.c` (no conflict, fork change in the merge) | the `TVC_INPUT` / `TVC_INPUT2` script position moved to file scope and saved in `si_state`: without it upstream's `TVC_RBTEST` rolls the game back but not the scripted input, so a scripted run diverges at the first rollback after input starts (seen at f=780). |
+| `tools/emit.py` | the fork's codegen (`RC_RESTRICT`, `MEMBASE`) and its own `hook` emission; upstream's identical hook emission dropped. |
+| `CMakeLists.txt` | both file lists (`region.c` + `lobby.cpp`). |
+| `README.md` | upstream's Spanish online section and version line in the Spanish part, translated into the English part. |
+| `paquete/LEEME.txt` | modify/delete: upstream's text applied in English to `package/README.txt`; `paquete/` stays deleted. |
+
+Region items (upstream added PAL-only addresses; `runtime/region.c` now has them per region):
+
+| PAL | NTSC-U | NTSC-J | Use |
+|---|---|---|---|
+| `0x804770A4` | `0x80476CA4` | `0x80472B24` | main-menu object pointer (`si.c`, cursor id at +0x224) |
+| `0x80428F18` | `0x80428B18` | `0x80424998` | word printed by the `TVC_INPUT` `M` dump (debug) |
+| label hashes `LBL_SRC` / `LBL_WFC` | same as PAL (checked: an NTSC-U texture dump of the main menu has the same six source labels, and the WFC label was replaced) | none (0): the labels are Japanese text, the English letters cannot be cut from them | ONLINE ROLLBACK label (`hires.c`) |
+
+The data addresses were mapped through nearby `lis`/`addi` references with `tools/regionmap.py` (constant offset
+-0x400 for NTSC-U and -0x4580 for NTSC-J in that area, as for the mode struct). A region with `lbl_wfc = 0` does not
+rename the label and logs `[region] ... open the online lobby with F2`; F2 opens the lobby in every region.
 ### Expected conflicts
 
 Upstream changes to these files touch the renamed names or lines next to them:
@@ -145,7 +185,11 @@ Upstream changes to these files touch the renamed names or lines next to them:
 | `README.md` | the file is bilingual in the fork (English part + upstream's Spanish text). Upstream README changes always conflict: apply them to the Spanish part and translate them into the English part. |
 | `.gitignore` | `game/` and `screenshots/` lines. |
 | `runtime/menu.cpp` | (UI commit) the label / help / value string tables and key hints. A new upstream option adds a row to `label_of()` and `help_of()`: translate it. |
-| `runtime/net.c` | (UI commit) the `printf` / `fail()` / `MessageBoxA` lines; most are long one-liners, so any upstream change to the online code there conflicts. |
+| `runtime/net.c` | (UI commit) the `printf` / `fail()` / `MessageBoxA` lines; most are long one-liners, so any upstream change to the online code there conflicts. Easiest: take upstream's file, re-apply the strings (list in the v0.4.2 merge commit) and `sf_init()`. |
+| `runtime/lobby.cpp` | (UI) every `L"..."` the player sees; re-translate upstream's new lines. |
+| `runtime/gx.c`, `runtime/render.c` | PR #4 (det EFB stamp) sits in `wgp_push` / `efb_lookup`; any upstream change to the FIFO write path conflicts. Keep `dl_track()` before every ring write. |
+| `runtime/os.c`, `runtime/runtime.c` | `g_region` lookups (`is_idle`, `TVC_MODELOG`) and the PGO writer next to upstream's scheduling / pacing code. |
+| `runtime/si.c`, `runtime/hires.c` | upstream adds raw PAL addresses / texture hashes here; move each into `Region` (`region.h` / `region.c`). |
 | `tools/installer.cpp` | (UI commit) almost every status / error line; upstream wording changes conflict line by line. |
 | `dist/*.txt`, `package/README.txt`, `.bat` echo lines | (UI commit) translated text; re-translate upstream's new lines. |
 

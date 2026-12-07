@@ -67,3 +67,5 @@ uint32_t vid_tex(uint32_t addr,int w,int h,int fresh){if(!on)return 0;if(vlog<0)
  if(g_vid_off)return 0;
  {static int ab=-1;if(ab<0)ab=getenv("TVC_VIDAB")!=0;if(ab&&((vframe/15)&1)==0)return 0;}  /* test: original on even half-seconds */
  return shown>=0?tx[k]:0;}
+
+void vid_tex_reset(void){tx[0]=tx[1]=tx[2]=0;}

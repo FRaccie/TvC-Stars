@@ -9,7 +9,8 @@
 static const char*HEAD_GL="#version 430\n#define VK 0\n#define BIND(n) binding=n\n#define TXB 0\n#define VID gl_VertexID\n";
 static const char*HEAD_DX="#version 450\n#define VK 1\n#define DX 1\n#define BIND(n) set=0,binding=n\n#define TXB 2\n#define VID gl_VertexIndex\n";
 static const char*HEAD_VK="#version 450\n#define VK 1\n#define BIND(n) set=0,binding=n\n#define TXB 2\n#define VID gl_VertexIndex\n";
-static const char*head(int api){return api==2?HEAD_DX:api==1?HEAD_VK:HEAD_GL;}
+static const char*HEAD_VKSW="#version 450\n#define VK 1\n#define TXSW 1\n#define BIND(n) set=0,binding=n\n#define TXB 2\n#define VID gl_VertexIndex\n";
+static const char*head(int api){static int sw=-1;if(sw<0)sw=getenv("TVC_VKTXSW")!=0;return api==2?HEAD_DX:api==1?(sw?HEAD_VKSW:HEAD_VK):HEAD_GL;}
 #define EARLY "layout(early_fragment_tests) in;\n"
 static const char*UBDECL=
 "layout(std140,BIND(1)) uniform UBk{vec4 proj[2];ivec4 ch[2];vec4 amb[2];vec4 mat[2];ivec4 tg[8];ivec4 cfg;vec4 zp;vec4 olp;\n"
@@ -57,7 +58,7 @@ static const char*UBER_DEFS=
 static const char*FSB=
 "layout(location=0)in vec4 col0;layout(location=1)in vec4 col1;layout(location=2)in vec3 tc[8];\n"
 "layout(BIND(TXB)) uniform sampler2D tx[8];\n"
-"#if DX\nvec4 TX(int m,vec2 c){switch(m){case 0:return texture(tx[0],c);case 1:return texture(tx[1],c);case 2:return texture(tx[2],c);case 3:return texture(tx[3],c);case 4:return texture(tx[4],c);case 5:return texture(tx[5],c);case 6:return texture(tx[6],c);}return texture(tx[7],c);}\n"
+"#if DX||TXSW\nvec4 TX(int m,vec2 c){switch(m){case 0:return texture(tx[0],c);case 1:return texture(tx[1],c);case 2:return texture(tx[2],c);case 3:return texture(tx[3],c);case 4:return texture(tx[4],c);case 5:return texture(tx[5],c);case 6:return texture(tx[6],c);}return texture(tx[7],c);}\n"
 "ivec2 TXS(int m){switch(m){case 0:return textureSize(tx[0],0);case 1:return textureSize(tx[1],0);case 2:return textureSize(tx[2],0);case 3:return textureSize(tx[3],0);case 4:return textureSize(tx[4],0);case 5:return textureSize(tx[5],0);case 6:return textureSize(tx[6],0);}return textureSize(tx[7],0);}\n"
 "#else\n#define TX(m,c) texture(tx[m],c)\n#define TXS(m) textureSize(tx[m],0)\n#endif\n"
 "layout(location=0)out vec4 o;\n"
@@ -71,7 +72,7 @@ static const char*FSB=
 "int ka(int k){if(k<8)return kfrac(k);if(k<16)return 0;return kreg[(k-16)&3][((k-16)>>2)&3];}\n"
 "bool acmp(int f,int a,int r){return f==0?false:f==1?a<r:f==2?a==r:f==3?a<=r:f==4?a>r:f==5?a!=r:f==6?a>=r:true;}\n"
 "void main(){ivec4 R[4]=ivec4[4](creg[0],creg[1],creg[2],creg[3]);ivec2 prevc=ivec2(0);\n"
-" for(int s=0;s<MISC.x;s++){int ce=TEV(s).x,ae=TEV(s).y,od=TEV(s).z,ks=TEV(s).w;\n"
+" for(int s=0;s<min(MISC.x,16);s++){int ce=TEV(s).x,ae=TEV(s).y,od=TEV(s).z,ks=TEV(s).w;\n"
 "  ivec4 t=ivec4(255);{vec3 q=tc[(od>>3)&7];vec2 uv=q.xy/(q.z==0.0?1.0:q.z);int ic=IND(s);ivec2 dim=max(tdim[od&7].xy,ivec2(1));ivec2 fx=ivec2(floor(uv*vec2(dim)*128.0));\n"
 "   if(ic!=0){int bt=ic&3,fm=(ic>>2)&3,bi=(ic>>4)&7,mid=(ic>>9)&15,sw=(ic>>13)&7,tw=(ic>>16)&7;int im=(IREF>>(6*bt))&7,icr=(IREF>>(6*bt+3))&7;\n"
 "    vec3 iq=tc[icr];vec2 iuv=iq.xy/(iq.z==0.0?1.0:iq.z);iuv/=vec2(float(1<<ISS(bt*2)),float(1<<ISS(bt*2+1)));\n"

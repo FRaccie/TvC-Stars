@@ -10,21 +10,31 @@ RVZ or WBFS file.
    onto the window) and the folder, and press INSTALL. It takes 10-25 minutes:
    it extracts the game, translates it and compiles it on your PC.
    Nothing else needs to be installed: everything is included.
-   "Update" and "Uninstall" are in the same installer and in
-   Start -> TvC Stars -> "Update or uninstall TvC Stars".
+   "Update" and "Uninstall" are in the game's launcher.
 
 2. PLAY
-   "TvC Stars" shortcut on the desktop (or folder TvC_Stars -> Play.bat).
+   The "TvC Stars" shortcut on the desktop opens the launcher: PLAY,
+   Update (tells you when there is a new version), Uninstall and links.
+   To start without the launcher: folder TvC_Stars -> Play.bat.
    F1 = options menu, F11 = fullscreen, F12 = screenshot.
 
-3. PLAY ONLINE (against a friend)
-   "TvC Stars Online" shortcut (or TvC_Stars -> Play_Online.bat)
-   - One player chooses "Host a match" and gives the room code to the other.
-   - The other chooses "Join" and types the code.
+3. PLAY ONLINE WITH ROLLBACK (against a friend)
+   In the game's main menu choose "ONLINE ROLLBACK".
+   - One player chooses "Create match": the window shows room codes.
+   - The other chooses "Join with code" and types one (keyboard or Ctrl+V).
+   - If it does not connect over the internet, the joining player's screen
+     shows a "reply code": the player who created the match presses OK
+     and types it.
+   - In "Name" you can set your nickname (your opponent will see it).
+   Once connected, both games restart in online mode.
    Both of you need the same version installed (and the same region
    of the game).
-   If your opponent cannot connect, the host must enable UPnP on the
-   router or forward UDP port 7777 to their PC.
+   If you still cannot connect: both install Radmin VPN (free), join the
+   same network and use the code marked "(Radmin VPN)". Hamachi or
+   ZeroTier also work, or forward UDP port 7777 on the router of the
+   player who creates the match.
+   The first time you create a match, Windows asks for firewall
+   permission: allow it.
 
 4. OPTIONAL: HIGH-QUALITY VIDEOS
    "Enhance_Videos.bat" AI-upscales the game videos (needs a modern
