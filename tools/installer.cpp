@@ -30,8 +30,6 @@ static const wchar_t* VER = L"0.4.3";
 static const wchar_t* APP = L"TvC Stars";
 static const wchar_t* GH_REPO = L"FRaccie/TvC-Stars";   // releases checked by the updater (fork)
 static const wchar_t* URL_GH = L"https://github.com/FRaccie/TvC-Stars";
-static const wchar_t* URL_TW = L"https://www.twitch.tv/ilesraider";
-static const wchar_t* URL_PT = L"https://www.patreon.com/cw/ilesraider/membership";
 static const wchar_t* REG = L"Software\\TvC Stars";
 static const wchar_t* REG_UN = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TvC Stars";
 static const float W = 920, H = 600;
@@ -341,7 +339,7 @@ static void finish_install() {
     if (pay_off && _wcsicmp(me.c_str(), stub.c_str())) { FILE* f = _wfopen(me.c_str(), L"rb"); FILE* o = 0; for (int i = 0; i < 50 && !(o = _wfopen(stub.c_str(), L"wb")); i++) Sleep(100); if (f && o) { static char b[1 << 16]; uint64_t left = pay_off; while (left) { size_t c = fread(b, 1, left > sizeof b ? sizeof b : (size_t)left, f); if (!c) break; fwrite(b, 1, c, o); left -= c; } } if (f) fclose(f); if (o) fclose(o); }
     inst_dir = dest; inst_ver = VER; if (_wgetenv(L"TVC_SETUP_TEST")) return;   // test runs: no registry / shortcuts
     HKEY k; if (RegCreateKeyExW(HKEY_CURRENT_USER, REG, 0, 0, 0, KEY_WRITE, 0, &k, 0) == ERROR_SUCCESS) { reg_set(k, L"InstallDir", dest); reg_set(k, L"Version", VER); RegCloseKey(k); }
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, REG_UN, 0, 0, 0, KEY_WRITE, 0, &k, 0) == ERROR_SUCCESS) { reg_set(k, L"DisplayName", L"TvC Stars"); reg_set(k, L"DisplayVersion", VER); reg_set(k, L"Publisher", L"ilesraider");
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, REG_UN, 0, 0, 0, KEY_WRITE, 0, &k, 0) == ERROR_SUCCESS) { reg_set(k, L"DisplayName", L"TvC Stars"); reg_set(k, L"DisplayVersion", VER); reg_set(k, L"Publisher", L"TvC Stars fork");
         reg_set(k, L"InstallLocation", dest); reg_set(k, L"DisplayIcon", dest + L"\\TvC_Stars\\tvc.exe"); reg_set(k, L"UninstallString", L"\"" + stub + L"\" /uninstall"); reg_set(k, L"URLInfoAbout", URL_GH);
         DWORD one = 1; RegSetValueExW(k, L"NoModify", 0, REG_DWORD, (BYTE*)&one, 4); RegSetValueExW(k, L"NoRepair", 0, REG_DWORD, (BYTE*)&one, 4); RegCloseKey(k); }
     wstring desk = known(FOLDERID_Desktop), sm = known(FOLDERID_Programs) + L"\\TvC Stars", out = dest + L"\\TvC_Stars", ico = out + L"\\tvc.exe";
@@ -469,7 +467,7 @@ static void layout() {
         bt[B_INSTALL] = {RectF(48, 352, 340, 78), true}; bt[B_UPDATE] = {RectF(404, 352, 220, 78), true}; bt[B_UNINST] = {RectF(640, 352, 232, 78), true};
         bt[B_FOLDER] = {RectF(48, 446, 200, 40), true}; bt[B_VIDEO] = {RectF(264, 446, 200, 40), true};
     }
-    bt[B_GH] = {RectF(W - 48 - 3 * 118 - 2 * 10, H - 52, 118, 34), true}; bt[B_TW] = {RectF(W - 48 - 2 * 118 - 10, H - 52, 118, 34), true}; bt[B_PT] = {RectF(W - 48 - 118, H - 52, 118, 34), true};
+    bt[B_GH] = {RectF(W - 48 - 118, H - 52, 118, 34), true}; bt[B_TW] = {RectF(0, 0, 0, 0), false}; bt[B_PT] = {RectF(0, 0, 0, 0), false};   // fork: no Twitch/Patreon links
 }
 static bool can_install() { return pay_off && iso_ok == 1 && !dest.empty(); }
 static void draw_btn(Graphics& g, int id, const wstring& label, int kind, bool enabled = true) {   // kind 0 primary, 1 secondary, 2 ghost
@@ -542,7 +540,7 @@ static void paint(HDC dc) {
     }
     { Pen sep(C(0x23263C), 1); g.DrawLine(&sep, 48.f, H - 70, W - 48, H - 70); }
     text(g, L"Non-profit fan project.\nNo game files are included.", fSmall, C(0x6C7298), RectF(48, H - 58, 360, 44), StringAlignmentNear);
-    draw_link(g, B_GH, L"GitHub", 0x8B949E); draw_link(g, B_TW, L"Twitch", 0x9146FF); draw_link(g, B_PT, L"Patreon", 0xFF424D);
+    draw_link(g, B_GH, L"GitHub", 0x8B949E);
     Graphics out(dc); out.DrawImage(&bmp, 0, 0);
 }
 
@@ -568,8 +566,6 @@ static void click(int id) {
     case B_HD: want_hd = !want_hd; break;
     case B_VIDEO: ShellExecuteW(0, L"open", (inst_dir + L"\\Enhance_Videos.bat").c_str(), 0, inst_dir.c_str(), SW_SHOWNORMAL); break;
     case B_GH: ShellExecuteW(0, L"open", URL_GH, 0, 0, SW_SHOWNORMAL); break;
-    case B_TW: ShellExecuteW(0, L"open", URL_TW, 0, 0, SW_SHOWNORMAL); break;
-    case B_PT: ShellExecuteW(0, L"open", URL_PT, 0, 0, SW_SHOWNORMAL); break;
     }
     InvalidateRect(hwnd, 0, FALSE);
 }

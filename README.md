@@ -162,11 +162,6 @@ If you notice slowdowns, play with `Play_Diagnostics.bat` and attach the `diag.t
 - `symbols.txt`, `funcs.txt` and `hle.txt` only contain function addresses and names (PAL; the NTSC-U and Japanese ones are in `regions/STKE08/` and `regions/STKJ08/`).
 - `tools/regionmap.py` pairs another region's functions with the PAL ones (byte signature without relocations) and translates addresses.
 
-## Support the project
-
-- Twitch: [ilesraider](https://www.twitch.tv/ilesraider)
-- Patreon: [ilesraider](https://www.patreon.com/cw/ilesraider/membership)
-
 ## Legal notice
 
 Non-profit fan project, not affiliated with Capcom, Tatsunoko Production or Nintendo.
@@ -342,11 +337,6 @@ Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un
   audio DSP/AX (`ax.c`), mandos SI (`si.c`), IOS/NAND/disco (`ios.c`), hilos y temporizadores del SO (`os.c`), menú (`menu.cpp`).
 - `symbols.txt`, `funcs.txt` y `hle.txt` contienen solo direcciones y nombres de funciones (PAL; los de NTSC-U y Japón están en `regions/STKE08/` y `regions/STKJ08/`).
 - `tools/regionmap.py` empareja las funciones de otra región con las de PAL (firma de bytes sin reubicaciones) y traduce direcciones.
-
-### Apoya el proyecto
-
-- Twitch: [ilesraider](https://www.twitch.tv/ilesraider)
-- Patreon: [ilesraider](https://www.patreon.com/cw/ilesraider/membership)
 
 ### Aviso legal
 
