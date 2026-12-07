@@ -155,7 +155,7 @@ Player 2 uses the second controller or the numeric keypad. Everything can be cha
 
 ## Status
 
-Version 0.4.2: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving).
+Version 0.4.3: the whole game is playable (arcade, versus, training, survival, gallery, videos, saving).
 If you notice slowdowns, play with `Play_Diagnostics.bat` and attach the `diag.txt` to an *issue*.
 
 ## How it works
@@ -340,7 +340,7 @@ El jugador 2 usa el segundo mando o el teclado numérico. Todo se puede cambiar 
 
 ### Estado
 
-Versión 0.4.2: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
+Versión 0.4.3: el juego completo es jugable (arcade, versus, entrenamiento, supervivencia, galería, vídeos, guardado).
 Si notas bajones, juega con `Play_Diagnostics.bat` y adjunta el `diag.txt` en un *issue*.
 
 ### Cómo funciona

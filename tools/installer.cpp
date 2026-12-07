@@ -26,7 +26,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 using std::wstring;
 
-static const wchar_t* VER = L"0.4.2";
+static const wchar_t* VER = L"0.4.3";
 static const wchar_t* APP = L"TvC Stars";
 static const wchar_t* GH_REPO = L"FRaccie/TvC-Stars";   // releases checked by the updater (fork)
 static const wchar_t* URL_GH = L"https://github.com/FRaccie/TvC-Stars";
