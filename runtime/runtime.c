@@ -127,13 +127,31 @@ void rt_prof_call(Ctx*c,uint32_t site,uint32_t callee,Fn f){static int on=-1;if(
 void __llvm_profile_set_filename(const char*);int __llvm_profile_write_file(void);
 static DWORD WINAPI pgo_writer(LPVOID p){(void)p;for(;;){Sleep(5000);__llvm_profile_write_file();}}
 #endif
-HANDLE g_cpu_th;int main(int argc,char**argv){{HANDLE e=GetStdHandle(STD_ERROR_HANDLE);DWORD t=e&&e!=INVALID_HANDLE_VALUE?GetFileType(e):0;if(t!=FILE_TYPE_DISK&&t!=FILE_TYPE_PIPE&&freopen("ultimo_log.txt","w",stderr))setvbuf(stderr,0,_IOLBF,1024);}   /* always keep a log (freezes/crashes reported by players) */
+/* The disc's sys folder. Play.bat passes it; with no argument (tvc.exe started by double-click or from a shortcut) look
+   where Play.bat looks, next to tvc.exe: game\DATA\sys, then juego\DATA\sys, and run from that folder as Play.bat does;
+   else the old sys\ in the current folder. Missing main.dol: a message box naming the places looked at (and the log line). */
+static wchar_t g_sys_tried[3][MAX_PATH+32];static int g_sys_ntried;
+static void sys_tried(const wchar_t*dir){wchar_t p[MAX_PATH+32],f[MAX_PATH+32];_snwprintf(p,MAX_PATH+32,L"%ls\\main.dol",dir);p[MAX_PATH+31]=0;
+ if(!GetFullPathNameW(p,MAX_PATH+32,f,0))wcscpy(f,p);if(g_sys_ntried<3)wcscpy(g_sys_tried[g_sys_ntried++],f);}
+static const char*find_sys(int argc,char**argv){
+ if(argc>1){wchar_t w[MAX_PATH];if(MultiByteToWideChar(CP_ACP,0,argv[1],-1,w,MAX_PATH))sys_tried(w);return argv[1];}
+ wchar_t d[MAX_PATH];DWORD n=GetModuleFileNameW(0,d,MAX_PATH);wchar_t*s=n&&n<MAX_PATH?wcsrchr(d,L'\\'):0;
+ if(s){*s=0;static const wchar_t*const cw[2]={L"game\\DATA\\sys",L"juego\\DATA\\sys"};static const char*const ca[2]={"game/DATA/sys","juego/DATA/sys"};
+  for(int i=0;i<2;i++){wchar_t p[MAX_PATH+32];_snwprintf(p,MAX_PATH+32,L"%ls\\%ls",d,cw[i]);p[MAX_PATH+31]=0;sys_tried(p);
+   if(GetFileAttributesW(g_sys_tried[g_sys_ntried-1])!=INVALID_FILE_ATTRIBUTES&&SetCurrentDirectoryW(d))return ca[i];}}
+ sys_tried(L"sys");return "sys";}
+static void no_main_dol(void){fprintf(stderr,"FATAL: cannot open main.dol %08X\n",0);
+ wchar_t m[2048];int k=_snwprintf(m,2048,L"TvC Stars cannot find the game data (main.dol).\n\nLooked for:\n");
+ for(int i=0;i<g_sys_ntried&&k>0&&k<2048;i++){fprintf(stderr,"  looked for %ls\n",g_sys_tried[i]);int r=_snwprintf(m+k,2048-k,L"  %ls\n",g_sys_tried[i]);k=r<0?2048:k+r;}
+ if(k>0&&k<2048)_snwprintf(m+k,2048-k,L"\nStart the game with Play.bat (TvC Ember: Play_TvC_Ember.bat or the launcher), or reinstall: the extracted game data goes in game\\DATA next to tvc.exe.");
+ m[2047]=0;fflush(stderr);MessageBoxW(0,m,L"TvC Stars",MB_ICONERROR);exit(1);}
+HANDLE g_cpu_th;int main(int argc,char**argv){const char*sys=find_sys(argc,argv);{HANDLE e=GetStdHandle(STD_ERROR_HANDLE);DWORD t=e&&e!=INVALID_HANDLE_VALUE?GetFileType(e):0;if(t!=FILE_TYPE_DISK&&t!=FILE_TYPE_PIPE&&freopen("ultimo_log.txt","w",stderr))setvbuf(stderr,0,_IOLBF,1024);}   /* always keep a log (freezes/crashes reported by players) */
 #ifdef TVC_PGO_GEN
  __llvm_profile_set_filename("tvc-%p.profraw");CreateThread(0,0,pgo_writer,0,0,0);
 #endif
 gpu_pref();{struct{ULONG v,mask,state;}s={1,0x1|0x4,0};/* EXECUTION_SPEED|IGNORE_TIMER_RESOLUTION: never throttle */
  typedef BOOL(WINAPI*SPI)(HANDLE,int,void*,DWORD);SPI f=(SPI)(void*)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SetProcessInformation");if(f&&!f(GetCurrentProcess(),4/*ProcessPowerThrottling*/,&s,sizeof s))fprintf(stderr,"[os] power throttling opt-out failed\n");}
- {const char*e=getenv("TVC_ERRLOG");if(e&&*e)freopen(e,"w",stderr);}   /* stderr to a file without a redirecting parent (test launchers) */{void hr_init(void);hr_init();}g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();const char*sys=argc>1?argv[1]:"sys";char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);uint32_t e=load_dol(dp);setup_lowmem(sys);if(getenv("TVC_MODELOG"))CreateThread(0,0,modelog,0,0,0);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
+ {const char*e=getenv("TVC_ERRLOG");if(e&&*e)freopen(e,"w",stderr);}   /* stderr to a file without a redirecting parent (test launchers) */{void hr_init(void);hr_init();}g_cpu_tid=GetCurrentThreadId();rt_game_prio(1);DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&g_cpu_th,0,0,DUPLICATE_SAME_ACCESS);CreateThread(0,0,wd,0,0,0);setvbuf(stdout,0,_IONBF,0);AddVectoredExceptionHandler(1,veh);mem_init();char dp[1024];snprintf(dp,sizeof dp,"%s/main.dol",sys);if(GetFileAttributesA(dp)==INVALID_FILE_ATTRIBUTES)no_main_dol();uint32_t e=load_dol(dp);setup_lowmem(sys);if(getenv("TVC_MODELOG"))CreateThread(0,0,modelog,0,0,0);{const char*w=getenv("TVC_WATCH");if(w){w_addr=(uint32_t)strtoul(w,0,16);w_arm();}}
  void os_init(void);void os_set_main_ctx(Ctx*);void ios_init(const char*);char root[1024];snprintf(root,sizeof root,"%s/..",sys);{void cfg_load(void);cfg_load();}{int net_init(int,char**,const char*);net_init(argc,argv,root);}   /* online (--host/--join) sets TVC_DET=1: det_init comes after it */det_init();ios_init(root);os_init();{void si_init(void);si_init();void r_init(void);{void gx_start(void);gx_start();}}
  static Ctx c;memset(&c,0,sizeof c);os_set_main_ctx(&c);g_mainc=&c;printf("entry %08X, %u functions\n",e,g_fn_count);rt_call(&c,e);printf("returned from entry\n");return 0;}
 
