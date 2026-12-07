@@ -89,6 +89,25 @@ The installer's updater and its GitHub link point at the fork (`GH_REPO` / `URL_
 - A fork installer never updates from upstream's releases. To take upstream changes, merge `origin/main`
   (see below) and publish a fork release.
 
+## Fixes merged ahead of upstream
+
+Since 2026-12-07 the fork is the primary base (upstream has not reacted to the pull requests). The fork's own pull
+request branches stay based on `origin/main` and open upstream; `fork-main` merges them (merge commits, never rebased):
+
+| Branch | Upstream PR / issue | What |
+|---|---|---|
+| `rb-ntsc` | #1 | NTSC-U (STKE08) support |
+| `rb-jp` | #2 (stacked on #1) | Japanese (STKJ08) support |
+| `rb-perf` | #3 | codegen (restrict Ctx, local memory base, inline psq), indirect-call table, `TVC_MARCH` / `TVC_LTO` / `TVC_PGO`, high-resolution pacing |
+| `det-efb-stamp` | #4 | `TVC_DET`: EFB-copy stamp written from the CPU thread |
+| `fix/movie-replay-thread` | #7 | second movie playback (OSCreateThread hook, dead thread fibers freed) |
+| `fix/installer-ninja-dirty-fork` | issue #5 | installer extracts with `tar -m` ("build.ninja still dirty after 100 tries") |
+
+Player-facing strings these branches add in Spanish are translated to English in the merge commit (installer region
+messages, `checkdol.py`, `build.bat`, the region-mismatch message box, the F1 menu language value). When a branch gets
+new commits, merge it again; when upstream merges a PR, the next `origin/main` merge brings the same change and git
+resolves it as already present.
+
 ## Syncing upstream
 
 Remotes: `origin` = kensaiken/TvC-Stars, `fork` = FRaccie/TvC-Stars.
