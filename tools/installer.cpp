@@ -219,7 +219,8 @@ static double ph_speed() {
 // The seconds the compile takes in all, from what is known now.
 static double compile_total(double speed) {
     if (rc_files.empty()) return PHASES[ph_index("compile")].ref * speed;
-    double spm = rc_spm > 0 ? rc_spm : RC_SECS_PER_MB * speed, biggest = 0, sum = 0;
+    // A file's time per MB is an upper bound (it may have waited for a thread): it can only lower the usual rate.
+    double prior = RC_SECS_PER_MB * speed, spm = rc_spm > 0 ? std::min(rc_spm, prior) : prior, biggest = 0, sum = 0;
     for (auto& f : rc_files) { sum += f.mb; if (!f.done) biggest = std::max(biggest, f.mb); }
     return std::max(spm * biggest, spm * sum / std::max(1, ph_slots)) + 3;
 }
@@ -250,7 +251,7 @@ static void ph_report_locked() {
     float f = (float)(el / std::max(0.1, el + raw)); ph_shown = std::max(ph_shown, std::min(0.99f, f));
     if (el < 10) eta = -1;
     else if (eta < 0) eta = raw;
-    else { double pred = std::max(0.0, eta - (t - eta_at)); eta = pred + 0.15 * (raw - pred); }
+    else { double pred = std::max(0.0, eta - (t - eta_at)); eta = pred + (raw < pred ? 0.4 : 0.12) * (raw - pred); }   // quicker down than up
     eta_at = t;
     if (eta_at60 < 0 && el >= 60 && eta >= 0) eta_at60 = el + eta;
     if (el - eta_logged >= 15 && eta >= 0) { eta_logged = el; char b[200]; snprintf(b, sizeof b, "\n[progress] %s elapsed, %s, %.0f%%, about %.0f s left: %.0f s in all\n", fmt_secs(el).c_str(), PHASES[ph_cur].id, ph_shown * 100, eta, el + eta); logw(b); }
