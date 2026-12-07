@@ -212,6 +212,16 @@ Region items (upstream added PAL-only addresses; `runtime/region.c` now has them
 The data addresses were mapped through nearby `lis`/`addi` references with `tools/regionmap.py` (constant offset
 -0x400 for NTSC-U and -0x4580 for NTSC-J in that area, as for the mode struct). A region with `lbl_wfc = 0` does not
 rename the label and logs `[region] ... open the online lobby with F2`; F2 opens the lobby in every region (all of this only with `TVC_UPSTREAM_ONLINE=ON`, see above).
+
+### Merge of upstream v0.4.3 (5f1c52a, 2026-12-07)
+
+What upstream brought: `rb->kick` (fb7e85c), an optional back-end call made in `r_copy` after the screenshot block and
+before the pacer's wait: Vulkan submits the finished frame there (the present barrier included, `vk_swap` then only
+presents; `TVC_GPULATE=1` logs how many frames were not done on the GPU at present time), OpenGL `glFlush`, Direct3D 11
+`Flush`. `TVC_NOKICK=1` turns it off. One conflict: `README.md`'s version lines (the fork's wording kept, 0.4.3 in
+both parts); upstream's `tools/instalador.cpp` version bump went to `tools/installer.cpp` by git's rename detection.
+Rollback branches: the kick runs only where the swap follows in the same `r_copy` (not with split det GX, whose swap is
+deferred to `r_swap_deferred`).
 ### Expected conflicts
 
 Upstream changes to these files touch the renamed names or lines next to them:
