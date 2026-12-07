@@ -380,7 +380,9 @@ static void nav(int vk) {
 // keyboard (window thread). Returns 1 if the key was used by the menu.
 extern "C" int menu_key(int vk) {
     if (vk == VK_F1) { toggle(); return 1; }
+#ifdef TVC_UPSTREAM_ONLINE   // fork: upstream online off (F2 is not taken)
     if (vk == VK_F2 && !mOpen) { if (!g_net) lobby_open(); return 1; }
+#endif
     if (!mOpen && !lobby_is_open()) return 0;
     nav(vk); return 1;
 }

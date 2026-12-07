@@ -72,12 +72,14 @@ static void pad_state(int ch,uint32_t*h,uint32_t*l){XS s;memset(&s,0,sizeof s);i
   while(ip&&*ip&&left<=0){left=atoi(ip);while(*ip&&*ip!=':')ip++;if(*ip)ip++;cur=0;while(*ip&&*ip!=','){if(*ip=='M'){static int dn;char fn[32];snprintf(fn,32,"memdump_%d.bin",dn++);FILE*df=fopen(fn,"wb");if(df){fwrite(MP(0x80000000u),1,24u<<20,df);fclose(df);}fprintf(stderr,"[dump] %s cur=%u\n",fn,ld32(g_region->in_dump));}const char*m="LRDUZ..*ABXYS",*f=strchr(m,*ip);if(f&&*f!='.')cur|=1<<(f-m);ip++;}if(*ip)ip++;if(getenv("TVC_INLOG")){extern uint32_t g_frames;fprintf(stderr,"[in] f=%u k=%X n=%d\n",g_frames,cur,left);}}
   if(left>0){left--;{uint32_t c2=cur&~0x80u;int ph=++phs[ch];if(!(cur&0x80)||ph%20<5)k|=c2;}if((k&1))g.lx=-32000;if((k&2))g.lx=32000;if((k&8))g.ly=32000;if((k&4))g.ly=-32000;}ips[ch]=ip;lefts[ch]=left;curs[ch]=cur;noscr:;}
  }
+#ifdef TVC_UPSTREAM_ONLINE   /* fork: upstream online off (the menu entry stays the game's own) */
  /* main menu, cursor on "Nintendo Wi-Fi Connection" (now ONLINE ROLLBACK), A pressed: open the online lobby instead */
  if(ch==0){static int pa;int a=(k&0x1100)!=0;extern uint32_t g_wfc_seen,g_frames;extern int g_net;   /* A or Start */
   if(a&&!pa&&!g_net){uint32_t mo=ld32(g_region->main_menu),cur=(mo>=0x80000000u&&mo<0x817FFC00u)?ld32(mo+0x224):~0u;int seen=g_wfc_seen&&g_frames-g_wfc_seen<30;
    if(g_wfc_seen&&g_frames-g_wfc_seen<600)fprintf(stderr,"[wfc] press k=%04x seen=%u now=%u cur=%u -> %s\n",k,g_wfc_seen,g_frames,cur,seen&&cur==12?"lobby":"game");
    if(seen&&cur==12){void lobby_open(void);int menu_open(void);if(!menu_open())lobby_open();}}
   pa=a;}
+#endif
  {int menu_open(void);if(menu_open()){k=0;memset(&g,0,sizeof g);}}
  *h=(k<<16)|0x00800000u|((uint32_t)s8(g.lx)<<8)|s8(g.ly);
  *l=((uint32_t)s8(g.rx)<<24)|((uint32_t)s8(g.ry)<<16)|((uint32_t)g.lt<<8)|g.rt;}

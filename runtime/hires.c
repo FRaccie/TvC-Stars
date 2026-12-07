@@ -113,7 +113,11 @@ static void lbl_line(const char*word,uint32_t*out,int ox,int oy,int ow,int oh){s
  for(int y=0;y<oh;y++)for(int i=0;i<ow;i++){uint32_t v=ln[(y*128/oh)*W+i*W/ow];uint32_t*d=&out[(oy+y)*512+ox+i];*d=blend(*d,v);}}
 static void lbl_upload(void){static uint32_t o[512*128];memset(o,0,sizeof o);lbl_line("ONLINE",o,10,0,300,64);lbl_line("ROLLBACK",o,30,62,470,64);
  *(&wfc_id)=rb->tex_alloc(wfc_id,512,128,1,0);rb->tex_upload(wfc_id,0,512,128,o,0,0);wfc_pending=0;g_wfc_tex=wfc_id;}
-static int lbl_hook(const uint8_t*s,int w,int h,int fmt,const uint32_t*rgba,uint32_t*tex){if(*tex&&*tex==wfc_id&&!(fmt==14&&w==512&&h==128)){wfc_id=0;g_wfc_tex=0;}
+static int lbl_hook(const uint8_t*s,int w,int h,int fmt,const uint32_t*rgba,uint32_t*tex){
+#ifndef TVC_UPSTREAM_ONLINE   /* fork: upstream online off: the Nintendo Wi-Fi Connection label stays the game's own */
+ return 0;
+#endif
+ if(*tex&&*tex==wfc_id&&!(fmt==14&&w==512&&h==128)){wfc_id=0;g_wfc_tex=0;}
  if(fmt!=14||w!=512||h!=128||!LBL_WFC)return 0;static int off=-1;if(off<0)off=getenv("TVC_NOLABEL")!=0;if(off)return 0;uint64_t th=xxh64(s,tex_size(w,h,fmt),0);
  for(int i=0;i<LS_N;i++)if(th==LBL_SRC[i]){if(!lsrc[i])lsrc[i]=malloc(512*128*4);memcpy(lsrc[i],rgba,512*128*4);int all=1;for(int k=0;k<LS_N;k++)all&=lsrc[k]!=0;if(all&&wfc_pending)lbl_upload();return 0;}
  if(th!=LBL_WFC){if(*tex==wfc_id){wfc_id=0;g_wfc_tex=0;}return 0;}

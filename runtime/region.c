@@ -28,4 +28,7 @@ void region_init(void){char id[7];memcpy(id,MP(0x80000000u),6);id[6]=0;
   fprintf(stderr,"FATAL: %s\n",m);fflush(stderr);MessageBoxA(0,m,"TvC Stars",MB_ICONERROR);exit(1);}
  for(unsigned i=0;i<sizeof regions/sizeof regions[0];i++)if(!strcmp(regions[i].id,id))g_region=&regions[i];
  fprintf(stderr,"[region] %s (%s)\n",g_region->id,g_region->name);
- if(!g_region->lbl_wfc)fprintf(stderr,"[region] %s: main-menu ONLINE ROLLBACK entry not available (label textures of this region unknown); open the online lobby with F2\n",g_region->id);}
+#ifdef TVC_UPSTREAM_ONLINE   /* fork: upstream online off */
+ if(!g_region->lbl_wfc)fprintf(stderr,"[region] %s: main-menu ONLINE ROLLBACK entry not available (label textures of this region unknown); open the online lobby with F2\n",g_region->id);
+#endif
+}

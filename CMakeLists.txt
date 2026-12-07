@@ -34,6 +34,16 @@ endif()
 target_compile_options(tvc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=c++17> -Wno-unused-label -Wno-unused-variable -fno-strict-aliasing -ffp-contract=off)
 target_link_libraries(tvc PRIVATE ws2_32 oleaut32 mfplat mfreadwrite mfuuid ole32 synchronization winmm gdiplus opengl32 gdi32 user32 advapi32)
 target_link_options(tvc PRIVATE -static)
+# fork: upstream online off. TVC_UPSTREAM_ONLINE=OFF (default): upstream's netplay + lobby (net.c, lobby.cpp) are not
+# compiled; runtime/net_off.c provides do-nothing stubs, and the few other online spots are #ifdef TVC_UPSTREAM_ONLINE.
+# Online play in this fork is TvC Ember Netplay (separate project). See docs/FORK.md.
+option(TVC_UPSTREAM_ONLINE "Build upstream's own online play (netplay, lobby, firewall/UPnP/STUN)" OFF)
+if(TVC_UPSTREAM_ONLINE)
+  target_compile_definitions(tvc PRIVATE TVC_UPSTREAM_ONLINE=1)
+else()
+  set_source_files_properties(runtime/net.c runtime/lobby.cpp PROPERTIES HEADER_FILE_ONLY ON)
+  target_sources(tvc PRIVATE runtime/net_off.c)
+endif()
 # Code generation options (defaults = the plain build above; build.bat and the installer don't set them):
 #  TVC_MARCH: -march= value, e.g. x86-64-v3 (empty = compiler default x86-64; a higher level won't run on older CPUs).
 #             Online play needs both players on the same TVC_MARCH: float results can differ between -march levels.
