@@ -7,7 +7,7 @@ param(
   [string]$Root = "$env:TEMP\tvc-netplay",
   [string]$Exe = "$PSScriptRoot\..\build\tvc.exe",
   [string]$Data = 'F:\TvC-Stars\juego\extract\DATA',
-  [string]$Nand = 'F:\TvC-Stars\build\TvC_Stars\juego\nand',   # only read/copied, never written
+  [string]$Nand = '',   # only read/copied, never written; default: F:\TvC-Stars\build\TvC_Stars\game\nand, else ...\juego\nand (pre-rename install)
   [string]$Ini = 'F:\TvC-Stars\build\dettest\tvc.ini',
   [string]$Pads = 'F:\TvC-Stars\build\dettest\pads'
 )
@@ -15,6 +15,7 @@ param(
 # Each gets its own test dir ($Root\A, $Root\B) with a fresh NAND copy. Kills only the PIDs it started.
 # Logs: $Root\out\<Tag>_{A,B}.{netplay.log,modelog.txt,err.txt}. Simulated lag/jitter/loss apply on each sender.
 $ErrorActionPreference = 'Stop'
+if (-not $Nand) { $Nand = @('F:\TvC-Stars\build\TvC_Stars\game\nand', 'F:\TvC-Stars\build\TvC_Stars\juego\nand') | Where-Object { Test-Path $_ } | Select-Object -First 1 }
 New-Item -ItemType Directory -Force "$Root\out" | Out-Null
 if (-not $Script0) { $Script0 = '400:,20:S,100:,20:S,100:,20:S,100:,1500:A*,300:S*,600:A*,300:S*,600:A*,300:S*,3000:A*' }
 if (-not $Script1) {
@@ -24,13 +25,13 @@ if (-not $Script1) {
 $procs = @()
 foreach ($side in 0, 1) {
   $d = "$Root\" + @('A', 'B')[$side]
-  New-Item -ItemType Directory -Force "$d\juego" | Out-Null
-  if (-not (Test-Path "$d\juego\DATA")) { New-Item -ItemType Junction -Path "$d\juego\DATA" -Target $Data | Out-Null }
+  New-Item -ItemType Directory -Force "$d\game" | Out-Null
+  if (-not (Test-Path "$d\game\DATA")) { New-Item -ItemType Junction -Path "$d\game\DATA" -Target $Data | Out-Null }
   if (-not (Test-Path "$d\pads")) { Copy-Item -Recurse $Pads "$d\pads" }
   Copy-Item $Ini "$d\tvc.ini" -Force
   Copy-Item $Exe "$d\tvc.exe" -Force
-  Remove-Item -Recurse -Force "$d\juego\nand" -ErrorAction SilentlyContinue
-  Copy-Item -Recurse $Nand "$d\juego\nand"
+  Remove-Item -Recurse -Force "$d\game\nand" -ErrorAction SilentlyContinue
+  Copy-Item -Recurse $Nand "$d\game\nand"
   Remove-Item "$d\netplay.log", "$d\modelog.txt" -ErrorAction SilentlyContinue
   $env:TVC_DET = '1'; $env:TVC_DETNOLIVE = '1'; $env:TVC_MODELOG = '1'; $env:TVC_MUTE = '1'
   Remove-Item env:TVC_DETFAST, env:TVC_AUTOPRESS -ErrorAction SilentlyContinue
@@ -39,7 +40,7 @@ foreach ($side in 0, 1) {
   $env:TVC_NET_LOSS = "$Loss"; $env:TVC_NET_EXITFRAME = "$ExitFrame"
   $env:TVC_DETINPUT = @($Script0, $Script1)[$side]
   foreach ($kv in ($Extra -split ';' | Where-Object { $_ })) { $k, $v = $kv -split '=', 2; Set-Item "env:$k" $v }
-  $procs += Start-Process -FilePath "$d\tvc.exe" -ArgumentList 'juego\DATA\sys' -WorkingDirectory $d -RedirectStandardError "$d\err.txt" -RedirectStandardOutput "$d\out.txt" -PassThru -WindowStyle Minimized
+  $procs += Start-Process -FilePath "$d\tvc.exe" -ArgumentList 'game\DATA\sys' -WorkingDirectory $d -RedirectStandardError "$d\err.txt" -RedirectStandardOutput "$d\out.txt" -PassThru -WindowStyle Minimized
 }
 $t0 = Get-Date
 while ((($procs | Where-Object { -not $_.HasExited }).Count -gt 0) -and ((Get-Date) - $t0).TotalSeconds -lt $Seconds) { Start-Sleep -Milliseconds 1000 }

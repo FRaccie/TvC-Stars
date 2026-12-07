@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(tvc_recomp C CXX RC)
 file(GLOB GEN gen/rc_*.c)
-add_executable(tvc runtime/runtime.c runtime/hw.c runtime/os.c runtime/ios.c runtime/si.c runtime/gx.c runtime/render.c runtime/gx_shaders.c runtime/rb_gl.c runtime/rb_vk.c runtime/rb_dx.c runtime/tex.c runtime/hires.c runtime/menu.cpp runtime/ax.c runtime/config.c runtime/vid.c runtime/net.c runtime/det.c runtime/hrtime.c runtime/state.c runtime/synctest.c runtime/netplay.c runtime/np_game.c runtime/quickvs.c gen/table.c res/tvc.rc ${GEN})
+add_executable(tvc runtime/runtime.c runtime/hw.c runtime/os.c runtime/ios.c runtime/si.c runtime/gx.c runtime/render.c runtime/gx_shaders.c runtime/rb_gl.c runtime/rb_vk.c runtime/rb_dx.c runtime/tex.c runtime/hires.c runtime/menu.cpp runtime/ax.c runtime/config.c runtime/region.c runtime/vid.c runtime/net.c runtime/det.c runtime/hrtime.c runtime/state.c runtime/synctest.c runtime/netplay.c runtime/np_game.c runtime/quickvs.c gen/table.c res/tvc.rc ${GEN})
 target_include_directories(tvc PRIVATE runtime gen)
 # Vulkan back end: Khronos headers + glslang (GLSL -> SPIR-V at run time); without third_party/ the exe is OpenGL only
 if(EXISTS ${CMAKE_SOURCE_DIR}/third_party/glslang/CMakeLists.txt AND EXISTS ${CMAKE_SOURCE_DIR}/third_party/Vulkan-Headers/include)
@@ -34,11 +34,14 @@ endif()
 target_compile_options(tvc PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=c++17> -Wno-unused-label -Wno-unused-variable -fno-strict-aliasing -ffp-contract=off)
 target_link_libraries(tvc PRIVATE ws2_32 oleaut32 mfplat mfreadwrite mfuuid ole32 synchronization winmm gdiplus opengl32 gdi32 user32 advapi32)
 target_link_options(tvc PRIVATE -static)
-# Code generation knobs (all builds of one release must use the same settings: netplay peers need bit-identical results).
-#  TVC_MARCH: target ISA baseline passed as -march= (empty = compiler default x86-64).
+# Code generation options (defaults = the plain build above; build.bat and the installer don't set them):
+#  TVC_MARCH: -march= value, e.g. x86-64-v3 (empty = compiler default x86-64; a higher level won't run on older CPUs).
+#             Online play needs both players on the same TVC_MARCH: float results can differ between -march levels.
 #  TVC_LTO:   OFF | thin | full
-#  TVC_PGO:   OFF | gen (instrumented build, writes *.profraw) | <path to .profdata> (optimize with that profile)
-set(TVC_MARCH "" CACHE STRING "-march value (e.g. x86-64-v2)")
+#  TVC_PGO:   OFF | gen (instrumented build that writes tvc-<pid>.profraw) | path to a .profdata file (absolute or
+#             relative to the source dir) to optimize with; see README (no profile is shipped: it depends on the disc's
+#             region, the generator and the compiler)
+set(TVC_MARCH "" CACHE STRING "-march value (e.g. x86-64-v3)")
 set(TVC_LTO OFF CACHE STRING "OFF, thin or full")
 set(TVC_PGO OFF CACHE STRING "OFF, gen, or path to a .profdata file")
 if(TVC_MARCH)
@@ -56,6 +59,9 @@ if(TVC_PGO STREQUAL "gen")
   target_link_options(tvc PRIVATE -fprofile-generate)
 elseif(TVC_PGO)
   get_filename_component(TVC_PGO "${TVC_PGO}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
+  if(NOT EXISTS "${TVC_PGO}")
+    message(FATAL_ERROR "TVC_PGO: profile ${TVC_PGO} not found")
+  endif()
   target_compile_options(tvc PRIVATE -fprofile-use=${TVC_PGO} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
   target_link_options(tvc PRIVATE -fprofile-use=${TVC_PGO})
 endif()

@@ -1,6 +1,7 @@
 void rt_wake(void);
 /* OS-level HLE: guest threads as Win32 fibers, interrupt/decrementer delivery, timers. */
 #include "ppc.h"
+#include "region.h"
 #include <stdio.h>
 #include <windows.h>
 volatile int g_irq;
@@ -79,7 +80,7 @@ void rt_poll(Ctx*c){if(g_det){rt_poll_det(c);return;}if(in_irq||!(c->msr&0x8000u
  if(dec_armed&&rt_tb()>=dec_deadline){dec_armed=0;g_dec_fires++;deliver(c,8);}
  if(hw_pending()){uint64_t t0=rt_tb();deliver(c,4);uint64_t d=rt_tb()-t0;g_irq_tb+=d;if(d>g_irq_max)g_irq_max=d;}}
 void hw_tick_ms(void);volatile uint64_t g_vi_period=60750000/60;volatile LONG g_vi_req;volatile uint64_t g_vi_tb;volatile uint32_t g_vi_cnt;volatile int g_vi_ext;
-volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){return f==0x80247330u||f==0x80242FB4u||f==0x80247328u||f==0x8024B3FCu||f==0x801F97E0u||f==0x80242F58u||f==0x80247344u||f==0x80242714u||f==0x802426E8u;}
+volatile uint32_t g_busy_s,g_all_s;static int is_idle(uint32_t f){for(int i=0;i<9;i++)if(f==g_region->idle[i])return 1;return 0;}
 void hr_sleep(double);
 /* 1 ms tick on a high-resolution timer (hrtime.c): keeps its rate when the window is in the background */
 static DWORD WINAPI timer_thread(LPVOID p){(void)p;uint64_t next=rt_tb(),ms=rt_tb();for(;;){hr_sleep(1.0);{uint64_t t=rt_tb();while(t-ms>=60750){ms+=60750;hw_tick_ms();}}{extern volatile uint32_t g_lastfn;g_all_s++;if(!is_idle(g_lastfn))g_busy_s++;}g_irq=1;rt_wake();

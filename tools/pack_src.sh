@@ -1,5 +1,5 @@
 #!/bin/sh
-# Source folder for the installer ("fuente"): tracked files + the third-party code needed for Vulkan / DirectX 11, without tests.
+# Source folder for the installer ("source"): tracked files + the third-party code needed for Vulkan / DirectX 11, without tests.
 # usage: tools/pack_src.sh <out_dir>
 set -e
 OUT="$1"; [ -n "$OUT" ] || { echo "usage: $0 <out_dir>"; exit 1; }

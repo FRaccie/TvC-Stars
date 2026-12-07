@@ -44,10 +44,10 @@ static DWORD WINAPI vbl_thread(LPVOID p){(void)p;typedef struct{HDC hDc;UINT hAd
  typedef LONG(APIENTRY*FO)(OAH*);typedef LONG(APIENTRY*FW)(WVB*);HMODULE m=GetModuleHandleA("gdi32.dll");FO fo=(FO)GetProcAddress(m,"D3DKMTOpenAdapterFromHdc");FW fw=(FW)GetProcAddress(m,"D3DKMTWaitForVerticalBlankEvent");
  if(!fo||!fw)return 0;OAH o;memset(&o,0,sizeof o);o.hDc=GetDC(0);if(fo(&o)!=0)return 0;WVB w={o.hAdapter,0,o.src};
  SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_TIME_CRITICAL);int n=0;for(;;){if(!vs_k||fw(&w)!=0){g_vi_ext=0;Sleep(5);continue;}g_vi_ext=1;if(++n>=vs_k){n=0;InterlockedExchange(&g_vi_req,1);{static int nv;static uint64_t t0;uint64_t rt_tb(void);uint64_t t=rt_tb();if(!t0)t0=t;if(++nv==240){double sec=(t-t0)/60750000.0;if(sec<3.88||sec>4.12){vs_k=0;g_vi_ext=0;fprintf(stderr,"[pace] vblank clock gives %.1f VI/s: using the internal timer\n",240/sec);return 0;}nv=0;t0=t;}}}}}
-/* TVC_NEWPACE: high-resolution waitable timer + short spin (hrtime.c, the same precise wait the det pacer and the netplay
-   session use); default: Sleep(1) steps, then spin */
+/* high-resolution waitable timer + short spin (hrtime.c, the same precise wait the det pacer and the netplay session use).
+   Default; TVC_OLDPACE: the old Sleep(1) steps, then spin (TVC_NEWPACE, the earlier opt-in, is no longer needed) */
 #include "hrtime.h"
-static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static int init,old;if(!init){init=1;old=getenv("TVC_NEWPACE")==0;}
+static void pace_wait(uint64_t tgt){uint64_t rt_tb(void);static int init,old;if(!init){init=1;old=getenv("TVC_OLDPACE")!=0;}
  uint64_t t=rt_tb();if(!old){if(tgt>t)hr_wait_until(hr_now_ms()+(double)(tgt-t)/60750.0);return;}
  while((int64_t)(tgt-t)>2*60750){Sleep(1);t=rt_tb();}
  while(rt_tb()<tgt)YieldProcessor();}
@@ -59,7 +59,7 @@ void r_init(void){scale=cfg_scale;if(!getenv("TVC_NOMSCAP")){int mx=scale>=6?2:s
  {const char*e=getenv("TVC_RENDERER");int want=e?atoi(e):cfg_renderer;rb=0;
   if(want==1){if(rb_vk.init(hwnd,scale,cfg_msaa))rb=&rb_vk;else fprintf(stderr,"[r] Vulkan no disponible: uso OpenGL\n");}
   if(want==2){if(rb_dx.init(hwnd,scale,cfg_msaa))rb=&rb_dx;else fprintf(stderr,"[r] Direct3D 11 no disponible: uso OpenGL\n");}
-  if(!rb){if(!rb_gl.init(hwnd,scale,cfg_msaa)){MessageBoxA(hwnd,"No se pudo iniciar OpenGL 4.3 ni Vulkan 1.3.","TvC",MB_ICONERROR);ExitProcess(1);}rb=&rb_gl;}}
+  if(!rb){if(!rb_gl.init(hwnd,scale,cfg_msaa)){MessageBoxA(hwnd,"Could not start OpenGL 4.3 or Vulkan 1.3.","TvC",MB_ICONERROR);ExitProcess(1);}rb=&rb_gl;}}
  if(cfg_fullscreen)toggle_fs();
  fprintf(stderr,"[r] %s: %s\n",rb->name,rb->gpu());menu_set_gpu(rb->gpu());{void hires_init(void);hires_init();}}
 /* ---------- vertex decoding ---------- */
@@ -238,7 +238,7 @@ void efb_restamp(uint32_t dst,uint32_t st){for(uint32_t i=0;i<256;i++)if(ec[i].t
 static void efb_stamp_only(void){uint32_t dst=(g_bp[0x4B]&0xFFFFFF)<<5,st;{extern volatile int g_det;uint32_t det_efb_stamp(void);st=g_det?det_efb_stamp():++ec_stamp;}
  for(uint32_t i=0;i<256;i++)if(ec[i].tex&&ec[i].addr==dst){ec[i].stamp=st;break;}st32(dst|0x80000000u,st);}
 static void shot(int f12,int fr){int W=winw,H=winh;if(W<=0||H<=0)return;uint8_t*px=malloc((size_t)W*H*3);if(!rb->readback(W,H,px)){free(px);return;}char nm[96];
- if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("capturas",0);snprintf(nm,96,"capturas\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);
+ if(f12){SYSTEMTIME st;GetLocalTime(&st);CreateDirectoryA("screenshots",0);snprintf(nm,96,"screenshots\\tvc_%04d%02d%02d_%02d%02d%02d_%03d.bmp",st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond,st.wMilliseconds);}else snprintf(nm,64,"shot_%05d_s%u.bmp",fr,(g_frames/40)%9);
  FILE*f=fopen(nm,"wb");if(f){uint32_t rs=(W*3+3)&~3u,sz=54+rs*H;uint8_t hd[54]={'B','M'};memcpy(hd+2,&sz,4);hd[10]=54;hd[14]=40;memcpy(hd+18,&W,4);memcpy(hd+22,&H,4);hd[26]=1;hd[28]=24;
   fwrite(hd,1,54,f);uint8_t pad[4]={0};for(int y=0;y<H;y++){fwrite(px+(size_t)y*W*3,1,W*3,f);fwrite(pad,1,rs-W*3,f);}fclose(f);}free(px);}
 static void present(int x,int y,int w,int h){float ar=cfg_widescreen?16.f/9.f:4.f/3.f;int dw=winw,dh=(int)(winw/ar);if(dh>winh){dh=winh;dw=(int)(winh*ar);}

@@ -3,6 +3,8 @@
 #include "ppc.h"
 #include <stdio.h>
 #include <stdlib.h>
+/* NAND title directory from the disc's game ID (STKP -> 53544b50 PAL, STKE -> 53544b45 NTSC-U, STKJ -> 53544b4a NTSC-J) */
+static char g_title[48];const char*ios_title_dir(void){if(!g_title[0])snprintf(g_title,sizeof g_title,"/title/00010000/%08x/data",ld32(0x80000000u));return g_title;}
 static char g_root[1024];
 extern const char*g_nand;
 /* ---------- virtual disc ---------- */
@@ -23,7 +25,7 @@ void ios_init(const char*root){snprintf(g_root,sizeof g_root,"%s",root);char p[1
  snprintf(p,1024,"%s/sys/fst.bin",root);uint8_t*f=rd(p,&n);vf_add(fst,fsz,p);
  uint32_t cnt=be32(f+8),i=1;snprintf(fd,1024,"%s/files",root);fst_walk(f,(const char*)f+cnt*12,&i,cnt,fd);free(f);
  fprintf(stderr,"[ios] virtual disc: %d files\n",nvf);
- {const char*dirs[]={"/title/00010000/53544b50/data","/title/00000001/00000002/data","/tmp","/shared2/sys"};
+ {const char*dirs[]={ios_title_dir(),"/title/00000001/00000002/data","/tmp","/shared2/sys"};
   for(int i=0;i<4;i++){char hp[1024];snprintf(hp,1024,"%s/../%s%s",root,g_nand,dirs[i]);for(char*q=hp+3;;q++){if(*q=='/'||*q=='\\'||!*q){char c=*q;*q=0;CreateDirectoryA(hp,0);*q=c;if(!c)break;}}}}
  {void cfg_write_sysconf(const char*);char sp[1024];snprintf(sp,1024,"%s/../%s/shared2/sys/SYSCONF",root,g_nand);cfg_write_sysconf(sp);}}
 static FILE*cf;static int cfi=-1;
@@ -57,8 +59,8 @@ static int di_ioctl(uint32_t req,uint32_t cmd,uint32_t in,uint32_t inl,uint32_t 
 static int es_ioctlv(uint32_t cmd,uint32_t nin,uint32_t nio,uint32_t vec){(void)nin;
  uint32_t o=nio?V(ld32(vec+8*nin)):0;
  switch(cmd){
- case 0x20:if(o){st32(o,0x00010000);st32(o+4,0x53544B50);}return 0;             /* GetTitleID */
- case 0x1D:if(o){dirty_range(o,64);}if(o)strcpy((char*)MP(o),"/title/00010000/53544b50/data");return 0;  /* GetDataDir */
+ case 0x20:if(o){st32(o,0x00010000);st32(o+4,ld32(0x80000000u));}return 0;       /* GetTitleID */
+ case 0x1D:if(o){dirty_range(o,64);strcpy((char*)MP(o),ios_title_dir());}return 0;  /* GetDataDir */
  }
  fprintf(stderr,"[es] ioctlv %02X in=%u io=%u\n",cmd,nin,nio);return 0;}
 #include <windows.h>

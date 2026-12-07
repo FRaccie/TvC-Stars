@@ -11,19 +11,19 @@ $procs = @()
 try {
   foreach ($inst in $cfg.Instances) {
     $d = Join-Path $dir "run\$($inst.Name)"
-    New-Item -ItemType Directory -Force "$d\juego" | Out-Null
-    if (-not (Test-Path "$d\juego\DATA")) { New-Item -ItemType Junction -Path "$d\juego\DATA" -Target (Join-Path $dir 'DATA') | Out-Null }
+    New-Item -ItemType Directory -Force "$d\game" | Out-Null
+    if (-not (Test-Path "$d\game\DATA")) { New-Item -ItemType Junction -Path "$d\game\DATA" -Target (Join-Path $dir 'DATA') | Out-Null }
     if (-not (Test-Path "$d\pads")) { Copy-Item -Recurse (Join-Path $dir 'base\pads') "$d\pads" }
     Copy-Item (Join-Path $dir 'base\tvc.ini') "$d\tvc.ini" -Force
     Copy-Item (Join-Path $dir 'bin\tvc.exe') "$d\tvc.exe" -Force
-    Remove-Item -Recurse -Force "$d\juego\nand" -ErrorAction SilentlyContinue
-    Copy-Item -Recurse (Join-Path $dir 'base\nand') "$d\juego\nand"
+    Remove-Item -Recurse -Force "$d\game\nand" -ErrorAction SilentlyContinue
+    Copy-Item -Recurse (Join-Path $dir 'base\nand') "$d\game\nand"
     Get-ChildItem $d -File | Where-Object { $_.Extension -in '.txt', '.log' } | Remove-Item -ErrorAction SilentlyContinue
     foreach ($src in @($cfg.Common, $inst.Env)) { if ($src) { foreach ($p in $src.PSObject.Properties) { [Environment]::SetEnvironmentVariable($p.Name, [string]$p.Value, 'Process') } } }
     $ws = if ($inst.Window) { $inst.Window } else { 'Normal' }
     # started through cmd "start" (no stdio pipe through this script; the game writes err.txt itself via TVC_ERRLOG)
     $mn = if ($ws -eq 'Minimized') { '/min ' } else { '' }   # start /min hands the show state to the game window; /normal: priority class as when started by hand (tasks default to below normal)
-    $cmdp = Start-Process -FilePath cmd.exe -ArgumentList "/c start `"`" /normal $mn tvc.exe juego\DATA\sys" -WorkingDirectory $d -PassThru -WindowStyle Hidden
+    $cmdp = Start-Process -FilePath cmd.exe -ArgumentList "/c start `"`" /normal $mn tvc.exe game\DATA\sys" -WorkingDirectory $d -PassThru -WindowStyle Hidden
     $tp = $null; for ($i = 0; $i -lt 100 -and -not $tp; $i++) { Start-Sleep -Milliseconds 50; $tp = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($cmdp.Id) AND Name='tvc.exe'" }
     if ($tp) { $procs += Get-Process -Id $tp.ProcessId } else { "no tvc.exe under cmd $($cmdp.Id)" | Add-Content $log }
     # Remove-Item, not SetEnvironmentVariable(name, $null): PowerShell turns $null into '' for a [string] parameter, which

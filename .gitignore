@@ -5,9 +5,13 @@ tools/__pycache__/
 *.iso
 *.wbfs
 *.rvz
+game/
 juego/
 nand/
 dump/
+screenshots/
 capturas/
 diag.txt
 third_party/
+pgo/
+*.profraw

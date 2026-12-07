@@ -63,8 +63,8 @@ void psq_st(Ctx*c,int fs,uint32_t ea,int w,int i);
    Function header: void f_XXXXXXXX(Ctx*RC_RESTRICT c){MEMBASE;...
    RC_RESTRICT: the Ctx is only reached through c while a generated function runs (callees get c; os.c delivers interrupts
    on the c passed to rt_poll), so guest-memory stores can't alias it and the compiler may keep guest registers in host
-   registers between calls. MEMBASE: local copy of g_mem used by LD32/ST32/...; the build-time switches RC_NORESTRICT,
-   RC_GLOBALMEM and RC_NOPSQINLINE restore the previous code generation (measurement aid). */
+   registers between calls. MEMBASE: local copy of g_mem used by LD32/ST32/... The build-time switches RC_NORESTRICT,
+   RC_GLOBALMEM and RC_NOPSQINLINE (e.g. -DRC_NORESTRICT in CMAKE_C_FLAGS) restore the previous code generation. */
 #ifndef RC_NORESTRICT
 #define RC_RESTRICT restrict
 #else
