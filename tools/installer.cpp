@@ -391,10 +391,36 @@ static bool extract_payload() {
 static std::string game_id(const wstring& data) { char id[7] = {}; FILE* f = _wfopen((data + L"\\sys\\boot.bin").c_str(), L"rb"); if (f) { fread(id, 1, 6, f); fclose(f); } return id; }
 static wstring game_dir(const wstring& GO) {   // game data + save live in "game"; installs made before the rename keep using "juego" in place (Play*.bat fall back to it)
     return GO + (!exists(GO + L"\\game\\DATA\\sys\\main.dol") && exists(GO + L"\\juego\\DATA\\sys\\main.dol") ? L"\\juego" : L"\\game"); }
+// Every player's tvc.exe must be byte-identical (netplay peers compare builds), so the build sees only what the installer
+// gives it. Variables a PC may have set for its own compilers change the output or break the build: the compilers' flags and
+// search paths (clang: CPATH, C/CPLUS_INCLUDE_PATH, LIBRARY_PATH, CCC_OVERRIDE_OPTIONS, SOURCE_DATE_EPOCH; MSVC-style: CL, _CL_,
+// LINK, INCLUDE, LIB), CMake's (CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, CMAKE_*), ninja's (NINJA_STATUS, which the progress reads),
+// Python's (PYTHON*: the code translator) and the translator's own switches. Cleared for this process and what it starts; the
+// names (never the values) go to the log.
+static void clean_build_env() {
+    static const wchar_t* names[] = {L"CFLAGS", L"CXXFLAGS", L"CPPFLAGS", L"LDFLAGS", L"ASMFLAGS", L"RCFLAGS", L"CC", L"CXX", L"ASM", L"RC",
+        L"CPATH", L"C_INCLUDE_PATH", L"CPLUS_INCLUDE_PATH", L"OBJC_INCLUDE_PATH", L"OBJCPLUS_INCLUDE_PATH", L"LIBRARY_PATH", L"COMPILER_PATH",
+        L"GCC_EXEC_PREFIX", L"SOURCE_DATE_EPOCH", L"CL", L"_CL_", L"LINK", L"_LINK_", L"INCLUDE", L"EXTERNAL_INCLUDE", L"LIB", L"LIBPATH",
+        L"VERBOSE", L"DESTDIR", L"MAKEFLAGS", L"STATS_ONLY", L"TVC_FRAMEPROF_BUILD"};
+    static const wchar_t* prefixes[] = {L"CMAKE_", L"CCC_", L"CLANG_", L"LLVM_", L"LLD_", L"NINJA_", L"PYTHON", L"PKG_CONFIG", L"CCACHE_", L"SCCACHE_"};
+    std::vector<wstring> found; wchar_t* env = GetEnvironmentStringsW();
+    for (const wchar_t* e = env; e && *e; e += wcslen(e) + 1) {
+        const wchar_t* eq = wcschr(e + 1, L'='); if (*e == L'=' || !eq) continue;   // "=C:=C:\..." drive entries
+        wstring n(e, eq - e); bool hit = false;
+        for (auto* x : names) hit |= !_wcsicmp(n.c_str(), x);
+        for (auto* p : prefixes) hit |= !_wcsnicmp(n.c_str(), p, wcslen(p));
+        if (hit) found.push_back(n);
+    }
+    if (env) FreeEnvironmentStringsW(env);
+    std::string l = "build environment: ";
+    if (found.empty()) l += "nothing to clear"; else { l += "cleared"; for (auto& n : found) { SetEnvironmentVariableW(n.c_str(), 0); l += " " + w2u(n); } }
+    logw((l + "\n").c_str());
+}
 static bool build(bool update) {
     wstring HT = tools_dir.empty() ? dest + L"\\tools" : tools_dir, TC = HT + L"\\toolchain", PY = L"\"" + TC + L"\\python\\python.exe\"", SRC = dest + L"\\source", WK = dest + L"\\work", GO = dest + L"\\TvC_Stars";
     rmtree(dest + L"\\trabajo");   // pre-rename work folder
     wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); wstring path = TC + L"\\bin;" + sys + L";" + wstring(sys).substr(0, wcslen(sys) - 9); SetEnvironmentVariableW(L"PATH", path.c_str());
+    clean_build_env();
     if (!src_dir.empty()) {   // --source: build this tree instead of the payload's (a copy: gen\ is made inside the source folder)
         phase_step("source", "source", L"Copying the source…", src_dir); rmtree(SRC);
         if (!copytree(src_dir, SRC) || !exists(SRC + L"\\CMakeLists.txt")) return step_fail(L"Could not copy the source (" + src_dir + L").");
